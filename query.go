@@ -131,15 +131,20 @@ func (q *queries) GetKlineYearUntil(code string, stop func(Kline) bool) (*KlineR
 	return q.GetKlineUntil(protocol.TypeKlineYear, code, stop)
 }
 
-// GetKlineUntil 由近到远分页，返回时间升序，包含首次命中停止条件的记录。
+// GetKlineUntil 由近到远分页，只对每个时间点保留的版本检查停止条件。
 func (q *queries) GetKlineUntil(category uint8, code string, stop func(Kline) bool) (*KlineResp, error) {
 	if stop == nil {
 		return nil, errors.New("K线停止条件不能为空")
 	}
+	return q.readKlinePages(category, code, stop, "")
+}
+
+func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) bool, from string) (*KlineResp, error) {
 	const pageSize = 700
 	var out *KlineResp
-	var last *protocol.Kline
 	var pages [][]Kline
+	var boundary string
+	var seen map[string]struct{}
 	for start := 0; ; {
 		if start > 65535 {
 			return nil, errors.New("K线分页偏移超过协议 uint16 上限，历史未完整读取")
@@ -161,37 +166,96 @@ func (q *queries) GetKlineUntil(category uint8, code string, stop func(Kline) bo
 			break
 		}
 		start += count
-		if len(r.List) == 0 {
+		bars := r.List
+		if len(bars) == 0 {
 			continue
 		}
-		if r.List[0].Standard != nil {
-			if last != nil {
-				last.Last = r.List[len(r.List)-1].Standard.Close
-			}
-			last = r.List[0].Standard
+		if !slices.IsSortedFunc(bars, compareKlineTime) {
+			slices.SortStableFunc(bars, compareKlineTime)
 		}
-		matched := false
-		for j := len(r.List) - 1; j >= 0; j-- {
-			if stop(r.List[j]) {
-				r.List = r.List[j:]
-				matched = true
-				break
+		newest := bars[len(bars)-1].Time
+		// 日期区间需要继续读取跨界页。整页早于起始日时，保留已读前收并停止分页。
+		pastRange := from != "" && newest < from
+		// 未发生跨页重叠时，各页时间范围分离，只需检查页内重复。
+		if seen == nil && len(pages) > 0 && newest >= pages[len(pages)-1][0].Time {
+			seen = make(map[string]struct{})
+			for _, page := range pages {
+				for _, bar := range page {
+					seen[bar.Time] = struct{}{}
+				}
 			}
 		}
-		pages = append(pages, r.List)
-		if matched {
+		// 先收到的页优先。同一页从后往前去重，保留原页中最后一根。
+		first := len(bars)
+		var nextTime string
+		for j := len(bars) - 1; j >= 0; j-- {
+			bar := bars[j]
+			if j+1 < len(bars) && bar.Time == nextTime {
+				continue
+			}
+			nextTime = bar.Time
+			if seen != nil {
+				if _, exists := seen[bar.Time]; exists {
+					continue
+				}
+				seen[bar.Time] = struct{}{}
+			}
+			first--
+			if first != j {
+				bars[first] = bar
+			}
+			if stop != nil && boundary == "" && stop(bar) {
+				boundary = bar.Time
+			}
+		}
+		if first < len(bars) {
+			pages = append(pages, bars[first:])
+		}
+		if boundary != "" || pastRange {
 			break
 		}
 	}
-	// 页按新到旧到达，页内已有升序。最后一次拼接，避免每页复制全部历史。
-	if len(pages) == 1 {
-		out.List = pages[0]
-	} else {
-		slices.Reverse(pages)
-		out.List = slices.Concat(pages...)
+	if from != "" {
+		boundary = from
 	}
+	out.List = mergeKlinePages(pages, boundary)
 	out.Count = len(out.List)
 	return out, nil
+}
+
+func compareKlineTime(a, b Kline) int { return strings.Compare(a.Time, b.Time) }
+
+func mergeKlinePages(pages [][]Kline, boundary string) []Kline {
+	// 从旧页到新页只拼接一次。正常分页拼接后已经严格升序。
+	var list []Kline
+	if len(pages) == 1 {
+		list = pages[0]
+	} else {
+		slices.Reverse(pages)
+		list = slices.Concat(pages...)
+	}
+	if !slices.IsSortedFunc(list, compareKlineTime) {
+		slices.SortFunc(list, compareKlineTime)
+	}
+	first := 0
+	if boundary != "" {
+		first, _ = slices.BinarySearchFunc(list, boundary, func(bar Kline, at string) int {
+			return strings.Compare(bar.Time, at)
+		})
+	}
+	// 保留到裁剪点之前的记录，用于衔接结果首根的昨收。
+	for j := first; j < len(list); j++ {
+		if current := list[j].Standard; current != nil {
+			var last float64
+			if j > 0 && list[j-1].Standard != nil {
+				last = list[j-1].Standard.Close
+			}
+			if current.Last != last {
+				current.Last = last
+			}
+		}
+	}
+	return list[first:]
 }
 
 func (q *queries) GetKlineAll(category uint8, code string) (*KlineResp, error) {

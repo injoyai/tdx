@@ -3,7 +3,6 @@ package tdx
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -91,21 +90,19 @@ func codePage(out *CodeResp, start uint32, count uint16) *CodeResp {
 	return out
 }
 
-func klineRangeDates(startDate, endDate string) (uint32, uint32, string, string, error) {
-	start, err := parseMarketDate(startDate)
+func klineRangeDates(startDate, endDate string) (time.Time, time.Time, error) {
+	from, err := parseMarketDay(startDate)
 	if err != nil {
-		return 0, 0, "", "", err
+		return time.Time{}, time.Time{}, err
 	}
-	end, err := parseMarketDate(endDate)
+	to, err := parseMarketDay(endDate)
 	if err != nil {
-		return 0, 0, "", "", err
+		return time.Time{}, time.Time{}, err
 	}
-	if start > end {
-		return 0, 0, "", "", errors.New("起始日期不能晚于结束日期")
+	if from.After(to) {
+		return time.Time{}, time.Time{}, errors.New("起始日期不能晚于结束日期")
 	}
-	from, _ := time.Parse("20060102", startDate)
-	to, _ := time.Parse("20060102", endDate)
-	return start, end, from.Format(time.DateOnly), to.Format(time.DateOnly), nil
+	return from, to, nil
 }
 
 func filterKlineRange(out *KlineResp, fromDay, toDay string) *KlineResp {
@@ -150,11 +147,24 @@ func standardCodes(ex protocol.Exchange, r *protocol.CodeResp) *CodeResp {
 }
 
 func parseMarketDate(date string) (uint32, error) {
-	if _, err := time.Parse("20060102", date); err != nil {
-		return 0, fmt.Errorf("日期必须为有效 YYYYMMDD: %w", err)
+	day, err := parseMarketDay(date)
+	if err != nil {
+		return 0, err
 	}
-	n, err := strconv.ParseUint(date, 10, 32)
-	return uint32(n), err
+	return marketDate(day), nil
+}
+
+func parseMarketDay(date string) (time.Time, error) {
+	day, err := time.Parse("20060102", date)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("日期必须为有效 YYYYMMDD: %w", err)
+	}
+	return day, nil
+}
+
+func marketDate(t time.Time) uint32 {
+	year, month, day := t.Date()
+	return uint32(year*10000 + int(month)*100 + day)
 }
 
 func standardInstrument(code string) (protocol.Instrument, error) {

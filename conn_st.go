@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/injoyai/ios"
@@ -290,7 +289,7 @@ func (c *StConn) tradePage(date, code string, start, count uint16) (*TradeResp, 
 
 // GetKlineRange 通过标准一分钟分页筛选日期区间，包含两端日期。
 func (c *StConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, error) {
-	_, _, fromDay, toDay, err := klineRangeDates(startDate, endDate)
+	from, to, err := klineRangeDates(startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
@@ -301,11 +300,12 @@ func (c *StConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if _, err := klineVolumeScale(i, info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)); err != nil {
 		return nil, err
 	}
-	out, err := c.GetKlineUntil(protocol.TypeKlineMinute, code, func(k Kline) bool { return strings.SplitN(k.Time, " ", 2)[0] < fromDay })
+	fromDay := from.Format(time.DateOnly)
+	out, err := c.readKlinePages(protocol.TypeKlineMinute, code, nil, fromDay)
 	if err != nil {
 		return nil, err
 	}
-	return filterKlineRange(out, fromDay, toDay), nil
+	return filterKlineRange(out, fromDay, to.Format(time.DateOnly)), nil
 }
 
 // GetMarkets 返回内置标准市场，不建立扩展连接。

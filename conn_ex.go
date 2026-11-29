@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/injoyai/ios"
@@ -357,11 +359,17 @@ func (c *ExConn) GetQuoteList(market, category uint8, start, count uint16) ([]pr
 	return c.getQuoteList(market, category, start, count)
 }
 
-// GetKlineRange 使用扩展固定周期区间协议，原持仓和结算价保留在 RangeExtended。
+// GetKlineRange 使用扩展区间协议，续查响应首尾覆盖的日期边界。
 func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, error) {
-	start, end, fromDay, toDay, err := klineRangeDates(startDate, endDate)
+	from, to, err := klineRangeDates(startDate, endDate)
 	if err != nil {
 		return nil, err
+	}
+	ctx := c.requestContext()
+	if _, ok := ctx.Deadline(); !ok {
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		c = c.WithContext(ctx).(*ExConn)
 	}
 	i, info, err := c.instrument(code)
 	if err != nil {
@@ -372,13 +380,12 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if err != nil {
 		return nil, err
 	}
-	r, err := c.getExtendedKlineRange(i.Exchange.Uint8(), i.Code, start, end)
+	bars, err := c.readKlineRange(i, from, to)
 	if err != nil {
 		return nil, err
 	}
-	out := &KlineResp{Instrument: i, Category: protocol.TypeKlineMinute}
-	for j := range r {
-		k := &r[j]
+	out := &KlineResp{Instrument: i, Category: protocol.TypeKlineMinute, List: make([]Kline, 0, len(bars))}
+	for _, k := range bars {
 		row := Kline{Time: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, RangeExtended: k}
 		if scale > 0 {
 			row.Volume, err = scaleVolume(int64(k.Trade), scale)
@@ -393,7 +400,93 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 		row.applyFields(rule.Fields)
 		out.List = append(out.List, row)
 	}
-	return filterKlineRange(out, fromDay, toDay), nil
+	slices.SortFunc(out.List, compareKlineTime)
+	if err := c.requestContext().Err(); err != nil {
+		return nil, err
+	}
+	out.Count = len(out.List)
+	return out, nil
+}
+
+func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) (map[string]*protocol.ExRangeKline, error) {
+	type window struct{ from, to time.Time }
+	pending := []window{{from, to}}
+	bars := make(map[string]*protocol.ExRangeKline)
+	days := make(map[string][]string)
+	for len(pending) > 0 {
+		n := len(pending) - 1
+		w := pending[n]
+		pending = pending[:n]
+		rows, err := c.getExtendedKlineRange(i.Exchange.Uint8(), i.Code, marketDate(w.from), marketDate(w.to))
+		if err != nil {
+			return nil, fmt.Errorf("%s 分钟区间 %s 至 %s: %w", i.QueryCode(), w.from.Format(time.DateOnly), w.to.Format(time.DateOnly), err)
+		}
+		fromDay, toDay := w.from.Format(time.DateOnly), w.to.Format(time.DateOnly)
+		singleDay := w.from.Equal(w.to)
+		var known []string
+		var received map[string]struct{}
+		if singleDay {
+			// 复核只比较已读的分钟时间，字段值采用更窄区间的响应。
+			known = days[fromDay]
+			if len(known) > 0 {
+				received = make(map[string]struct{}, len(rows))
+			}
+		}
+		firstDay, lastDay := toDay, ""
+		for j := range rows {
+			bar := &rows[j]
+			day, _, _ := strings.Cut(bar.Datetime, " ")
+			if day >= fromDay && day <= toDay {
+				if received != nil {
+					received[bar.Datetime] = struct{}{}
+				}
+				if bars[bar.Datetime] == nil {
+					days[day] = append(days[day], bar.Datetime)
+				}
+				bars[bar.Datetime] = bar
+				firstDay = min(firstDay, day)
+				lastDay = max(lastDay, day)
+			}
+		}
+		if singleDay {
+			if len(known) > 0 && len(received) == 0 {
+				return nil, fmt.Errorf("%s 分钟区间 %s 单日复核返回空响应，已知边界无法确认", i.QueryCode(), fromDay)
+			}
+			for _, minute := range known {
+				if _, ok := received[minute]; !ok {
+					return nil, fmt.Errorf("%s 单日复核缺少已读取的分钟 %s", i.QueryCode(), minute)
+				}
+			}
+			continue
+		}
+		if lastDay == "" {
+			// 已知有数据的边界包含在空响应里时，单查该日及其余日期。
+			switch {
+			case len(days[fromDay]) > 0:
+				firstDay, lastDay = fromDay, fromDay
+			case len(days[toDay]) > 0:
+				firstDay, lastDay = toDay, toDay
+			default:
+				continue
+			}
+		}
+		first, _ := time.Parse(time.DateOnly, firstDay)
+		last, _ := time.Parse(time.DateOnly, lastDay)
+		if first.Before(last) {
+			// 两端都含边界日，补回可能在首日或末日中间被裁掉的分钟。
+			pending = append(pending, window{last, w.to}, window{w.from, first})
+			continue
+		}
+		// 响应只有一个日期时，将该日和两侧日期拆开，确保每个请求区间缩小。
+		if last.Before(w.to) {
+			pending = append(pending, window{last.AddDate(0, 0, 1), w.to})
+		}
+		pending = append(pending, window{first, first})
+		if w.from.Before(first) {
+			pending = append(pending, window{w.from, first.AddDate(0, 0, -1)})
+		}
+	}
+	return bars, nil
 }
 
 // GetMarkets 返回扩展服务器发现的市场；发现不代表查询路由已经接入。

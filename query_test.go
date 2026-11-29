@@ -7,9 +7,11 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/injoyai/tdx/v2/protocol"
@@ -198,7 +200,13 @@ func TestOtherPaginationLimits(t *testing.T) {
 				}
 				count := binary.LittleEndian.Uint16(b[14:16])
 				out := protocol.Bytes(count)
+				latest := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+				start := int(binary.LittleEndian.Uint16(b[12:14]))
 				for i := uint16(0); i < count; i++ {
+					if mode == "until" {
+						y, m, d := latest.AddDate(0, 0, int(i)-int(count)-start).Date()
+						binary.LittleEndian.PutUint32(record, uint32(y*10000+int(m)*100+d))
+					}
 					out = append(out, record...)
 				}
 				return out
@@ -417,6 +425,315 @@ func completionRange() []byte {
 	return b
 }
 
+func TestExtendedKlineRangeContinuesAtBoundary(t *testing.T) {
+	type minute struct {
+		date  uint32
+		clock uint16
+		close float32
+	}
+	type reply struct {
+		from, to uint32
+		bars     []minute
+		fail     bool
+	}
+	early := minute{20160115, 13*60 + 41, 10}
+	before := minute{20160121, 10*60 + 39, 10}
+	boundary := minute{20160121, 10*60 + 40, 11}
+	retained := minute{20160121, 10*60 + 40, 12}
+	later := minute{20160121, 10*60 + 41, 13}
+	last := minute{20160122, 9*60 + 31, 14}
+	for _, tc := range []struct {
+		name    string
+		replies []reply
+		want    []string
+		closes  []float64
+		wantErr string
+	}{
+		{
+			name: "tail ends inside day",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{early, boundary}},
+				{from: 20160115, to: 20160115, bars: []minute{early}},
+				{from: 20160121, to: 20160122, bars: []minute{retained, later, last}},
+				{from: 20160121, to: 20160121, bars: []minute{later, retained}},
+				{from: 20160122, to: 20160122, bars: []minute{last}},
+			},
+			want:   []string{"2016-01-15 13:41", "2016-01-21 10:40", "2016-01-21 10:41", "2016-01-22 09:31"},
+			closes: []float64{10, 12, 13, 14},
+		},
+		{
+			name: "head starts inside day",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{later, last}},
+				{from: 20160115, to: 20160121, bars: []minute{early, retained, later}},
+				{from: 20160115, to: 20160115, bars: []minute{early}},
+				{from: 20160121, to: 20160121, bars: []minute{retained, later}},
+				{from: 20160122, to: 20160122, bars: []minute{last}},
+			},
+			want:   []string{"2016-01-15 13:41", "2016-01-21 10:40", "2016-01-21 10:41", "2016-01-22 09:31"},
+			closes: []float64{10, 12, 13, 14},
+		},
+		{
+			name: "single returned date and empty intervals",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{boundary}},
+				{from: 20160115, to: 20160120},
+				{from: 20160121, to: 20160121, bars: []minute{retained, later}},
+				{from: 20160122, to: 20160122},
+			},
+			want:   []string{"2016-01-21 10:40", "2016-01-21 10:41"},
+			closes: []float64{12, 13},
+		},
+		{
+			name: "continuation fails",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{early, boundary}},
+				{from: 20160115, to: 20160115, bars: []minute{early}},
+				{from: 20160121, to: 20160122, fail: true},
+			},
+			wantErr: io.ErrUnexpectedEOF.Error(),
+		},
+		{
+			name: "empty continuation retries known boundary day",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{early, boundary}},
+				{from: 20160115, to: 20160115, bars: []minute{early}},
+				{from: 20160121, to: 20160122},
+				{from: 20160121, to: 20160121, bars: []minute{retained, later}},
+				{from: 20160122, to: 20160122, bars: []minute{last}},
+			},
+			want:   []string{"2016-01-15 13:41", "2016-01-21 10:40", "2016-01-21 10:41", "2016-01-22 09:31"},
+			closes: []float64{10, 12, 13, 14},
+		},
+		{
+			name: "known boundary day also empty",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{early, boundary}},
+				{from: 20160115, to: 20160115, bars: []minute{early}},
+				{from: 20160121, to: 20160122},
+				{from: 20160121, to: 20160121},
+			},
+			wantErr: "2016-01-21 单日复核返回空响应",
+		},
+		{
+			name: "nonempty boundary day misses a known minute",
+			replies: []reply{
+				{from: 20160115, to: 20160122, bars: []minute{early, boundary}},
+				{from: 20160115, to: 20160115, bars: []minute{early}},
+				{from: 20160121, to: 20160122, bars: []minute{later, last}},
+				{from: 20160121, to: 20160121, bars: []minute{before, later}},
+			},
+			wantErr: "单日复核缺少已读取的分钟 2016-01-21 10:40",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			c := respondingTestClient(t, true, func(h, b []byte) []byte {
+				n := int(requests.Add(1)) - 1
+				from := binary.LittleEndian.Uint32(b[12:16])
+				to := binary.LittleEndian.Uint32(b[16:20])
+				if n >= len(tc.replies) {
+					t.Errorf("unexpected range %d..%d", from, to)
+					return make([]byte, 14)
+				}
+				reply := tc.replies[n]
+				if binary.LittleEndian.Uint16(h[10:12]) != protocol.TypeExBarsRange || from != reply.from || to != reply.to {
+					t.Errorf("request %d range %d..%d, want %d..%d", n, from, to, reply.from, reply.to)
+				}
+				if reply.fail {
+					return []byte{0}
+				}
+				data := make([]byte, 14+32*len(reply.bars))
+				binary.LittleEndian.PutUint16(data[12:14], uint16(len(reply.bars)))
+				sample := completionRange()[14:]
+				for j, bar := range reply.bars {
+					record := data[14+32*j : 14+32*(j+1)]
+					copy(record, sample)
+					date := (bar.date/10000-2004)*2048 + bar.date%10000
+					binary.LittleEndian.PutUint16(record[0:2], uint16(date))
+					binary.LittleEndian.PutUint16(record[2:4], bar.clock)
+					binary.LittleEndian.PutUint32(record[16:20], math.Float32bits(bar.close))
+				}
+				return data
+			})
+			r, err := c.GetKlineRange("00700.31", "20160115", "20160122")
+			if int(requests.Load()) != len(tc.replies) {
+				t.Errorf("requests=%d, want %d", requests.Load(), len(tc.replies))
+			}
+			if tc.wantErr != "" {
+				if r != nil || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("response=%v error=%v, want no partial result and error containing %q", r, err, tc.wantErr)
+				}
+				if tc.wantErr == io.ErrUnexpectedEOF.Error() && !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("error should wrap unexpected EOF: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Count != len(tc.want) || len(r.List) != len(tc.want) {
+				t.Fatalf("count=%d rows=%v, want %v", r.Count, r.List, tc.want)
+			}
+			for j, row := range r.List {
+				if row.Time != tc.want[j] || row.Close != tc.closes[j] || row.RangeExtended == nil || row.RangeExtended.Close != row.Close {
+					t.Errorf("row %d time=%s close=%v, want %s close=%v", j, row.Time, row.Close, tc.want[j], tc.closes[j])
+				}
+			}
+		})
+	}
+}
+
+func TestExtendedKlineRangeContinuationDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		dial     time.Duration
+		deadline time.Duration
+		want     time.Duration
+		requests int32
+	}{
+		{name: "default", want: time.Minute, requests: 2},
+		{name: "caller deadline", deadline: 90 * time.Second, want: 90 * time.Second, requests: 2},
+		{name: "default starts after dial", dial: 25 * time.Second, want: 85 * time.Second, requests: 2},
+		{name: "caller deadline spans dial and query", dial: 25 * time.Second, deadline: 90 * time.Second, want: 90 * time.Second, requests: 2},
+		{name: "caller deadline cancels dial", dial: 25 * time.Second, deadline: 15 * time.Second, want: 15 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var requests atomic.Int32
+				release := make(chan struct{})
+				defer close(release)
+				c := respondingTestClient(t, true, func(_, _ []byte) []byte {
+					if requests.Add(1) > 1 {
+						<-release
+					}
+					return completionRange()
+				})
+				var client Client = c.protocolClient
+				if tc.dial > 0 {
+					market := newMarketClient()
+					t.Cleanup(func() { _ = market.Close() })
+					market.dial[1] = func(ctx context.Context) (protocolClient, error) {
+						select {
+						case <-time.After(tc.dial):
+							return c.protocolClient, nil
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+					client = market
+				}
+				client.SetTimeout(2 * time.Minute)
+				if tc.deadline > 0 {
+					ctx, cancel := context.WithTimeout(t.Context(), tc.deadline)
+					defer cancel()
+					client = WithContext(ctx, client)
+				}
+				started := time.Now()
+				r, err := client.GetKlineRange("00700.31", "20261009", "20261010")
+				if elapsed := time.Since(started); r != nil || !errors.Is(err, context.DeadlineExceeded) || requests.Load() != tc.requests || elapsed != tc.want {
+					t.Fatalf("response=%v error=%v requests=%d elapsed=%v, want %d requests after %v", r, err, requests.Load(), elapsed, tc.requests, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestStandardKlineRangeChecksPageBeyondBoundary(t *testing.T) {
+	var requests atomic.Int32
+	c := respondingTestClient(t, false, func(_, b []byte) []byte {
+		requests.Add(1)
+		switch start := binary.LittleEndian.Uint16(b[12:14]); start {
+		case 0:
+			return completionStandardBars([]uint32{20261124, 20261127}, []uint16{571, 571}, false)
+		case 2:
+			return completionStandardBars([]uint32{20261123, 20261124, 20261125, 20261126}, []uint16{571, 571, 571, 571}, false)
+		case 6:
+			return completionStandardBars([]uint32{20261122}, []uint16{571}, false)
+		default:
+			t.Errorf("unexpected offset %d", start)
+			return completionStandardBars(nil, nil, false)
+		}
+	})
+	r, err := c.GetKlineRange("sz000001", "20261125", "20261127")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var times []string
+	for _, row := range r.List {
+		times = append(times, row.Time)
+	}
+	want := []string{"2026-11-25 09:31", "2026-11-26 09:31", "2026-11-27 09:31"}
+	if !slices.Equal(times, want) || r.Count != len(want) || requests.Load() != 3 {
+		t.Fatalf("count=%d times=%v requests=%d", r.Count, times, requests.Load())
+	}
+}
+
+func TestStandardKlineRangeAtOffsetLimit(t *testing.T) {
+	const minutesPerSession = 240
+	const olderSessions = 5
+	const pageSize = 700
+	const lastPageOffset = 65535 / pageSize * pageSize
+	const latest = olderSessions*minutesPerSession + lastPageOffset - 1
+	from := time.Date(2021, 3, 1, 0, 0, 0, 0, time.UTC)
+	var times []time.Time
+	for day := from.AddDate(0, 0, -7); len(times) <= latest; day = day.AddDate(0, 0, 1) {
+		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			continue
+		}
+		for minute := 0; minute < minutesPerSession; minute++ {
+			clock := 9*60 + 31 + minute
+			if minute >= 120 {
+				clock += 90
+			}
+			times = append(times, day.Add(time.Duration(clock)*time.Minute))
+		}
+	}
+	for _, tc := range []struct {
+		name, date string
+		wantErr    bool
+	}{
+		{name: "entire page before start", date: "20210301"},
+		{name: "page still intersects range", date: "20210226", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			c := respondingTestClient(t, false, func(_, b []byte) []byte {
+				requests.Add(1)
+				start := int(binary.LittleEndian.Uint16(b[12:14]))
+				count := int(binary.LittleEndian.Uint16(b[14:16]))
+				days, minutes := make([]uint32, count), make([]uint16, count)
+				for j := range days {
+					at := times[latest-start-count+j+1]
+					days[j] = uint32(at.Year()*10000 + int(at.Month())*100 + at.Day())
+					minutes[j] = uint16(60*at.Hour() + at.Minute())
+				}
+				return completionStandardBars(days, minutes, false)
+			})
+			r, err := c.GetKlineRange("sz000001", tc.date, tc.date)
+			if requests.Load() != 94 {
+				t.Fatalf("requests=%d, want 94", requests.Load())
+			}
+			if tc.wantErr {
+				if r != nil || err == nil || !strings.Contains(err.Error(), "偏移超过协议 uint16 上限") {
+					t.Fatalf("has result=%t error=%v, want offset error and no result", r != nil, err)
+				}
+				return
+			}
+			if err != nil || r == nil {
+				t.Fatalf("has result=%t error=%v, want %d minutes", r != nil, err, minutesPerSession)
+			}
+			if r.Count != minutesPerSession || len(r.List) != minutesPerSession {
+				t.Fatalf("count=%d rows=%d, want %d minutes", r.Count, len(r.List), minutesPerSession)
+			}
+			first, last := r.List[0], r.List[len(r.List)-1]
+			if first.Time != "2021-03-01 09:31" || last.Time != "2021-03-01 15:00" || first.Standard.Last != 10 {
+				t.Fatalf("first=%s previous close=%v last=%s", first.Time, first.Standard.Last, last.Time)
+			}
+		})
+	}
+}
+
 func TestUnifiedConvenienceAndRange(t *testing.T) {
 	for _, extended := range []bool{false, true} {
 		t.Run(map[bool]string{false: "standard", true: "extended"}[extended], func(t *testing.T) {
@@ -587,15 +904,138 @@ func TestUnifiedKlinePaginationLast(t *testing.T) {
 	}
 }
 
-type benchmarkKlineSource struct{ querySource }
+func TestUnifiedKlineOverlappingPages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		until bool
+		times []string
+	}{
+		{name: "all", times: []string{"2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"}},
+		{name: "until conflict", until: true, times: []string{"2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			c := respondingTestClient(t, false, func(_, b []byte) []byte {
+				page := requests.Add(1) - 1
+				start := binary.LittleEndian.Uint16(b[12:14])
+				if start != uint16(page)*3 {
+					t.Errorf("page %d offset %d, want %d", page, start, page*3)
+				}
+				switch page {
+				case 0:
+					return completionStandardBars([]uint32{20261125, 20261126, 20261127}, nil, false)
+				case 1, 2:
+					days := []uint32{20261125, 20261126, 20261127}
+					if page == 2 {
+						days = []uint32{20261124, 20261125, 20261126}
+					}
+					bars := completionStandardBars(days, nil, false)
+					bars[6]-- // 第一根开盘差少一厘，三条收盘均为 9.999。
+					return bars
+				default:
+					return completionStandardBars(nil, nil, false)
+				}
+			})
+			var r *KlineResp
+			var err error
+			wantRequests := int32(4)
+			if tc.until {
+				var visited []string
+				wantRequests = 3
+				r, err = c.GetKlineDayUntil("sz000001", func(k Kline) bool {
+					visited = append(visited, k.Time)
+					return k.Close == 9.999
+				})
+				want := []string{"2026-11-27", "2026-11-26", "2026-11-25", "2026-11-24"}
+				if !slices.Equal(visited, want) {
+					t.Errorf("stop visited %v, want %v", visited, want)
+				}
+			} else {
+				r, err = c.GetKlineDayAll("sz000001")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var times []string
+			for j, k := range r.List {
+				times = append(times, k.Time)
+				if k.Time >= "2026-11-25" && k.Close != 10 {
+					t.Errorf("%s kept older page close %v", k.Time, k.Close)
+				}
+				if j > 0 && k.Standard.Last != r.List[j-1].Standard.Close {
+					t.Errorf("%s previous close = %v, want %v", k.Time, k.Standard.Last, r.List[j-1].Standard.Close)
+				}
+			}
+			if !slices.Equal(times, tc.times) || r.Count != len(times) || requests.Load() != wantRequests {
+				t.Fatalf("count=%d times=%v requests=%d", r.Count, times, requests.Load())
+			}
+		})
+	}
+}
 
-func (benchmarkKlineSource) GetKline(_ uint8, _ string, start, count uint16) (*KlineResp, error) {
-	n := min(int(count), max(0, 64000-int(start)))
-	return &KlineResp{List: make([]Kline, n), Count: n}, nil
+func TestKlineUntilKeepsPreviousCloseAtBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pages [][]uint32
+	}{
+		{name: "duplicate in boundary page", pages: [][]uint32{{20261124, 20261125, 20261125, 20261126}}},
+		{name: "interleaved pages", pages: [][]uint32{{20261123, 20261126, 20261127}, {20261124, 20261125, 20261126}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			c := respondingTestClient(t, false, func(_, _ []byte) []byte {
+				page := int(requests.Add(1)) - 1
+				if page >= len(tc.pages) {
+					t.Error("requested more history after matching")
+					return completionStandardBars(nil, nil, false)
+				}
+				days := tc.pages[page]
+				bars := completionStandardBars(days, nil, false)
+				if days[0] == 20261124 {
+					bars[6] -= 2 // 第一根收盘 9.998，此后逐根增加一厘。
+					for j := 1; j < len(days); j++ {
+						bars[24+16*(j-1)] = 1
+					}
+				}
+				return bars
+			})
+			r, err := c.GetKlineDayUntil("sz000001", func(k Kline) bool { return k.Time == "2026-11-25" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCount := 1 + len(tc.pages)
+			if requests.Load() != int32(len(tc.pages)) || r.Count != wantCount || len(r.List) != wantCount {
+				t.Fatalf("count=%d list=%d requests=%d", r.Count, len(r.List), requests.Load())
+			}
+			first := r.List[0]
+			if first.Time != "2026-11-25" || first.Standard.Last != 9.998 {
+				t.Fatalf("first time=%q previous close=%v", first.Time, first.Standard.Last)
+			}
+			if len(tc.pages) == 1 && first.Close != 10 {
+				t.Fatalf("kept close=%v, want the last version in the page", first.Close)
+			}
+		})
+	}
+}
+
+type benchmarkKlineSource struct {
+	querySource
+	bars []Kline
+}
+
+func (s benchmarkKlineSource) GetKline(_ uint8, _ string, start, count uint16) (*KlineResp, error) {
+	end := max(0, len(s.bars)-int(start))
+	page := slices.Clone(s.bars[max(0, end-int(count)):end])
+	return &KlineResp{List: page, Count: len(page)}, nil
 }
 
 func BenchmarkKlineLongPagination(b *testing.B) {
-	q := queries{source: benchmarkKlineSource{}}
+	bars := make([]Kline, 64000)
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	for j := range bars {
+		bars[j].Time = start.Add(time.Duration(j) * time.Minute).Format(protocol.TimeLayout)
+	}
+	q := queries{source: benchmarkKlineSource{bars: bars}}
 	b.ReportAllocs()
 	for b.Loop() {
 		r, err := q.GetKlineAll(protocol.TypeKlineMinute, "sz000001")

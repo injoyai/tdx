@@ -102,7 +102,7 @@ type Client interface {
 	GetKline60MinuteAll(code string) (*KlineResp, error)
 	// GetKline60MinuteUntil 读取六十分钟 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKline60MinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error)
-	// GetKlineAll 分页读取指定周期的全部可用 K 线，返回时间升序；偏移超过协议上限时报错。
+	// GetKlineAll 分页读取指定周期的全部可用 K 线，合并规则同 GetKlineUntil。偏移超过上限时报错。
 	GetKlineAll(category uint8, code string) (*KlineResp, error)
 	// GetKlineDay 获取日 K 线的一页数据，分页参数同 GetKline。
 	GetKlineDay(code string, start, count uint16) (*KlineResp, error)
@@ -130,9 +130,13 @@ type Client interface {
 	GetKlineQuarterAll(code string) (*KlineResp, error)
 	// GetKlineQuarterUntil 读取季 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKlineQuarterUntil(code string, stop func(Kline) bool) (*KlineResp, error)
-	// GetKlineRange 获取包含两端日期的一分钟线；日期为 YYYYMMDD，扩展区间原始字段在 RangeExtended。
+	// GetKlineRange 获取包含两端日期的一分钟线。日期为 YYYYMMDD，扩展原始字段在 RangeExtended。
+	// 扩展行情续查响应首尾涉及的日期，按分钟去重。单日复核缺少已读分钟或请求失败时返回错误。
+	// 扩展区间查询在连接就绪后默认共用一分钟超时。请求上下文的显式截止时间也约束首次建连。
 	GetKlineRange(code, startDate, endDate string) (*KlineResp, error)
-	// GetKlineUntil 由近到远分页，stop 必须非 nil；返回时间升序并包含首次命中停止条件的记录。
+	// GetKlineUntil 由近到远分页，页内按时间从新到旧调用非 nil 的 stop，直到首次命中。
+	// 同一时间仅检查偏移较小的页内最后一根。结果从命中记录开始，按时间严格升序。
+	// 回调里的 Standard.Last 为页内解码值，最终结果按已读记录衔接前收。
 	GetKlineUntil(category uint8, code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineWeek 获取周 K 线的一页数据，分页参数同 GetKline。
 	GetKlineWeek(code string, start, count uint16) (*KlineResp, error)

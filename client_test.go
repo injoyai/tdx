@@ -597,6 +597,7 @@ func TestMarketClientExtendedKlineAmount(t *testing.T) {
 
 func TestMarketClientKlinePagination(t *testing.T) {
 	var calls atomic.Int32
+	latest := time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC)
 	c := marketTestClient(t, nil, func(_, b []byte) []byte {
 		calls.Add(1)
 		start := int(binary.LittleEndian.Uint32(b[14:18]))
@@ -607,7 +608,8 @@ func TestMarketClientKlinePagination(t *testing.T) {
 		data := make([]byte, 20+n*32)
 		binary.LittleEndian.PutUint16(data[18:20], uint16(n))
 		for j := 0; j < n; j++ {
-			bar := testExtendedBar(20261009)
+			y, m, d := latest.AddDate(0, 0, j+1-start-n).Date()
+			bar := testExtendedBar(uint32(y*10000 + int(m)*100 + d))
 			binary.LittleEndian.PutUint32(bar[44:48], uint32(1000-start-n+j))
 			copy(data[20+j*32:], bar[20:])
 		}

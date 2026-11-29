@@ -469,7 +469,7 @@ func (c *MarketClient) GetMarkets() ([]Exchange, error) {
 
 // GetKlineRange 查询包含两端日期的一分钟线，由对应协议客户端读取。
 func (c *MarketClient) GetKlineRange(code, startDate, endDate string) (*KlineResp, error) {
-	if _, _, _, _, err := klineRangeDates(startDate, endDate); err != nil {
+	if _, _, err := klineRangeDates(startDate, endDate); err != nil {
 		return nil, err
 	}
 	link, err := c.quoteConnection(code)
