@@ -76,7 +76,7 @@ type Client interface {
 	GetHistoryTradeDay(date, code string) (*TradeResp, error)
 	// GetHistoryTradeFull 按指定市场日历读取截至当前时间的可用历史分笔。
 	GetHistoryTradeFull(code string, calendar TradingCalendar) (*TradeResp, error)
-	// GetIndexCodeAll 获取沪深指数代码及 bj899050，返回值带市场前缀。
+	// GetIndexCodeAll 获取沪深指数代码及北交所预置指数 bj899050、bj899601，返回值带市场前缀。
 	GetIndexCodeAll() ([]string, error)
 	// GetKline15Minute 获取十五分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline15Minute(code string, start, count uint16) (*KlineResp, error)

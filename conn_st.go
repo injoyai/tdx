@@ -403,9 +403,10 @@ func (c *StConn) GetETFCodeAll() ([]string, error) {
 	return c.codeList(nil, protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
 
-// GetIndexCodeAll 获取所有指数代码,带前缀例sz399001
+// GetIndexCodeAll 获取沪深指数代码并附加北交所预置指数，返回带市场前缀的代码。
 func (c *StConn) GetIndexCodeAll() ([]string, error) {
-	return c.codeList([]string{"bj899050"}, protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ)
+	// 北交所代码报表缺少指数，使用交易所公布的北证50和北证专精特新代码。
+	return c.codeList([]string{"bj899050", "bj899601"}, protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
 
 func (c *StConn) codeList(ls []string, match func(string) bool, exchanges ...protocol.Exchange) ([]string, error) {

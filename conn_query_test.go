@@ -99,7 +99,7 @@ func TestCodeListsAndReports(t *testing.T) {
 	}{
 		{"stocks", c.GetStockCodeAll, []string{"sh600000", "sz000001", "bj920001"}},
 		{"etfs", c.GetETFCodeAll, []string{"sh510300", "sz159001"}},
-		{"indexes", c.GetIndexCodeAll, []string{"bj899050", "sh000001", "sh880001", "sz399001"}},
+		{"indexes", c.GetIndexCodeAll, []string{"bj899050", "bj899601", "sh000001", "sh880001", "sz399001"}},
 	} {
 		got, err := tc.get()
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
