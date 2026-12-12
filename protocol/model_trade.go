@@ -158,11 +158,15 @@ func (ts Trades) SideVolumes() (sell int64, buy int64) {
 	return
 }
 
-// Klines 按分笔自带的交易日期与时区合并为沪深 241 根分钟线，保留 09:30 竞价，按每手百股计算成交额。
+// Klines 按分笔自带的交易日期与时区合并为沪深 241 根盘中分钟线，保留 09:30 竞价，按每手百股计算成交额。
 func (ts Trades) Klines() Klines {
 	//按天分割
 	m := make(types.SortMap[int64, Trades])
 	for _, v := range ts {
+		// 盘后成交保留在分笔中，不能算入 15:00 的收盘分钟。
+		if minutes(v.Time) > 15*60 {
+			continue
+		}
 		//获取当天零点的时间戳
 		unix := time.Date(v.Time.Year(), v.Time.Month(), v.Time.Day(), 0, 0, 0, 0, v.Time.Location()).Unix()
 		m[unix] = append(m[unix], v)

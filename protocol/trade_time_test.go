@@ -15,6 +15,8 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 		{Time: at.Add(time.Minute), Price: 11, Volume: 1},
 		{Time: time.Date(2026, 10, 20, 11, 30, 0, 0, Location()), Price: 12, Volume: 2},
 		{Time: time.Date(2026, 10, 20, 13, 0, 0, 0, Location()), Price: 13, Volume: 3},
+		{Time: time.Date(2026, 10, 20, 14, 59, 0, 0, Location()), Price: 13, Volume: 5},
+		{Time: time.Date(2026, 10, 20, 15, 18, 0, 0, Location()), Price: 13, Volume: 9},
 		{Time: at.AddDate(0, 0, 1), Price: 14, Volume: 4},
 	}
 	ks := trades.Klines()
@@ -28,7 +30,7 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 	}{
 		{0, "2026-10-20 09:30", 100}, {1, "2026-10-20 09:31", 1},
 		{120, "2026-10-20 11:30", 2}, {121, "2026-10-20 13:01", 3},
-		{240, "2026-10-20 15:00", 0}, {241, "2026-10-21 09:30", 4},
+		{240, "2026-10-20 15:00", 5}, {241, "2026-10-21 09:30", 4},
 	} {
 		k := ks[tc.index]
 		_, offset := k.Time.Zone()
