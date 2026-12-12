@@ -32,6 +32,8 @@ type coverageRecord struct {
 	From          string // 源日期时分 YYYY-MM-DD HH:MM
 	Through       string // 同一源时间口径的右开端点；原生扫描为空
 	TradeFallback bool
+	// 旧标记没有检查钟面之外的记录，升级后由同步任务重新核验。
+	MergedVolumeChecked bool `xorm:"default 0"`
 }
 
 func (*coverageRecord) TableName() string { return "minuteCoverage" }

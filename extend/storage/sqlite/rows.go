@@ -57,19 +57,12 @@ func upsertDay(db *xorm.Engine, from string, ks []*model.KlineDay) error {
 	})
 }
 
-// upsertMin 增量写分钟线：删除 Time>=from 后批量插入新数据（事务内，幂等）。
-// 空数据跳过写入，同 upsertDay。
-func upsertMin(db *xorm.Engine, from string, ks []*model.KlineMinute) error {
-	if len(ks) == 0 {
-		return nil
+func writeMin(session *xorm.Session, from, before string, ks []*model.KlineMinute) error {
+	del := session.Where("Time >= ?", from)
+	if before != "" {
+		del = del.And("Time < ?", before)
 	}
-	return transaction(db, func(session *xorm.Session) error {
-		return writeMin(session, from, ks)
-	})
-}
-
-func writeMin(session *xorm.Session, from string, ks []*model.KlineMinute) error {
-	if _, err := session.Where("Time >= ?", from).Delete(new(model.KlineMinute)); err != nil {
+	if _, err := del.Delete(new(model.KlineMinute)); err != nil {
 		return err
 	}
 	return insertBatch(session, minCols, func(start, end int) error {

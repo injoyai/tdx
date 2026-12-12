@@ -16,6 +16,7 @@ import (
 )
 
 var _ storage.BarStore = (*PullStore)(nil)
+var _ storage.MinuteRangeStore = (*PullStore)(nil)
 var _ storage.DefinitionStore = (*PullStore)(nil)
 
 // PullStore 保留一代码一日线库、一代码一年一分钟库的存储布局。
@@ -189,41 +190,69 @@ func (s *PullStore) SaveDay(code model.Code, from string, ks []*model.KlineDay) 
 	return upsertDay(db, from, ks)
 }
 
-// SaveMinute 打开某代码指定年份分钟库并增量写入（删除 Time>=from 后插入，事务内幂等）。
-// 空数据直接跳过（不打开库文件，避免创建空库）。
-func (s *PullStore) saveMinute(code model.Code, year int, from string, ks []*model.KlineMinute) error {
-	if len(ks) == 0 {
+// SaveMinute 原子保存分钟数据及仍然有效的分笔覆盖标记。
+func (s *PullStore) SaveMinute(code model.Code, year int, from string, ks []*model.KlineMinute, coverage *model.MinuteCoverage) error {
+	return s.saveMinutes(code, year, storage.MinuteRange{From: from, Rows: ks, Coverage: coverage})
+}
+
+// ReplaceMinuteRange 在同一事务内核对快照并替换指定范围。
+func (s *PullStore) ReplaceMinuteRange(code model.Code, year int, batch storage.MinuteRange) error {
+	if len(batch.Rows) == 0 {
 		return nil
 	}
-	if err := model.ValidateMinutes(year, from, ks); err != nil {
+	if err := model.ValidateTimeRange(batch.From, batch.Before, protocol.TimeLayout); err != nil {
 		return err
+	}
+	if batch.From < fmt.Sprintf("%04d-01-01 00:00", year) || batch.Before <= batch.From ||
+		(year < 9999 && batch.Before > fmt.Sprintf("%04d-01-01 00:00", year+1)) {
+		return fmt.Errorf("sqlite: 年份 %d 的分钟替换范围无效 %s..%s", year, batch.From, batch.Before)
+	}
+	if c := batch.Coverage; c != nil && (!c.TradeFallback || c.From < batch.From || c.Through > batch.Before || c.Through <= c.From) {
+		return fmt.Errorf("sqlite: 核验覆盖超出分钟替换范围 %s..%s", batch.From, batch.Before)
+	}
+	if batch.Coverage != nil {
+		if err := model.ValidateTimeRange(batch.Coverage.From, batch.Coverage.Through, protocol.TimeLayout); err != nil {
+			return err
+		}
+	}
+	if err := model.ValidateMinutes(year, batch.From, batch.Previous); err != nil {
+		return err
+	}
+	for _, row := range batch.Previous {
+		if row.Time < batch.From || row.Time >= batch.Before {
+			return fmt.Errorf("sqlite: 快照分钟 %s 超出替换范围 %s..%s", row.Time, batch.From, batch.Before)
+		}
+	}
+	return s.saveMinutes(code, year, batch)
+}
+
+func (s *PullStore) saveMinutes(code model.Code, year int, batch storage.MinuteRange) error {
+	if err := validateMinuteCode(code, year); err != nil {
+		return err
+	}
+	if len(batch.Rows) == 0 {
+		return nil
+	}
+	if err := model.ValidateMinutes(year, batch.From, batch.Rows); err != nil {
+		return err
+	}
+	if batch.Before != "" {
+		for _, row := range batch.Rows {
+			if row.Time < batch.From || row.Time >= batch.Before {
+				return fmt.Errorf("sqlite: 分钟 %s 超出替换范围 %s..%s", row.Time, batch.From, batch.Before)
+			}
+		}
+	} else if batch.Coverage != nil {
+		if err := model.ValidateTimeRange(batch.Coverage.From, "", protocol.TimeLayout); err != nil {
+			return err
+		}
 	}
 	db, release, err := s.openMinute(code, year)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return upsertMin(db, from, ks)
-}
-
-// SaveMinute 原子保存分钟数据；coverage 非空时同时合并覆盖标记。
-func (s *PullStore) SaveMinute(code model.Code, year int, from string, ks []*model.KlineMinute, coverage *model.MinuteCoverage) error {
-	if err := validateMinuteCode(code, year); err != nil {
-		return err
-	}
-	if len(ks) == 0 {
-		return nil
-	}
-	if err := model.ValidateMinutes(year, from, ks); err != nil {
-		return err
-	}
-	if coverage != nil {
-		if err := model.ValidateMinutes(year, coverage.From, ks); err != nil {
-			return err
-		}
-		return s.saveMinuteCoverage(code, year, from, ks, *coverage)
-	}
-	return s.saveMinute(code, year, from, ks)
+	return saveMinuteRows(db, batch)
 }
 
 // MinuteExists 判断某代码指定年份的分钟线文件是否已存在；文件系统错误按不存在处理。

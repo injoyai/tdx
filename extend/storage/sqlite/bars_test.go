@@ -1,12 +1,14 @@
 package sqlite
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/injoyai/tdx/v2/extend/model"
+	"github.com/injoyai/tdx/v2/extend/storage"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -396,4 +398,55 @@ func TestInsertBatchOverLimit(t *testing.T) {
 		t.Errorf("首尾源时间不符: got %s..%s, want %s..%s",
 			got[0].Time, got[199].Time, ks[0].Time, ks[199].Time)
 	}
+}
+
+func TestReplaceMinuteRangeChecksSnapshotAndCoverage(t *testing.T) {
+	s := testStore(t)
+	code := model.Code{Market: protocol.MarketSH, Code: "sh600000"}
+	const year = 2026
+	from, before := "2026-01-05 09:30", "2026-01-05 09:31"
+	first := &model.KlineMinute{Time: from, Volume: 100, Amount: testAmount(1000)}
+	tail := &model.KlineMinute{Time: before, Volume: 200}
+	oldMark := &model.MinuteCoverage{From: from, Through: "2026-01-05 09:32", TradeFallback: true, IntradayVolumeChecked: true}
+	if err := s.SaveMinute(code, year, from, []*model.KlineMinute{first, tail}, oldMark); err != nil {
+		t.Fatal(err)
+	}
+	revised := &model.KlineMinute{Time: from, Volume: 300}
+	newMark := *oldMark
+	newMark.Through = before
+	batch := storage.MinuteRange{From: from, Before: before, Previous: []*model.KlineMinute{first}, Rows: []*model.KlineMinute{revised}, Coverage: &newMark}
+	check := func(want *model.KlineMinute) {
+		t.Helper()
+		rows, err := s.QueryMinute(code, from, before)
+		if err != nil || len(rows) != 2 || !sameMinute(rows[0], want) || !sameMinute(rows[1], tail) {
+			t.Fatalf("分钟记录=%+v, err=%v", rows, err)
+		}
+		mark, err := s.QueryMinuteCoverage(code, year)
+		if err != nil || mark == nil || *mark != *oldMark {
+			t.Fatalf("覆盖=%+v, err=%v", mark, err)
+		}
+	}
+	if err := s.ReplaceMinuteRange(code, year, batch); !errors.Is(err, storage.ErrMinuteRangeChanged) {
+		t.Fatalf("覆盖快照已变化，得到 %v", err)
+	}
+	batch.PreviousCoverage = oldMark
+
+	stale := *first
+	stale.Amount = nil
+	batch.Previous = []*model.KlineMinute{&stale}
+	if err := s.ReplaceMinuteRange(code, year, batch); !errors.Is(err, storage.ErrMinuteRangeChanged) {
+		t.Fatalf("同一分钟的成交额已变化，得到 %v", err)
+	}
+	batch.Previous = []*model.KlineMinute{first}
+
+	batch.Rows = []*model.KlineMinute{revised, revised}
+	if err := s.ReplaceMinuteRange(code, year, batch); err == nil {
+		t.Fatal("重复时间应当回滚")
+	}
+	check(first)
+	batch.Rows = []*model.KlineMinute{revised}
+	if err := s.ReplaceMinuteRange(code, year, batch); err != nil {
+		t.Fatal(err)
+	}
+	check(revised)
 }

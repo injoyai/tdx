@@ -46,8 +46,9 @@ KlineDay／KlineMinute.Amount 与统一 Client 一样使用 *float64，nil 为�
 - 按 Code.Market、Code.Code 隔离证券；分钟写入限于指定年份。代码比较保留期货合约大小写。
 - 日线时间为 YYYY-MM-DD；分钟为 YYYY-MM-DD HH:MM。不推导 Unix 或来源时区。查询升序、包含 start/end，空端点不限范围。无记录返回空、最后时间返回空字符串。
 - SaveDay、SaveMinute 原子删除指定证券 Time>=from 的尾部后插入；from 为空表示覆盖全部日线或指定年分钟。空切片不删除行情或写覆盖状态。
-- SaveMinute 的 coverage 非空时，行情和覆盖状态必须一起提交。实际写入起点 from 可能晚于 coverage.From，不能误删服务器未返回的本地前缀。
-- 原生覆盖区间按现有语义合并；分笔补全仅合并相接／重叠的区间。空历史扫描的 7 天复查、更早请求范围和时钟回退检查由 pull 处理，后端只保存 From、CheckedAt。
+- SaveMinute 同时提交分钟线和覆盖状态。实际写入起点 from 可以晚于 coverage.From。普通写入新增、更改或删除核验范围内的记录时，分笔覆盖只保留最早变更之前的前缀。原样重写保留覆盖。
+- 分笔兜底使用 `storage.MinuteRangeStore.ReplaceMinuteRange`。替换范围为 `[From, Before)`，覆盖截止与替换截止分别管理。实现须在同一事务内检查该范围的原分钟快照及旧覆盖，然后替换分钟并更新覆盖。快照有变化时返回 `storage.ErrMinuteRangeChanged`，等待读取新快照后重试。区间外分钟保留，直接调用 SaveMinute 时仍按删尾契约执行。
+- 原生覆盖区间按现有语义合并。分笔兜底只合并 `IntradayVolumeChecked` 相同且相接或重叠的有效区间。该字段表示盘中分笔量与日线匹配，合并后钟面完整且盘中总量一致。SQLite 旧分笔标记在升级后按未核验读取。启用分笔兜底的自定义 BarStore 须持久化该字段，实现分笔覆盖的合并和失效，并在迁移时使此前未核对整日钟面的标记失效。空历史扫描的 7 天复查、更早请求范围和时钟回退检查由 pull 处理，后端只保存 From、CheckedAt。
 - Identity 稳定且非空，区分数据集，用于任务去重；不得含凭证。相同数据集的连接使用同一身份。
 - 市场拉取全部成功才可写完成标记；某市场失败后重试不应影响其他已成功市场。
 

@@ -1,13 +1,18 @@
 package storage
 
-import "github.com/injoyai/tdx/v2/extend/model"
+import (
+	"errors"
+
+	"github.com/injoyai/tdx/v2/extend/model"
+)
 
 // BarStore 是行情持久化边界，不要求 SQL、文件或指定 ORM。
 // 所有方法须支持并发调用，并严格按 Code.Market/Code.Code 隔离证券。
 // Identity 是稳定的存储命名空间，用于任务去重；不同数据集不能共用身份，不能包含密码。
 // 查询按源时间升序返回，空端点不限范围；无行情返回空、无最后时间返回空字符串。
 // SaveDay/SaveMinute 原子删除指定证券 Time>=from 的尾部后插入 rows；分钟只影响指定年。
-// coverage 非空时，分钟数据与覆盖标记须原子提交，并合并相容的既有覆盖范围。
+// 分笔覆盖与分钟数据同事务更新。coverage 非空时合并有效且相容的区间。
+// 普通写入改变已核验记录时，分笔覆盖只保留第一个变更之前的有效前缀。
 // 空数据不删除行情或写完成标记。注入的存储由调用方关闭。
 type BarStore interface {
 	// 完成标记使用 Unix 秒，独立于行情源时间；pull 保存本轮已处理的更新窗口边界。
@@ -26,6 +31,25 @@ type BarStore interface {
 	QueryMinuteCoverage(code model.Code, year int) (*model.MinuteCoverage, error)
 	LoadMinuteEmptyScan(code model.Code, year int) (*model.MinuteEmptyScan, error)
 	SaveMinuteEmptyScan(code model.Code, year int, scan model.MinuteEmptyScan) error
+}
+
+// ErrMinuteRangeChanged 表示快照已变化，调用方须重新读取后再试。
+var ErrMinuteRangeChanged = errors.New("分钟范围或覆盖状态已变化")
+
+// MinuteRange 是分钟替换批次。From 包含，Before 不包含。
+// Previous 按时间升序包含该区间读到的全部记录，PreviousCoverage 是读到的覆盖状态。
+// Rows 是该区间的完整替换结果。Coverage 为空时按普通写入处理覆盖失效。
+type MinuteRange struct {
+	From, Before               string
+	Previous, Rows             []*model.KlineMinute
+	PreviousCoverage, Coverage *model.MinuteCoverage
+}
+
+// MinuteRangeStore 为分笔兜底提供有界写入。实现须在同一事务内比较分钟快照
+// 和覆盖状态，再替换指定区间并保存覆盖。快照不符时返回 ErrMinuteRangeChanged，
+// 区间外记录不参与替换。Rows 为空时不写入。
+type MinuteRangeStore interface {
+	ReplaceMinuteRange(code model.Code, year int, batch MinuteRange) error
 }
 
 // DefinitionStore optionally provides an atomic definition claim for a BarStore

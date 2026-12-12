@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/injoyai/tdx/v2/extend/model"
+	"github.com/injoyai/tdx/v2/extend/storage"
+	"github.com/injoyai/tdx/v2/protocol"
 )
 
 func TestMinuteSchemaWithoutTimestampColumns(t *testing.T) {
@@ -43,7 +45,7 @@ func TestMinuteSchemaWithoutTimestampColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := upsertMin(db, "2026-01-05 09:32", []*model.KlineMinute{{Time: "2026-01-05 09:32", Close: 11}}); err != nil {
+	if err := saveMinuteRows(db, storage.MinuteRange{From: "2026-01-05 09:32", Rows: []*model.KlineMinute{{Time: "2026-01-05 09:32", Close: 11}}}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := queryMin(db, "", "")
@@ -53,5 +55,41 @@ func TestMinuteSchemaWithoutTimestampColumns(t *testing.T) {
 	legacy, err := db.QueryString("SELECT Unix, TimeZone FROM KlineMinute WHERE Time='2026-01-05 09:31'")
 	if err != nil || len(legacy) != 1 || legacy[0]["Unix"] != "1234567890" || legacy[0]["TimeZone"] != "UTC+08:00" {
 		t.Fatal("legacy data changed", legacy, err)
+	}
+}
+
+func TestMinuteCoverageReadsLegacySchema(t *testing.T) {
+	store := testStore(t)
+	code := model.Code{Market: protocol.MarketSH, Code: "sh600000"}
+	rows := []*model.KlineMinute{{Time: "2025-01-06 09:31", Close: 10}}
+	if err := store.SaveMinute(code, 2025, rows[0].Time, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	db, release, err := store.openMinute(code, 2025)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE minuteCoverage (ID INTEGER PRIMARY KEY, [From] TEXT, Through TEXT, TradeFallback INTEGER, TradeVolumeChecked INTEGER DEFAULT 0, IntradayVolumeChecked INTEGER DEFAULT 0)",
+		"INSERT INTO minuteCoverage VALUES (1, '2025-01-01 00:00', '2026-01-01 00:00', 1, 1, 1)",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			release()
+			t.Fatal(err)
+		}
+	}
+	release()
+
+	old, err := store.QueryMinuteCoverage(code, 2025)
+	if err != nil || old == nil || !old.TradeFallback || old.IntradayVolumeChecked {
+		t.Fatal("没有检查完整钟面的旧覆盖标记应迁移为未校验", old, err)
+	}
+	checked := &model.MinuteCoverage{From: "2025-01-06 00:00", Through: old.Through, TradeFallback: true, IntradayVolumeChecked: true}
+	if err := store.SaveMinute(code, 2025, rows[0].Time, rows, checked); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.QueryMinuteCoverage(code, 2025)
+	if err != nil || got == nil || *got != *checked {
+		t.Fatal("旧覆盖区间不应并入校验后的新区间", got, err)
 	}
 }
