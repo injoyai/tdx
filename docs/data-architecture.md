@@ -78,7 +78,7 @@ Service.Close 只拒绝后续操作，不关闭注入的后端或连接池。应
 
 行情同步默认不打印进度条；Config.OnProgress 可接收串行的逐证券完成事件，Completed 包含最终失败项，成功项与错误分别由 Err 区分。回调应及时返回，不得同步再次调用本 Service.Update。示例把进度写到 stderr，应用决定自己的展示方式。另可配置 OnEvent 接收日线／分钟阶段和市场终态，含本次记录数、源时间及跳过原因；不改变 OnProgress 频率。详见[公开契约](public-contracts.md)。
 
-Retry 是每个阶段的最大尝试次数。仅超时、连接中断等瞬时错误及实现 Temporary() bool 且返回 true 的自定义错误重试；其他错误直接返回。RetryDelay 默认五秒，按倍数退避且最多三十秒，等待可取消。
+Retry 是每个阶段的最大尝试次数。超时、连接中断及实现 Temporary() bool 且返回 true 的自定义错误可重试。分钟阶段遇到快照冲突时，重读本地数据并重新拉取。其他错误直接返回。RetryDelay 默认五秒，按倍数退避且最多三十秒，等待可取消。
 
 内置市场保留原调度默认值；Config.Schedules 可覆盖更新时区、收盘边界和延迟。自定义 Unit 必须配置对应 Schedule 或实现 Schedule() pull.Schedule，避免隐式使用国内时间。显式延迟后的边界必须仍在当地同一天；调度只控制更新时间，不转换行情源时间。
 

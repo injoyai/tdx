@@ -419,6 +419,8 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 
 storage 仅定义行情 BarStore；SQLite 实现在主模块 storage/sqlite。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
 
+自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。[分钟存储契约](storage.md#行情契约)
+
 ## 存量数据库
 
 旧服务使用 `day-kline/`、`min-kline/` 与 `update.db`；新服务按市场存储，例如 `sz/day/sz000001.db` 和 `sz/min/sz000001/sz000001-2026.db`，去重库为 `updated.db`。旧 `cn/*` 市场输入和目录不参与新读写，也不自动迁移。

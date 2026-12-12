@@ -575,7 +575,8 @@ func (s *Service) updateUnit(u Unit) error {
 					if err == nil {
 						return nil
 					}
-					if !retryable(err) || attempt+1 == s.retry {
+					minuteConflict := stage == StageMinute && errors.Is(err, storage.ErrMinuteRangeChanged)
+					if (!minuteConflict && !retryable(err)) || attempt+1 == s.retry {
 						return err
 					}
 					if waitErr := s.retryWait(s.Context(), attempt); waitErr != nil {

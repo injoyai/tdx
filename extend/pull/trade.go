@@ -145,14 +145,7 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		}
 		rows := make([]tdx.Kline, 0, len(ks))
 		for _, k := range ks {
-			// Trades.Klines 按股票的每手百股计算金额，转债按每手张数调整。
-			amount := k.Amount * (float64(info.Trade.VolumeScale) / protocol.SharesPerLot)
-			volume := k.Volume * info.Trade.VolumeScale
-			if info.Trade.Fields.Amount {
-				// 标准合成器保留在 Volume 中的是原始分笔数量槽位的合计。
-				amount = float64(k.Volume) * float64(info.Trade.AmountScale)
-				volume = 0
-			}
+			volume, amount := tradeBarValues(k, info.Trade)
 			rows = append(rows, tdx.Kline{Time: k.Time.Format(protocol.TimeLayout), Open: k.Open, High: k.High,
 				Low: k.Low, Close: k.Close, Volume: volume, Amount: &amount})
 		}
@@ -161,4 +154,15 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		}
 	}
 	return nil
+}
+
+// Trades.Klines 保留原始分笔量，金额按每手百股计算。补线和 CSV 按同一分笔规则转换。
+func tradeBarValues(k *protocol.Kline, rule protocol.TickRule) (volume int64, amount float64) {
+	if rule.Fields.Volume {
+		volume = k.Volume * rule.VolumeScale
+	}
+	if rule.Fields.Amount {
+		return volume, float64(k.Volume) * float64(rule.AmountScale)
+	}
+	return volume, k.Amount * (float64(rule.VolumeScale) / protocol.SharesPerLot)
 }
