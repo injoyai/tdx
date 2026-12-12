@@ -95,3 +95,107 @@ func registerDef(def Definition) error {
 	}
 	return Register(m)
 }
+
+type namedMarket struct {
+	Market
+	info MarketInfo
+}
+
+func (m namedMarket) Info() MarketInfo { return m.info }
+
+func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
+	newMarket := func(t *testing.T, key string, id ID, name string, ex Exchange) namedMarket {
+		t.Helper()
+		m, err := New(Definition{Key: ID(key), Exchange: ex, CodePattern: "[A-Z]+"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := m.Info()
+		info.Routes[0].ID, info.Routes[0].Name = id, name
+		return namedMarket{Market: m, info: info}
+	}
+	for _, tc := range []struct {
+		name, token, alias string
+		exchange           Exchange
+		aliasFirst         bool
+	}{
+		{"alias-first", "collision-alias-first", "COLLISION-ALIAS-FIRST", 249, true},
+		{"route-first", "collision-route-first", "COLLISION-ROUTE-FIRST", 253, false},
+		{"unicode-alias-first", "index-first", "İNDEX-FIRST", 241, true},
+		{"unicode-route-first", "index-second", "İNDEX-SECOND", 243, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alias := newMarket(t, "alias-"+tc.name, ID("alias-"+tc.name), tc.alias, tc.exchange)
+			route := newMarket(t, "route-"+tc.name, ID(tc.token), "其他市场 "+tc.name, tc.exchange+1)
+			first, second := alias, route
+			if !tc.aliasFirst {
+				first, second = route, alias
+			}
+			want := first.info.Routes[0].Exchange
+			if _, registered := routeFor(want); !registered {
+				if err := Register(first); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := Register(second); err == nil {
+				t.Error("冲突的市场注册成功")
+			}
+			for _, input := range []string{tc.token + ".TEST", "TEST." + tc.alias} {
+				got, err := ParseInstrument(input)
+				if err != nil || got.Exchange != want || got.Code != "TEST" {
+					t.Errorf("%q 路由=%+v err=%v，预期市场 %d", input, got, err, want)
+				}
+			}
+			if tc.aliasFirst {
+				got, err := ParseExchange(tc.alias)
+				if err != nil || got != want {
+					t.Errorf("市场别名 %q = %d, err=%v，预期 %d", tc.alias, got, err, want)
+				}
+			}
+			if _, exists := routeFor(second.info.Routes[0].Exchange); exists {
+				t.Error("失败的注册留下了路由")
+			}
+		})
+	}
+	t.Run("same-definition", func(t *testing.T) {
+		for _, id := range []ID{"shared-name", "multi-alias"} {
+			m := newMarket(t, "multi-alias", "multi-alias/default", "Shared-Name", 247)
+			m.info.Routes = append(m.info.Routes, RouteInfo{
+				ID: id, Exchange: 248, Protocol: ProtocolExtended, CodeSource: CodeListExtended,
+			})
+			if err := Register(m); err == nil {
+				t.Errorf("接受了有歧义的路由 %s", id)
+			}
+			if _, exists := routeFor(247); exists {
+				t.Fatal("失败的注册留下了默认路由")
+			}
+		}
+	})
+}
+
+func TestRegisterReservesProtocolNumbers(t *testing.T) {
+	const exchange Exchange = 245
+	m, err := New(Definition{Key: "numeric-alias", Exchange: exchange, CodePattern: "[0-9]+"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"31", "031", "0", "256", "+31", "-1", " 31 "} {
+		info := m.Info()
+		info.Routes[0].Name = name
+		if err := Register(namedMarket{Market: m, info: info}); err == nil {
+			t.Fatalf("接受了数字市场名称 %q", name)
+		}
+		if _, ok := routeFor(exchange); ok {
+			t.Fatal("失败的注册留下了路由")
+		}
+	}
+	for _, input := range []string{"00700.31", "00700.031"} {
+		i, err := ParseInstrument(input)
+		if err != nil || i.Exchange != ExchangeHK {
+			t.Fatalf("%q 解析为 %d, err=%v", input, i.Exchange, err)
+		}
+	}
+	if _, err := ParseInstrument("31.00700"); err == nil {
+		t.Fatal("数字前缀被误当作市场别名")
+	}
+}

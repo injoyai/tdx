@@ -201,6 +201,13 @@ func register(m Market, external bool) error {
 			(route.Protocol != ProtocolStandard && route.Protocol != ProtocolExtended) {
 			return fmt.Errorf("无效市场定义 %q", route.ID)
 		}
+		alias := strings.TrimSpace(route.Name)
+		if len(alias) > 0 && (alias[0] == '+' || alias[0] == '-') {
+			alias = alias[1:]
+		}
+		if isDigits(alias) {
+			return fmt.Errorf("市场名称 %q 保留给协议市场编号", route.Name)
+		}
 		if (route.Protocol == ProtocolStandard && route.CodeSource != CodeListStandard && route.CodeSource != CodeListZHBReport) ||
 			(route.Protocol == ProtocolExtended && route.CodeSource != CodeListExtended) {
 			return fmt.Errorf("市场 %s 的代码来源 %d 与协议 %s 不匹配", route.ID, route.CodeSource, route.Protocol)
@@ -266,28 +273,52 @@ func validRouteID(id ID) bool {
 	return true
 }
 
+func marketNameKey(name string) string { return strings.ToLower(name) }
+
 // checkMarketNames keeps shorthand and raw protocol aliases unambiguous.
 func checkMarketNames(info MarketInfo) error {
 	for _, ex := range rawExchanges {
-		prefix, name := ex.rawPrefix(), ex.rawName()
-		if strings.EqualFold(info.Prefix, name) || (info.Prefix == prefix && info.Routes[0].Exchange != ex) {
+		prefix, name := ex.rawPrefix(), marketNameKey(ex.rawName())
+		if info.Prefix == name || (info.Prefix == prefix && info.Routes[0].Exchange != ex) {
 			return fmt.Errorf("市场简称 %q 已用于协议市场 %d", info.Prefix, ex)
 		}
 		for _, route := range info.Routes {
+			alias := marketNameKey(route.Name)
 			if (ex == route.Exchange && info.Prefix != prefix) ||
-				(ex != route.Exchange && (route.ID.String() == prefix || strings.EqualFold(route.Name, name) || strings.EqualFold(route.Name, prefix))) {
+				(ex != route.Exchange && (route.ID.String() == prefix || route.ID.String() == name ||
+					alias == name || alias == prefix)) {
 				return fmt.Errorf("市场 %s 与协议市场 %d 的既有名称冲突", route.ID, ex)
 			}
 		}
 	}
 	for _, existing := range exchangeRoutes {
-		if strings.EqualFold(info.Prefix, existing.Name) {
+		name := marketNameKey(existing.Name)
+		if info.Prefix == name {
 			return fmt.Errorf("市场简称 %q 已用于协议市场 %d", info.Prefix, existing.Exchange)
 		}
 		for _, route := range info.Routes {
-			if route.Name != "" && (strings.EqualFold(route.Name, existing.Name) ||
-				strings.EqualFold(route.Name, existing.owner.info.Prefix) || strings.EqualFold(route.Name, existing.ID.String())) {
+			if route.ID.String() == name {
+				return fmt.Errorf("市场路由 %q 已用于协议市场 %d", route.ID, existing.Exchange)
+			}
+			alias := marketNameKey(route.Name)
+			if alias != "" && (alias == name || alias == existing.owner.info.Prefix || alias == existing.ID.String()) {
 				return fmt.Errorf("市场名称 %q 已用于协议市场 %d", route.Name, existing.Exchange)
+			}
+		}
+	}
+	defaultExchange := info.Routes[0].Exchange
+	for _, route := range info.Routes {
+		alias := marketNameKey(route.Name)
+		if route.Exchange != defaultExchange && (route.ID.String() == info.Prefix || alias == info.Prefix) {
+			return fmt.Errorf("市场 %s 与默认路由的简称 %q 冲突", route.ID, info.Prefix)
+		}
+		if alias == "" {
+			continue
+		}
+		for _, other := range info.Routes {
+			if route.Exchange != other.Exchange &&
+				(alias == other.ID.String() || alias == marketNameKey(other.Name)) {
+				return fmt.Errorf("市场名称 %q 与路由 %s 冲突", route.Name, other.ID)
 			}
 		}
 	}

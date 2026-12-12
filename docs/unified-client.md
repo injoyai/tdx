@@ -219,7 +219,7 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 
 多路由或需要其他现有行情接口时，可直接实现 `protocol.Market`。
 
-- `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据，重复键或编号时整次失败。
+- `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据。同一市场简称、完整路由键或路由名称不能指向不同的协议市场。名称冲突检查和代码解析采用相同的 Unicode 小写转换，数字名称保留给协议市场编号。注册失败时注册表保持原状。
 - `Resolve(MarketCode, InstrumentSnapshot)` 验证并规范化证券代码。共享前缀传入首条路由，应用可选择同市场的其他路由。显式指定路由时 `MarketCode.Explicit()` 返回 true，返回值须保持指定编号。需要时可用 `InstrumentSnapshot.Resolve` 按候选市场查询。
 - `Rules(Instrument)` 返回品种使用的报文周期、字段和单位。可从 `protocol.StandardRules(kind)` 或 `protocol.ExtendedRules(kind)` 开始。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。`Resolve` 与 `Rules` 可被并发调用，影响历史数据的规则变化应同步更新 `MarketInfo.Version`。
 

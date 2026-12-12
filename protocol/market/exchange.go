@@ -92,7 +92,7 @@ func (e Exchange) rawName() string {
 // 单独传入 hk 时返回港股主板；可用 27 或港股指数指定指数市场。
 // 无法识别时返回 error。数值越界必须报错，不能按 uint8 回绕到其他市场。
 func ParseExchange(s string) (Exchange, error) {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = marketNameKey(strings.TrimSpace(s))
 	// 数值形式,如 "0" "2" "44"
 	if n, err := strconv.Atoi(s); err == nil {
 		if n < 0 || n > 255 {
@@ -100,14 +100,22 @@ func ParseExchange(s string) (Exchange, error) {
 		}
 		return Exchange(n), nil
 	}
-	if s != "" {
-		for _, e := range allExchanges() {
-			if s == strings.ToLower(e.String()) || s == strings.ToLower(e.Name()) {
-				return e, nil
-			}
-		}
+	if e, ok := exchangeByName(s); ok {
+		return e, nil
 	}
 	return 0, fmt.Errorf("无法识别的市场: %q", s)
+}
+
+func exchangeByName(key string) (Exchange, bool) {
+	if key == "" {
+		return 0, false
+	}
+	for _, e := range allExchanges() {
+		if key == marketNameKey(e.String()) || key == marketNameKey(e.Name()) {
+			return e, true
+		}
+	}
+	return 0, false
 }
 
 // Known exchange names include raw protocol exchanges with no unified market.

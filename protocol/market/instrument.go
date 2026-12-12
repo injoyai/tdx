@@ -219,7 +219,7 @@ func parseInstrument(s string, allowRaw bool) (Instrument, error) {
 	var required *snapshotRequired
 	for _, ex := range compactExchanges {
 		for _, alias := range []string{ex.String(), ex.Name()} {
-			if alias == "" || len(s) <= len(alias) || !strings.EqualFold(s[:len(alias)], alias) {
+			if alias == "" || len(s) <= len(alias) || marketNameKey(s[:len(alias)]) != marketNameKey(alias) {
 				continue
 			}
 			i, err := resolve(ex, s[len(alias):], isRouteName(ex, alias))
@@ -251,12 +251,12 @@ func compactExchange(ex Exchange) bool {
 
 func isRouteName(ex Exchange, name string) bool {
 	route, ok := routeFor(ex)
-	return ok && route.Name != "" && strings.EqualFold(name, route.Name) && route.Name != route.owner.info.Name
+	return ok && route.Name != "" && marketNameKey(strings.TrimSpace(name)) == marketNameKey(route.Name) && route.Name != route.owner.info.Name
 }
 
 // exactRoute recognizes a route key distinct from the logical market prefix.
 func exactRoute(token string) (ID, bool) {
-	id := ID(strings.ToLower(token))
+	id := ID(marketNameKey(token))
 	ex, ok := id.Exchange()
 	if !ok {
 		return "", false
@@ -279,7 +279,7 @@ func (r registeredRoute) resolve(code Code, snapshot InstrumentSnapshot) (Instru
 
 // parseMarketToken 解析显式前缀里市场标识部分（不含斜杠的简称、缩写或中文名）。
 func parseMarketToken(token string) (Exchange, bool) {
-	token = strings.ToLower(strings.TrimSpace(token))
+	token = marketNameKey(strings.TrimSpace(token))
 	if token == "" || strings.Contains(token, "/") {
 		return 0, false
 	}
@@ -289,12 +289,7 @@ func parseMarketToken(token string) (Exchange, bool) {
 	if known {
 		return m.info.Routes[0].Exchange, true
 	}
-	for _, e := range allExchanges() {
-		if token == strings.ToLower(e.String()) || token == strings.ToLower(e.Name()) {
-			return e, true
-		}
-	}
-	return 0, false
+	return exchangeByName(token)
 }
 
 // symbolParts validates an extended wire code and describes its ASCII contents.
