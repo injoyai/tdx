@@ -37,7 +37,7 @@ func (sh) Rules(i Instrument) (InstrumentRules, error) {
 	case isSHStock(i.Code):
 		kind = SecurityStock
 	}
-	return standardSecurityInfo(kind), nil
+	return shSzRules(kind), nil
 }
 
 func init() { registerMarket(sh{}) }

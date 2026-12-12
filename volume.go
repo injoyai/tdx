@@ -107,10 +107,15 @@ func (q *Quote) scaleVolume(scale int64) (err error) {
 func (q *Quote) applyRule(rule protocol.QuoteRule) error {
 	if !rule.Fields.Price {
 		q.PreClose, q.Open, q.High, q.Low, q.Price = 0, 0, 0, 0, 0
+	}
+	if rule.NoDepth || !rule.Fields.Price {
 		q.Bid, q.Ask = [5]float64{}, [5]float64{}
 	}
+	if rule.NoDepth || !rule.Fields.Volume {
+		q.BidVolume, q.AskVolume = [5]int64{}, [5]int64{}
+	}
 	if !rule.Fields.Volume {
-		q.Volume, q.BidVolume, q.AskVolume = 0, [5]int64{}, [5]int64{}
+		q.Volume = 0
 		return nil
 	}
 	return q.scaleVolume(rule.VolumeScale)

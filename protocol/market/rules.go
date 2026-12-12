@@ -124,6 +124,8 @@ type QuoteRule struct {
 	Fields          Fields
 	VolumeScale     int64
 	UseCodeDecimals bool
+	PriceDecimals   int8 // 固定标准报价小数位，零值保留解码器的默认精度。
+	NoDepth         bool // 统一报价不输出协议中的五档槽位。
 }
 
 // TickRule describes the quantity slot and price encoding of a minute or trade tick.
@@ -191,12 +193,15 @@ func (m InstrumentRules) HasKlineVolume(category uint8) bool {
 	return rule.Supported && rule.Fields.Volume
 }
 
-// PriceScale 将标准报价解码值校准到代码表提供的价格精度。
+// PriceScale 将标准报价解码值校准到品种固定精度或代码表提供的精度。
 func (m QuoteRule) PriceScale(decimal int8) float64 {
-	if m.UseCodeDecimals {
-		return math.Pow10(2 - int(decimal))
+	if !m.UseCodeDecimals {
+		if m.PriceDecimals <= 0 {
+			return 1
+		}
+		decimal = m.PriceDecimals
 	}
-	return 1
+	return math.Pow10(2 - int(decimal))
 }
 
 // ExtendedTradePrice 将扩展分笔价格转为报价单位，仅在价格尺度已确认时返回 true。

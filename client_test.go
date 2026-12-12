@@ -262,6 +262,25 @@ func TestQuotePrecisionCacheAcrossExchanges(t *testing.T) {
 	}
 }
 
+func TestFundQuoteUsesMarketPrecisionWithoutCodeList(t *testing.T) {
+	c := marketTestClient(t, func(h, b []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:12]) != protocol.TypeQuote {
+			t.Errorf("已知基金报价精度时发送了额外请求 %x", h)
+			return nil
+		}
+		return testQuoteResponse(b)
+	}, nil)
+	rows, err := c.GetQuote("sh.510300", "sh.501018", "sz.159919", "sz.160119", "sz.000001")
+	if err != nil || len(rows) != 5 {
+		t.Fatal(rows, err)
+	}
+	for j, want := range []float64{1, 1, 1, 1, 10} {
+		if rows[j].Price != want {
+			t.Errorf("%s price = %v, want %v", rows[j].Instrument, rows[j].Price, want)
+		}
+	}
+}
+
 func TestMarketClientTicks(t *testing.T) {
 	c := marketTestClient(t, func(h, _ []byte) []byte {
 		switch binary.LittleEndian.Uint16(h[10:12]) {

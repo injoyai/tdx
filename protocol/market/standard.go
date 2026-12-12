@@ -19,6 +19,15 @@ func StandardRules() InstrumentRules { return standardSecurityInfo(SecurityOther
 // StandardRulesFor returns the standard defaults for the specified security kind.
 func StandardRulesFor(kind SecurityKind) InstrumentRules { return standardSecurityInfo(kind) }
 
+func shSzRules(kind SecurityKind) InstrumentRules {
+	rules := standardSecurityInfo(kind)
+	if kind == SecurityFund {
+		rules.Quote.UseCodeDecimals = false
+		rules.Quote.PriceDecimals = 3
+	}
+	return rules
+}
+
 func standardSecurityInfo(kind SecurityKind) InstrumentRules {
 	info := InstrumentRules{
 		Protocol:       ProtocolStandard,
@@ -44,12 +53,14 @@ func standardSecurityInfo(kind SecurityKind) InstrumentRules {
 		info.SplitAuction = true
 		info.TradeFallback = true
 	case SecurityIndex:
+		info.Quote.NoDepth = true
 		info.Kind = KindIndex
 		info.Minute.VolumeScale = 0
 		info.IntradayFields.Volume = false
 		info.TimeShare = TickRule{Supported: true, Fields: Fields{Price: true, Amount: true}, AmountScale: 10_000, PriceDivisor: 1}
 		info.Trade = TickRule{Supported: true, Fields: Fields{Price: true, Amount: true}, AmountScale: 100, PriceDivisor: 1}
 	case SecurityBlock:
+		info.Quote.NoDepth = true
 		info.Kind = KindIndex
 		info.Day.VolumeScale, info.Minute.VolumeScale, info.LongVolumeScale = 1, 1, 1
 	case SecurityBond:

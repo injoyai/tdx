@@ -40,6 +40,7 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 		data := make([]byte, 150)
 		copy(data, b)
 		binary.LittleEndian.PutUint32(data[42:], 2)
+		binary.LittleEndian.PutUint32(data[122:], math.Float32bits(148480992))
 		for j := 0; j < 5; j++ {
 			binary.LittleEndian.PutUint32(data[90+4*j:], 3)
 			binary.LittleEndian.PutUint32(data[130+4*j:], 4)
@@ -59,9 +60,16 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 		if q.Volume != 2*scale {
 			t.Fatal(code, q)
 		}
-		for j := 0; j < 5; j++ {
-			if q.BidVolume[j] != 3*scale || q.AskVolume[j] != 4*scale {
-				t.Fatal(code, q)
+		if code == "sh000001" || code == "us.AAPL" {
+			if q.Bid != ([5]float64{}) || q.Ask != ([5]float64{}) ||
+				q.BidVolume != ([5]int64{}) || q.AskVolume != ([5]int64{}) {
+				t.Fatal("无五档品种返回了盘口", code, q)
+			}
+		} else {
+			for j := 0; j < 5; j++ {
+				if q.BidVolume[j] != 3*scale || q.AskVolume[j] != 4*scale {
+					t.Fatal(code, q)
+				}
 			}
 		}
 		if q.Standard != nil && (q.Standard.Kline.Volume != 2 || q.Standard.BuyLevel[0].Number != 3) {
@@ -69,6 +77,9 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 		}
 		if q.Extended != nil && (q.Extended.ZongLiang != 2 || q.Extended.BidVol[0] != 3) {
 			t.Fatal("raw extended quote changed", q.Extended)
+		}
+		if code == "us.AAPL" && q.Extended.Ask[3] != 148480992 {
+			t.Fatal("原始可疑字段应保留", q.Extended)
 		}
 	}
 }

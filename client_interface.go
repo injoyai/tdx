@@ -155,7 +155,7 @@ type Client interface {
 	GetMarkets() ([]Exchange, error)
 	// GetMinute 获取当日分时数据；时间保留源数据，不推断夜盘所属日期。
 	GetMinute(code string) (*MinuteResp, error)
-	// GetQuote 获取五档报价，保持输入顺序及重复代码；任一请求失败不返回部分结果。
+	// GetQuote 获取行情摘要及可用五档，保持输入顺序及重复代码；任一请求失败不返回部分结果。
 	GetQuote(codes ...string) ([]Quote, error)
 	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，保留原始字段及单位。
 	GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error)

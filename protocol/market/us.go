@@ -28,7 +28,9 @@ func (us) Rules(i Instrument) (InstrumentRules, error) {
 	if err := checkExchange(i.Exchange, ExchangeUS); err != nil {
 		return InstrumentRules{}, err
 	}
-	return equityRules(1, 100), nil
+	rules := equityRules(1, 100)
+	rules.Quote.NoDepth = true
+	return rules, nil
 }
 
 func init() { registerMarket(us{}) }

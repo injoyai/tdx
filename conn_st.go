@@ -440,15 +440,20 @@ func (c *StConn) getStandardQuotes(instruments []protocol.Instrument, infos []pr
 		return nil, fmt.Errorf("预期%d个，实际%d个", len(instruments), len(quotes))
 	}
 	for j, i := range instruments {
-		if !infos[j].Quote.UseCodeDecimals {
+		rule := infos[j].Quote
+		var decimal int8
+		if rule.UseCodeDecimals {
+			var ok bool
+			decimal, ok = c.quoteDecimals[i.Exchange][i.Code]
+			if !ok {
+				return nil, fmt.Errorf("未查询到代码[%s]相关信息", i.QueryCode())
+			}
+		}
+		scale := rule.PriceScale(decimal)
+		if scale == 1 {
 			continue
 		}
-		decimal, ok := c.quoteDecimals[i.Exchange][i.Code]
-		if !ok {
-			return nil, fmt.Errorf("未查询到代码[%s]相关信息", i.QueryCode())
-		}
 		q := quotes[j]
-		scale := infos[j].Quote.PriceScale(decimal)
 		for n := range q.SellLevel {
 			q.SellLevel[n].Price *= scale
 		}

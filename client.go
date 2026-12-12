@@ -35,7 +35,8 @@ type Kline struct {
 	RangeExtended *protocol.ExRangeKline // 区间协议的持仓和结算价等原始字段
 }
 
-// Quote 是统一五档报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，可转债和期货为张）。
+// Quote 是统一报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，可转债和期货为张）。
+// 无可用五档的品种保留行情摘要，Bid、Ask 及相应数量数组全零。
 type Quote struct {
 	Instrument protocol.Instrument
 	PreClose   float64    // 昨收/昨结，原币种/报价单位
