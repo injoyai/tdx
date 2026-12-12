@@ -3,6 +3,8 @@ package tdx
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"reflect"
 	"slices"
 	"strings"
@@ -504,11 +506,7 @@ func (q *queries) GetKlineMinute241Until(code string, stop func(Kline) bool) (*K
 		if err != nil {
 			return nil, err
 		}
-		auction := Trade{}
-		if len(tr.List) > 0 && tr.List[0].Time < "09:30:00" {
-			auction = tr.List[0]
-		}
-		bar, rest := splitMinute241(record, auction)
+		bar, rest := splitMinute241(record, tr.List)
 		ks = append(ks, bar, rest)
 	}
 	resp.List = ks
@@ -520,61 +518,148 @@ func (q *queries) GetKlineMinute241Until(code string, stop func(Kline) bool) (*K
 // 返回值均为副本，不修改输入记录及其 Standard 指针。
 // 竞价金额按契约明确的统一口径计算：优先使用分笔现金额，否则用价格乘换算后的业务量，
 // 不再套用标准协议固定每手百股算法，以遵循各市场已声明的数量倍率。
-func splitMinute241(v Kline, auction Trade) (bar Kline, rest Kline) {
-	price := 0.0
-	if auction.Price != nil {
-		price = *auction.Price
-	}
-	amount := 0.0
-	if auction.Amount != nil {
-		amount = *auction.Amount
-	} else if auction.Price != nil {
-		amount = *auction.Price * float64(auction.Volume)
-	}
-	order, wireVolume := 0, int64(0)
+func splitMinute241(v Kline, trades []Trade) (bar Kline, rest Kline) {
 	last := 0.0
 	var at time.Time
 	if v.Standard != nil {
 		last = v.Standard.Last
 		at = time.Date(v.Standard.Time.Year(), v.Standard.Time.Month(), v.Standard.Time.Day(), 9, 30, 0, 0, v.Standard.Time.Location())
 	}
-	if auction.Standard != nil {
-		order = auction.Standard.Number
-		wireVolume = int64(auction.Standard.Volume)
-	}
+	zero := 0.0
 	bar = Kline{
-		Time:   v.Time[:10] + " 09:30",
-		Open:   price,
-		High:   price,
-		Low:    price,
-		Close:  price,
-		Volume: auction.Volume,
-		Amount: &amount,
-		Standard: &protocol.Kline{
-			Last:   last,
-			Open:   price,
-			High:   price,
-			Low:    price,
-			Close:  price,
-			Order:  order,
-			Volume: wireVolume,
-			Amount: amount,
-			Time:   at,
-		},
+		Time: v.Time[:10] + " 09:30", Amount: &zero,
+		Standard: &protocol.Kline{Time: at, Last: last},
 	}
 	rest = v
+	if len(trades) == 0 || trades[0].Time >= "09:30:00" {
+		return bar, rest
+	}
+	auction := trades[0]
+	if auction.Price == nil || !(*auction.Price > 0) || math.IsInf(*auction.Price, 0) ||
+		auction.Volume <= 0 || auction.Volume > v.Volume {
+		return bar, rest
+	}
+	price := *auction.Price
+	auctionTotal := minuteTradeAmount(auction)
+	if auctionTotal == nil {
+		return bar, rest
+	}
+	remaining := v.Volume - auction.Volume
+	prices, continuousTotal := splitMinuteTrades(v, trades[1:], price, remaining)
+	if continuousTotal == nil {
+		return bar, rest
+	}
+	amount, _ := auctionTotal.Float64()
+	continuousAmount, _ := continuousTotal.Float64()
+	if math.IsInf(amount, 0) || math.IsInf(continuousAmount, 0) {
+		return bar, rest
+	}
+	if v.Amount != nil {
+		// float32 只编码整根分钟的总额。把这一次舍入留在金额较大的部分。
+		encoded, _ := new(big.Rat).Add(auctionTotal, continuousTotal).Float32()
+		if math.IsInf(*v.Amount, 0) || float64(encoded) != *v.Amount {
+			return bar, rest
+		}
+		if amount >= continuousAmount {
+			amount = *v.Amount - continuousAmount
+		} else {
+			continuousAmount = *v.Amount - amount
+		}
+	}
+	bar.Open, bar.High, bar.Low, bar.Close, bar.Volume = price, price, price, price, auction.Volume
+	bar.Amount = &amount
+	raw := bar.Standard
+	raw.Open, raw.High, raw.Low, raw.Close, raw.Amount = price, price, price, price, amount
+	if auction.Standard != nil {
+		raw.Order, raw.Volume = auction.Standard.Number, int64(auction.Standard.Volume)
+	}
+	rest.Open, rest.High, rest.Low, rest.Close = prices.Open, prices.High, prices.Low, prices.Close
+	rest.Volume = remaining
+	if v.Amount != nil {
+		rest.Amount = &continuousAmount
+	}
 	if v.Standard != nil {
 		standard := *v.Standard
 		standard.Last = price
-		standard.Volume = max(0, standard.Volume-wireVolume)
-		standard.Amount = max(0, standard.Amount-amount)
-		standard.Order = max(0, standard.Order-order)
+		standard.Open, standard.High, standard.Low, standard.Close = rest.Open, rest.High, rest.Low, rest.Close
+		standard.Volume = max(0, standard.Volume-raw.Volume)
+		standard.Order = max(0, standard.Order-raw.Order)
+		if v.Amount != nil {
+			standard.Amount = continuousAmount
+		} else {
+			standard.Amount = max(0, standard.Amount-amount)
+		}
 		rest.Standard = &standard
 	}
-	rest.Volume = max(0, v.Volume-auction.Volume)
-	if v.Amount != nil {
-		remaining := max(0.0, *v.Amount-amount)
-		rest.Amount = &remaining
-	}
 	return bar, rest
+}
+
+func minuteTradeAmount(trade Trade) *big.Rat {
+	if trade.Amount != nil {
+		if *trade.Amount < 0 {
+			return nil
+		}
+		return new(big.Rat).SetFloat64(*trade.Amount)
+	}
+	const millsPerYuan = 1000
+	units := math.Round(*trade.Price * millsPerYuan)
+	if !(units >= 1 && units < 1<<63) {
+		return nil
+	}
+	price := big.NewRat(int64(units), millsPerYuan)
+	return price.Mul(price, new(big.Rat).SetInt64(trade.Volume))
+}
+
+// splitMinuteTrades 要求分笔能还原原生首分钟。原分钟四价均为竞价时，
+// 缺少分笔的余量也只能以该价格成交。
+func splitMinuteTrades(v Kline, trades []Trade, auction float64, remaining int64) (Kline, *big.Rat) {
+	equal := func(a, b float64) bool { return math.Abs(a-b) <= 1e-9 }
+	if !equal(v.Open, auction) {
+		return Kline{}, nil
+	}
+	flat := equal(v.High, auction) && equal(v.Low, auction) && equal(v.Close, auction)
+	var continuous Kline
+	var amount big.Rat
+	for _, trade := range trades {
+		if trade.Time < "09:30:00" {
+			return Kline{}, nil // 还有其他尚未归入竞价栏的成交。
+		}
+		if trade.Time >= "09:31:00" {
+			break
+		}
+		if trade.Price == nil || !(*trade.Price > 0) || trade.Volume <= 0 || trade.Volume > remaining-continuous.Volume {
+			return Kline{}, nil
+		}
+		price := *trade.Price
+		if math.IsInf(price, 0) || (flat && !equal(price, auction)) {
+			return Kline{}, nil
+		}
+		turnover := minuteTradeAmount(trade)
+		if turnover == nil {
+			return Kline{}, nil
+		}
+		if continuous.Volume == 0 {
+			continuous.Open, continuous.High, continuous.Low = price, price, price
+		}
+		continuous.High = max(continuous.High, price)
+		continuous.Low = min(continuous.Low, price)
+		continuous.Close = price
+		continuous.Volume += trade.Volume
+		amount.Add(&amount, turnover)
+	}
+	if flat {
+		if gap := remaining - continuous.Volume; gap > 0 {
+			turnover := minuteTradeAmount(Trade{Price: &auction, Volume: gap})
+			if turnover == nil {
+				return Kline{}, nil
+			}
+			amount.Add(&amount, turnover)
+		}
+		return v, &amount
+	}
+	if continuous.Volume != remaining || !equal(continuous.Close, v.Close) ||
+		!equal(max(continuous.High, auction), v.High) || !equal(min(continuous.Low, auction), v.Low) {
+		return Kline{}, nil
+	}
+	return continuous, &amount
 }

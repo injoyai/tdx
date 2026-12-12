@@ -113,6 +113,7 @@ type Client interface {
 	// GetKlineMinute 获取一分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKlineMinute(code string, start, count uint16) (*KlineResp, error)
 	// GetKlineMinute241Until 仅用于标准股票/ETF，拆分集合竞价生成 09:30 记录；停止条件同 GetKlineUntil。
+	// 分笔无法与原生首分钟的价、量、额核对时，保留原 09:31 并返回零量额的 09:30 占位。
 	GetKlineMinute241Until(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineMinuteAll 分页读取全部可用一分钟 K 线，返回时间升序。
 	GetKlineMinuteAll(code string) (*KlineResp, error)

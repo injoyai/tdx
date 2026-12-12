@@ -73,7 +73,7 @@ func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
 
 	bs = bs[2:]
 
-	now := time.Now()
+	now := time.Now().In(Location())
 	for i := uint16(0); i < resp.Count; i++ {
 
 		n := Uint16(bs[:2])

@@ -3,7 +3,24 @@ package protocol
 import (
 	"math"
 	"testing"
+	"time"
 )
+
+func TestCallAuctionDecodeUsesMarketTimezone(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	defer func() { time.Local = local }()
+	data := append([]byte{1, 0}, auctionRecord(9*60+25, 10, 1, 0, 0)...)
+	got, err := MCallAuction.Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(Location())
+	want := time.Date(now.Year(), now.Month(), now.Day(), 9, 25, 0, 0, Location())
+	if at := got.List[0].Time; !at.Equal(want) || at.Location() != Location() {
+		t.Fatalf("auction time = %v, want %v", at, want)
+	}
+}
 
 // 记录布局：时间(2 字节, 小时*60+分钟) 价格(4 float32(元)) 匹配量(4) 未匹配量(4 int32) padding(1) 秒(1)
 func auctionRecord(minute uint16, price float32, match uint32, unmatched int32, sec byte) []byte {
