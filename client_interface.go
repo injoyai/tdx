@@ -44,7 +44,7 @@ type Client interface {
 	// GetCode 按指定市场内的偏移分页；start 从 0 开始，count 为 1..1000。
 	// 扩展市场先扫描全局品种列表，再过滤和分页；沪深 start 不得超过 65535。
 	GetCode(exchange protocol.Exchange, start uint32, count uint16) (*CodeResp, error)
-	// GetCodeAll 获取指定市场的品种列表；扩展市场按 GetInstruments 的返回范围过滤，北交所使用报表来源。
+	// GetCodeAll 获取指定市场的品种列表；扩展市场按 GetInstruments 的返回范围过滤，北交所报表补入缺少的预置指数。
 	GetCodeAll(exchange protocol.Exchange) (*CodeResp, error)
 	// GetInstruments 重新扫描扩展服务器的全局品种表并刷新品种路由索引。
 	// 报告总数高于实读数时，SDK 复查尾部后可返回实读列表并记录告警；其他缺页报错。

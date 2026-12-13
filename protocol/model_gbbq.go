@@ -395,7 +395,8 @@ func tradeDay(t time.Time) time.Time {
 }
 
 // ApplyQFQ 用前复权因子 fs 按日期对齐, 把不复权日线 ks 整段转为前复权日线。
-// OHLC 与昨收均复权(四舍五入到分, 对齐通达信桌面端), 成交量/额不变。
+// OHLC 按当日因子复权，昨收按上一交易日因子复权，缺失昨收保留零值。
+// 首日缺少前一交易日因子时沿用当日因子。价格四舍五入到分，成交量/额不变。
 // fs 由 (XRXDs).Pre(ks).Factors() 或 Gbbq.GetFactors 生成。返回新切片, 不改原 ks。
 func ApplyQFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, true) }
 
@@ -403,23 +404,32 @@ func ApplyQFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, true) }
 func ApplyHFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, false) }
 
 func applyFQ(ks Klines, fs []*Factor, qfq bool) Klines {
-	fm := make(map[time.Time]*Factor, len(fs))
-	for _, f := range fs {
-		fm[tradeDay(f.Time)] = f
+	// 调用方可传入完整因子和截取后的日线。按因子日期衔接昨收，
+	// 避免把除权日的新因子用于除权前的收盘价。
+	earlier := func(i, j int) bool { return fs[i].Time.Before(fs[j].Time) }
+	if !sort.SliceIsSorted(fs, earlier) {
+		fs = append([]*Factor(nil), fs...)
+		sort.SliceStable(fs, earlier)
+	}
+	fm := make(map[time.Time]int, len(fs))
+	for i, f := range fs {
+		fm[tradeDay(f.Time)] = i
 	}
 	out := make(Klines, len(ks))
 	for i, k := range ks {
 		nk := *k
-		if f := fm[tradeDay(k.Time)]; f != nil {
-			price := f.QFQPrice
+		if j, ok := fm[tradeDay(k.Time)]; ok {
+			price := (*Factor).QFQPrice
 			if !qfq {
-				price = f.HFQPrice
+				price = (*Factor).HFQPrice
 			}
-			nk.Last = price(k.Last)
-			nk.Open = price(k.Open)
-			nk.High = price(k.High)
-			nk.Low = price(k.Low)
-			nk.Close = price(k.Close)
+			if k.Last != 0 {
+				nk.Last = price(fs[max(0, j-1)], k.Last)
+			}
+			nk.Open = price(fs[j], k.Open)
+			nk.High = price(fs[j], k.High)
+			nk.Low = price(fs[j], k.Low)
+			nk.Close = price(fs[j], k.Close)
 		}
 		out[i] = &nk
 	}

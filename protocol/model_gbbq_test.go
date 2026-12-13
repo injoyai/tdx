@@ -449,3 +449,25 @@ var ev000651 = []fixEvent{
 	{20250829, 20.0, 0.0, 0.0, 0.0},
 	{20260123, 10.0, 0.0, 0.0, 0.0},
 }
+
+func TestAdjustedLastUsesPreviousTradingDay(t *testing.T) {
+	first := time.Date(2025, 1, 6, 0, 0, 0, 0, Location())
+	ex := first.AddDate(0, 0, 1)
+	for _, event := range []XRXD{{Time: ex, Fenhong: 10}, {Time: ex, Songzhuangu: 10}, {Time: ex}} {
+		closePrice := event.Pre(10)
+		ks := Klines{{Time: first, Close: 10}, {Time: ex.AddDate(0, 0, 1), Last: 10, Close: closePrice}}
+		fs := (XRXDs{&event}).Pre(ks).Factors()
+		for _, apply := range []func(Klines, []*Factor) Klines{ApplyQFQ, ApplyHFQ} {
+			out := apply(ks, fs)
+			rate, ok := out[1].RiseRate()
+			if out[0].Last != 0 || out[1].Last != out[0].Close || !ok || rate != 0 {
+				t.Fatal(event, out[0], out[1], rate)
+			}
+			reversed := []*Factor{fs[1], fs[0]}
+			partial := apply(ks[1:], reversed)
+			if partial[0].Last != out[0].Close || reversed[0] != fs[1] || ks[1].Last != 10 {
+				t.Fatal("截取复权应保留前一交易日因子且不改变输入", partial[0])
+			}
+		}
+	}
+}

@@ -159,6 +159,7 @@ func (ts Trades) SideVolumes() (sell int64, buy int64) {
 }
 
 // Klines 按分笔自带的交易日期与时区合并为沪深 241 根盘中分钟线，保留 09:30 竞价，按每手百股计算成交额。
+// 当日首笔有效成交前没有已知价格，空分钟四价为零。之后的空分钟沿用上根收盘。
 func (ts Trades) Klines() Klines {
 	//按天分割
 	m := make(types.SortMap[int64, Trades])
@@ -229,14 +230,6 @@ func (ts Trades) klinesForDay(date time.Time) Klines {
 	_1300 := 780 //13:00 的分钟
 	_1500 := 900 //15:00 的分钟
 	m := map[int]Trades{}
-	//获取开盘价,有可能前几分钟没有数据,先遍历一遍
-	var open float64
-	for _, v := range ts {
-		if v.Price > 0 {
-			open = v.Price
-			break
-		}
-	}
 	//分组,按
 	for _, v := range ts {
 		ms := minutes(v.Time)
@@ -248,9 +241,10 @@ func (ts Trades) klinesForDay(date time.Time) Klines {
 	}
 	//合并
 	ls := make(Klines, 0, len(minutes241))
+	var last float64
 	for _, v := range minutes241 {
-		k := m[v].Kline(time.Date(date.Year(), date.Month(), date.Day(), v/60, v%60, 0, 0, date.Location()), open)
-		open = k.Close
+		k := m[v].Kline(time.Date(date.Year(), date.Month(), date.Day(), v/60, v%60, 0, 0, date.Location()), last)
+		last = k.Close
 		ls = append(ls, k)
 	}
 	return ls

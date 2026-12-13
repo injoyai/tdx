@@ -1058,10 +1058,16 @@ func TestMarketClientRejectsWrongDialProtocol(t *testing.T) {
 }
 
 func TestUnifiedMarketDiscovery(t *testing.T) {
+	standard := protocol.StandardExchanges()
 	std := respondingTestClient(t, false, func(_, _ []byte) []byte { t.Error("static markets sent request"); return nil })
 	r, err := std.GetMarkets()
-	if err != nil || len(r) != 3 || r[2].ShortName != "bj" || r[2].Extended != nil {
+	if err != nil || len(r) != len(standard) || len(r) < 3 || r[2].ShortName != "bj" || r[2].Extended != nil {
 		t.Fatal(r, err)
+	}
+	for i, ex := range standard {
+		if r[i].Market != uint16(ex) || r[i].Protocol != protocol.ProtocolStandard {
+			t.Fatal(r[i], ex)
+		}
 	}
 	c := marketTestClient(t, nil, func(h, _ []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExMarkets {
@@ -1070,7 +1076,8 @@ func TestUnifiedMarketDiscovery(t *testing.T) {
 		return testMarketTable()
 	})
 	r, err = c.GetMarkets()
-	if err != nil || len(r) != 4 || r[3].Market != 200 || r[3].Protocol != protocol.ProtocolExtended || r[3].Extended.Category != 13 {
+	n := len(standard)
+	if err != nil || len(r) != n+1 || r[n].Market != 200 || r[n].Protocol != protocol.ProtocolExtended || r[n].Extended.Category != 13 {
 		t.Fatal(r, err)
 	}
 	if c.links[0] != nil {
@@ -1109,11 +1116,12 @@ func TestUnifiedHongKongMarketAbbreviations(t *testing.T) {
 		return data
 	})
 	got, err := c.GetMarkets()
-	if err != nil || len(got) != 3+len(exchanges) {
+	start := len(protocol.StandardExchanges())
+	if err != nil || len(got) != start+len(exchanges) {
 		t.Fatal(got, err)
 	}
 	for n, ex := range exchanges {
-		row := got[3+n]
+		row := got[start+n]
 		if row.Market != uint16(ex) || row.ShortName != "hk" || row.Extended.ShortName != wireNames[n] {
 			t.Fatalf("abbreviation for %d: %+v", ex, row)
 		}

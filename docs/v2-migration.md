@@ -1,5 +1,12 @@
 # v2 迁移指南
 
+## 分钟数据与复权修正
+
+- 关闭分笔补线后，历史重扫保留原生响应缺少的本地分钟。已有合成数据且原生响应未覆盖全部旧时间点的交易日整日保留，该年继续接受复查。开启补线时，复核失败的旧日保留原记录。SQLite 查询覆盖时会返回文件系统读取错误。存储接口和表结构不变。
+- `Trades.Klines()` 及分笔补线在当日首次有效成交前以 0 表示未知价格。使用合成线回测时，应跳过这些无成交、无价格的分钟。升级不会重算已保存的数据，已取得覆盖标记的历史日需要另行核查。
+- `ApplyQFQ` 和 `ApplyHFQ` 按上一交易日的因子转换非零昨收，零值继续表示缺失。因子集不含更早交易日时仍按首日因子转换。计算区间起点的除权日收益时，请在生成因子时包含前一交易日，复权后再裁剪输出。
+- 北交所代码报表的损坏行会导致整次快照获取失败。只有获取成功才应替换旧目录。标准行情午休修正现覆盖末根为 15:00 的完整下午数据，保留既有市场和日期限制。
+
 ## 公开接口契约收敛
 
 本轮开发版接口直接调整，不新增旧名称转发：
@@ -281,7 +288,7 @@ _ = vwap
 
 `GetKlineAll` 和 `GetKlineUntil` 的返回列表严格按时间升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
 
-代码查询在 `Client` 与 `MarketClient` 上使用相同签名：`GetCount(exchange) (int, error)`、`GetCode(exchange, start uint32, count uint16) (*CodeResp, error)`、`GetCodeAll(exchange) (*CodeResp, error)`。原标准 `GetCode(exchange, start)` 需增加 `count`（旧分页大小为 1000）；`code.Code` 改为 `code.Instrument.Code`，小数位等特有元数据从 `code.Standard` 读取。分页 `count` 为 1..1000；扩展协议需扫描全局列表再按市场过滤，偏移按过滤后的列表计算。北交所数量和分页使用与完整列表相同的报表来源。
+代码查询在 `Client` 与 `MarketClient` 上使用相同签名：`GetCount(exchange) (int, error)`、`GetCode(exchange, start uint32, count uint16) (*CodeResp, error)`、`GetCodeAll(exchange) (*CodeResp, error)`。原标准 `GetCode(exchange, start)` 需增加 `count`（旧分页大小为 1000）；`code.Code` 改为 `code.Instrument.Code`，小数位等特有元数据从 `code.Standard` 读取。分页 `count` 为 1..1000；扩展协议需扫描全局列表再按市场过滤，偏移按过滤后的列表计算。北交所数量和分页使用报表与预置指数合并后的完整列表。
 
 `GetMarkets()` 在标准连接上返回内置沪深北，在扩展连接上返回服务器市场表；`NewClient().GetMarkets()` 合并两者，并在扩展发现失败时返回错误。服务器列出的市场不一定已接入统一行情查询。需要旧扩展全局总数或全局分页时，使用既有 `SendFrame(protocol.MEx.FrameCount())` / `SendFrame(protocol.MEx.FrameInstrument(start, count))`，不能用任意单市场查询替代。历史 HTTP `/ex/count`、`/ex/instruments` 继续通过协议层保持原全局语义。pull 的全局品种快照入口改名 `Service.GetInstruments()`，本轮缓存范围保持不变。
 
@@ -380,7 +387,7 @@ HTTP 元数据客户端只提供 New 和 FetchCodes/FetchGbbq，不持有后台�
 
 成交查询使用 `GetTrade` / `GetTradeAll` 和 `GetHistoryTrade` / `GetHistoryTradeDay`，支持边界见 [统一 Client](unified-client.md)。
 
-北交所代码通过通达信 `zhb.zip` 中的 `tdxbjmore.cfg` 获取，返回 `CodeResp.List`，包含代码与名称。需要 `bj` 前缀字符串时，将 `"bj"` 拼接到每条记录的 `Code`；该配置可能包含已分配但尚未上市的代码，不等同于官网上市证券列表。示例见 [GetCodeAll](../examples/GetCodeAll/main.go)，使用 `-exchange 2 -all`。
+北交所代码通过通达信 `zhb.zip` 中的 `tdxbjmore.cfg` 获取，SDK 在报表末尾补入缺少的北证50和北证专精特新指数。升级后刷新北交所代码快照即可取得合并结果。需要带 `bj` 前缀的代码时，对 `CodeResp.List` 中的记录调用 `item.Instrument.CodeKey()`。报表可能包含已分配但尚未上市的代码。示例见 [GetCodeAll](../examples/GetCodeAll/main.go)，使用 `-exchange 2 -all`。
 
 ## K 线拉取服务
 

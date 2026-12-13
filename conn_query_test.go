@@ -241,13 +241,48 @@ func TestProtocolClientQueries(t *testing.T) {
 }
 
 func TestClientUnifiedBjCodes(t *testing.T) {
+	c := bjReportClient(t, "44|920000|2|First|1|\n44|920001|2|Second|1|\n")
+	all, err := c.GetCodeAll(protocol.ExchangeBJ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("BJ count=%d", all.Count)
+	if all.Count != 4 || len(all.List) != 4 {
+		t.Fatal(all)
+	}
+	for j, want := range []protocol.Code{{Code: "899050", Name: "北证50"}, {Code: "899601", Name: "北证专精特新"}} {
+		item := all.List[j+2]
+		if item.Instrument.Exchange != protocol.ExchangeBJ || item.Instrument.Code != want.Code || item.Instrument.Kind() != protocol.SecurityIndex ||
+			item.Name != want.Name || item.Standard == nil || *item.Standard != want {
+			t.Fatalf("index %d: %+v", j, item)
+		}
+	}
+	if n, err := c.GetCount(protocol.ExchangeBJ); err != nil || n != all.Count {
+		t.Fatal(n, err)
+	}
+	page, err := c.GetCode(protocol.ExchangeBJ, 1, 2)
+	if err != nil || page.Count != 2 || page.List[0].Instrument.Code != "920001" || page.List[0].Standard.Name != "Second" || page.List[1].Instrument.Code != "899050" {
+		t.Fatal(page, err)
+	}
+}
+
+func TestBjIndexReportPrecedence(t *testing.T) {
+	c := bjReportClient(t, "44|899601|2|Reported|1|\n44|920001|2|Stock|1|\n")
+	all, err := c.GetCodeAll(protocol.ExchangeBJ)
+	if err != nil || all.Count != 3 || all.List[0].Standard.Name != "Reported" || all.List[2].Instrument.Code != "899050" {
+		t.Fatal(all, err)
+	}
+}
+
+func bjReportClient(t *testing.T, data string) *testClient {
+	t.Helper()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	f, err := z.Create(protocol.FileTdxBjMore)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.Write([]byte("44|920000|2|First|1|\n44|920001|2|Second|1|\n")); err != nil {
+	if _, err = f.Write([]byte(data)); err != nil {
 		t.Fatal(err)
 	}
 	// 同一压缩包放入无关成员，验证市场只取自己声明的文件。
@@ -261,19 +296,12 @@ func TestClientUnifiedBjCodes(t *testing.T) {
 	if err = z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+	return respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeBlockInfo || binary.LittleEndian.Uint32(b) != 0 {
 			t.Error("BJ codes did not use report source")
 		}
 		return append(protocol.Bytes(uint32(buf.Len())), buf.Bytes()...)
 	})
-	if n, err := c.GetCount(protocol.ExchangeBJ); err != nil || n != 2 {
-		t.Fatal(n, err)
-	}
-	page, err := c.GetCode(protocol.ExchangeBJ, 1, 1)
-	if err != nil || page.Count != 1 || page.List[0].Instrument.Code != "920001" || page.List[0].Standard.Name != "Second" {
-		t.Fatal(page, err)
-	}
 }
 
 func TestClientReportCodeMissingMember(t *testing.T) {
@@ -662,5 +690,14 @@ func TestGetBlockDataPropagatesParseErrors(t *testing.T) {
 				t.Fatal("block fields changed", got)
 			}
 		})
+	}
+}
+
+func TestBjRejectsPartialReportBeforeAddingIndexes(t *testing.T) {
+	for _, bad := range []string{"44|920002|2", "44|920002|2|Second", "44||2|Second|1|", "44|920002|2||1|", "44|920002|1|Second|1|", "44|92000x|2|Second|1|"} {
+		c := bjReportClient(t, "# comment\r\n44|920001|2|First|1|\r\n"+bad)
+		if resp, err := c.GetCodeAll(protocol.ExchangeBJ); err == nil || !strings.Contains(err.Error(), protocol.FileTdxBjMore) || !strings.Contains(err.Error(), "第 3 行") || resp != nil {
+			t.Fatalf("坏行 %q 未阻止快照发布: %+v %v", bad, resp, err)
+		}
 	}
 }

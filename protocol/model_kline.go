@@ -281,14 +281,20 @@ func FixKlineTime(ks []*Kline) []*Kline {
 	if ks[len(ks)-1].Time.Unix() < node1.Unix() || ks[len(ks)-1].Time.Unix() > node2.Unix() {
 		return ks
 	}
-	ls := ks
-	if len(ls) >= 120 {
-		ls = ls[len(ls)-120:]
-	}
-	for i, v := range ls {
-		if v.Time.Unix() == node1.Unix() {
-			ls[i].Time = time.Date(now.Year(), now.Month(), now.Day(), 11, 30, 0, 0, now.Location())
+	// 13:01 至 15:00 已有 120 根，午休边界还在这 120 根之前。
+	// 依据实际钟面定位，已有上午收盘记录时不生成重复时间。
+	closeAM := time.Date(now.Year(), now.Month(), now.Day(), 11, 30, 0, 0, now.Location())
+	var boundary *Kline
+	for _, v := range ks {
+		if v.Time.Equal(closeAM) {
+			return ks
 		}
+		if v.Time.Unix() == node1.Unix() {
+			boundary = v
+		}
+	}
+	if boundary != nil {
+		boundary.Time = closeAM
 	}
 	return ks
 }

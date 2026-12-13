@@ -107,20 +107,35 @@ func ParseTdxZs(data []byte) []*TdxZs {
 //
 //	44|920000|2|安徽凤凰|1|
 func ParseTdxBjMore(data []byte) []*Code {
+	out, _ := parseTdxBjMore(data, false)
+	return out
+}
+
+// 低层文本解析保留跳过坏行的行为。供全量替换使用的报表必须整份有效。
+func parseTdxBjMore(data []byte, strict bool) ([]*Code, error) {
 	lines := strings.Split(string(GBKToUTF8(data)), "\n")
 	out := make([]*Code, 0, len(lines))
-	for _, ln := range lines {
+	for i, ln := range lines {
 		ln = strings.TrimRight(ln, "\r")
-		if ln == "" || strings.HasPrefix(ln, "#") {
+		if strings.TrimSpace(ln) == "" || strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue
 		}
 		f := strings.Split(ln, "|")
+		if strict {
+			if len(f) < 5 || f[0] != "44" || f[2] != "2" || strings.TrimSpace(f[3]) == "" ||
+				strings.TrimSpace(f[4]) == "" || strings.ContainsRune(ln, '\uFFFD') {
+				return nil, fmt.Errorf("第 %d 行北交所记录不完整或格式无效", i+1)
+			}
+			if inst, err := ParseInstrument("bj." + f[1]); err != nil || inst.Code != f[1] {
+				return nil, fmt.Errorf("第 %d 行北交所代码无效", i+1)
+			}
+		}
 		if len(f) < 4 || f[1] == "" {
 			continue
 		}
 		out = append(out, &Code{Code: f[1], Name: f[3]})
 	}
-	return out
+	return out, nil
 }
 
 // ParseReportCodes 按市场声明的报表策略读取成员并绑定既有解析器。
@@ -131,7 +146,11 @@ func ParseReportCodes(report CodeReport, files map[string][]byte) ([]*Code, erro
 	}
 	switch report.Parser {
 	case ReportTdxBjMore:
-		return ParseTdxBjMore(data), nil
+		rows, err := parseTdxBjMore(data, true)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", report.Member, err)
+		}
+		return rows, nil
 	default:
 		return nil, fmt.Errorf("未知报表解析器 %q（成员 %s）", report.Parser, report.Member)
 	}

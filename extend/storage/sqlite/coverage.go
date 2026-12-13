@@ -13,8 +13,9 @@ func (s *PullStore) QueryMinuteCoverage(code model.Code, year int) (*model.Minut
 	if err := validateMinuteCode(code, year); err != nil {
 		return nil, err
 	}
-	if !s.MinuteExists(code, year) {
-		return nil, nil
+	exists, err := minuteFileExists(code, s.dir, year)
+	if err != nil || !exists {
+		return nil, err
 	}
 	db, release, err := s.openMinute(code, year)
 	if err != nil {

@@ -3,6 +3,8 @@ package pull
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -213,9 +215,20 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		return result, errors.Join(failures...)
 	}
 	for _, target := range targets {
+		// 分页按拆分前的 09:31 停止，写入时须保留同一根原始分钟拆出的两条记录。
+		from := target.from
+		if day, first := strings.CutSuffix(from, " 09:31"); first && info.Protocol == protocol.ProtocolStandard && info.Session.AuctionMinute() {
+			i, err := code.Instrument()
+			if err != nil {
+				return result, err
+			}
+			if rules, ok := i.Rules(); ok && rules.SplitAuction {
+				from = day + " 09:30"
+			}
+		}
 		var out []*model.KlineMinute
 		for _, k := range byYear[target.year] {
-			if k.Time >= target.from {
+			if k.Time >= from {
 				out = append(out, k)
 			}
 		}
@@ -227,7 +240,17 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 			continue
 		}
+		complete := target.historical
 		if target.historical {
+			out, complete, err = s.mergeNativeHistory(code, target.year, out)
+			if err != nil {
+				return result, err
+			}
+			if len(out) == 0 {
+				continue
+			}
+		}
+		if complete {
 			err = s.SaveMinuteComplete(code, target.year, target.from, out)
 		} else {
 			// 保留服务器滚动历史窗口之前的本地记录。
@@ -243,4 +266,64 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		result.Saved += len(out)
 	}
 	return result, nil
+}
+
+// mergeNativeHistory 保护原生重扫删尾区间内的旧记录。关闭补线后无法复核
+// 混合日的成交量，原生响应未覆盖该日全部旧分钟时保留整日，下一轮继续扫描。
+func (s *Service) mergeNativeHistory(code model.Code, year int, native []*model.KlineMinute) ([]*model.KlineMinute, bool, error) {
+	first := native[0].Time
+	for _, row := range native {
+		first = min(first, row.Time)
+	}
+	// 第一根可能落在合成日中间，必须同时检查当天更早的记录。
+	local, err := s.QueryMinute(code, first[:10]+" 00:00", fmt.Sprintf("%04d-12-31 23:59", year))
+	if err != nil || len(local) == 0 {
+		return native, true, err
+	}
+	incoming := make(map[string]bool, len(native))
+	for _, row := range native {
+		incoming[row.Time] = true
+	}
+	synthetic := make(map[string]bool)
+	missing := make(map[string]bool)
+	for _, row := range local {
+		date := row.Time[:10]
+		if row.Source == model.MinuteSourceTrade {
+			synthetic[date] = true
+		}
+		if !incoming[row.Time] {
+			missing[date] = true
+		}
+	}
+	complete := true
+	out := native[:0]
+	writeFrom := ""
+	for _, row := range native {
+		date := row.Time[:10]
+		if synthetic[date] && missing[date] {
+			complete = false
+			continue
+		}
+		out = append(out, row)
+		if writeFrom == "" || row.Time < writeFrom {
+			writeFrom = row.Time
+		}
+	}
+	if len(out) == 0 {
+		return nil, false, nil
+	}
+	for _, row := range local {
+		if row.Time < writeFrom {
+			continue
+		}
+		date := row.Time[:10]
+		if synthetic[date] && missing[date] {
+			complete = false
+		} else if incoming[row.Time] {
+			continue
+		}
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	return out, complete, nil
 }

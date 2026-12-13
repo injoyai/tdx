@@ -3,6 +3,7 @@ package pull
 import (
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -345,7 +346,7 @@ func testMinuteFallbackRechecksLegacyCoverage(t *testing.T, old *model.MinuteCov
 	}
 	closeTime := day.Add(15 * time.Hour).Format(protocol.TimeLayout)
 	result, err := s.QueryMinute(code, rows[0].Time, closeTime)
-	if err != nil || len(result) != 241 || result[240].Volume != 200 {
+	if err != nil || !reflect.DeepEqual(result, rows) {
 		t.Fatal("复核失败应保留该日已有分钟", len(result), err)
 	}
 	complete = true

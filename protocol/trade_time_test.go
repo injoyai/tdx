@@ -56,3 +56,21 @@ func TestTradeDecodeTimezone(t *testing.T) {
 		}
 	}
 }
+
+func TestTradeMinutesNeverUseFuturePrice(t *testing.T) {
+	at := time.Date(2025, 1, 6, 10, 0, 0, 0, Location())
+	for _, price := range []float64{10, 17} {
+		rows := (Trades{{Time: at, Price: price, Volume: 10}}).Klines()
+		if len(rows) != 241 {
+			t.Fatal(len(rows))
+		}
+		for _, row := range rows[:31] {
+			if row.Last != 0 || row.Open != 0 || row.High != 0 || row.Low != 0 || row.Close != 0 || row.Volume != 0 || row.Amount != 0 {
+				t.Fatal("首笔成交以前出现量价", row)
+			}
+		}
+		if rows[31].Last != 0 || rows[31].Close != price || rows[31].Volume != 10 || rows[32].Last != price || rows[32].Close != price || rows[32].Volume != 0 {
+			t.Fatal(rows[31:33])
+		}
+	}
+}

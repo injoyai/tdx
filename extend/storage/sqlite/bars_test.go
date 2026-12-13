@@ -303,6 +303,9 @@ func TestQueryPropagatesFileErrors(t *testing.T) {
 	if _, err := s.QueryMinute(minCode, "", ""); err == nil {
 		t.Fatal("QueryMinute 吞掉了分钟目录读取错误")
 	}
+	if _, err := s.QueryMinuteCoverage(minCode, 2025); err == nil {
+		t.Fatal("QueryMinuteCoverage 吞掉了分钟目录读取错误")
+	}
 }
 
 // TestQueryMinuteMultiYear 确认按年枚举仍保留跨年升序，且未受读取方式调整影响。

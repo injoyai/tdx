@@ -120,3 +120,81 @@ func TestBuiltinResultsAndRecheckKeepHistoricalCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestMinuteAuctionResume(t *testing.T) {
+	const auction, first = "2026-01-05 09:30", "2026-01-05 09:31"
+	pair := func(volume int64) []*model.KlineMinute {
+		amount := float64(volume) * 10
+		rest := 3000 - amount
+		return []*model.KlineMinute{
+			{Time: auction, Volume: volume, Amount: &amount},
+			{Time: first, Volume: 300 - volume, Amount: &rest},
+		}
+	}
+	for _, tc := range []struct {
+		input     string
+		old, next int64
+		saved     int
+	}{
+		{"sz000001", 0, 100, 2},
+		{"sz000001", 100, 0, 2},
+		{"sz000001", 100, 100, 2},
+		{"sh510300", 0, 100, 2},
+		{"bj920001", 100, 0, 2},
+		{"sh000001", 100, 100, 1},
+		{"us.AAPL", 100, 100, 1},
+	} {
+		t.Run(fmt.Sprintf("%s/%d-to-%d", tc.input, tc.old, tc.next), func(t *testing.T) {
+			c, err := ParseCode(tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := minuteTestService(t, Config{Codes: []string{tc.input}, StartAt: "20260101"})
+			if err := s.SaveMinute(c, 2026, auction, pair(tc.old)); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 1, 5, 9, 32, 0, 0, protocol.Location())
+			result, err := pullMinutesResult(s, c, now, func(from string) ([]*model.KlineMinute, error) {
+				if from != first {
+					t.Fatalf("raw minute boundary = %q", from)
+				}
+				return pair(tc.next), nil
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.QueryMinute(c, "", "")
+			if err != nil || len(rows) != 2 || rows[0].Time != auction || rows[1].Time != first || rows[0].Amount == nil || rows[1].Amount == nil {
+				t.Fatal(rows, err)
+			}
+			total := rows[0].Volume + rows[1].Volume
+			amount := *rows[0].Amount + *rows[1].Amount
+			t.Logf("saved=%d 09:30=%d 09:31=%d volume=%d amount=%g", result.Saved, rows[0].Volume, rows[1].Volume, total, amount)
+			if result.Saved != tc.saved || rows[0].Volume != tc.next || total != 300 || amount != 3000 {
+				t.Fatal("unexpected incremental minute batch")
+			}
+		})
+	}
+}
+
+func TestMinuteAuctionRollback(t *testing.T) {
+	c := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
+	s := minuteTestService(t, Config{Codes: []string{c.Code}, StartAt: "20260101"})
+	const auction, first = "2026-01-05 09:30", "2026-01-05 09:31"
+	old := []*model.KlineMinute{{Time: auction, Volume: 100}, {Time: first, Volume: 200}}
+	if err := s.SaveMinute(c, 2026, auction, old); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 5, 9, 32, 0, 0, protocol.Location())
+	result, err := pullMinutesResult(s, c, now, func(string) ([]*model.KlineMinute, error) {
+		// 重复主键让 SQLite 在删尾后的写入阶段失败。
+		return []*model.KlineMinute{{Time: auction}, {Time: first, Volume: 300}, {Time: first}}, nil
+	}, nil)
+	if err == nil || result.Saved != 0 {
+		t.Fatal("expected failed batch", result, err)
+	}
+	rows, err := s.QueryMinute(c, "", "")
+	if err != nil || len(rows) != 2 || rows[0].Time != auction || rows[0].Volume != 100 || rows[1].Time != first || rows[1].Volume != 200 {
+		t.Fatal("old auction pair not preserved", rows, err)
+	}
+}

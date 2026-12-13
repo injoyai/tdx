@@ -143,6 +143,14 @@ func (f *minuteFallback) fill(code model.Code, fromValue, endValue string,
 		}
 	}
 
+	// 旧库可能缺失核验标记。任何需要复核的已有交易日都要在失败时
+	// 恢复原记录，不能让本轮原生分钟与旧合成分钟混合提交。
+	for _, k := range local {
+		date := k.Time[:10]
+		if _, recheck := pending[date]; recheck || offGrid[date] != "" {
+			refresh[date] = struct{}{}
+		}
+	}
 	fill := minuteFill{through: checkedThrough}
 	var failures []error
 	result := func() (minuteFill, error) {

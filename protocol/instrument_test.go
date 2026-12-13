@@ -23,6 +23,10 @@ func TestParseInstrument(t *testing.T) {
 		{"HSI", ExchangeHI, "HSI"}, {"HSI.HK", ExchangeHI, "HSI"},
 		{"hk.HZ5021", ExchangeHI, "HZ5021"}, {"us.SHOP", ExchangeUS, "SHOP"},
 		{"us.bRk.B", ExchangeUS, "BRK.B"},
+		{"us.aac+", ExchangeUS, "AAC+"}, {"AAC=.US", ExchangeUS, "AAC="},
+		{"us/stock.AIIA^", ExchangeUS, "AIIA^"}, {"ASGI^-.74", ExchangeUS, "ASGI^-"},
+		{"us.ne+a", ExchangeUS, "NE+A"}, {"us.SKYD+-", ExchangeUS, "SKYD+-"},
+		{"us.DCOM-", ExchangeUS, "DCOM-"},
 		{"us.WIX", ExchangeUS, "WIX"}, {"WING.US", ExchangeUS, "WING"},
 		{"WIX.US", ExchangeUS, "WIX"}, {"USB.Us", ExchangeUS, "USB"},
 		{"US.BRK.B", ExchangeUS, "BRK.B"}, {"BRK.B.US", ExchangeUS, "BRK.B"},
@@ -44,12 +48,13 @@ func TestParseInstrument(t *testing.T) {
 			}
 		})
 	}
-	for _, s := range []string{"", "hk.", "us.", "sh.12345", "sh.AAPL", "cff.IF", "IF2609", "us.A..B", "us.A-", "us.1234", "hk.123456", "hk.ABCDEFGHIJ", "us.ABCDEFGHIJ", "cff.IF$2609", "nq.400001", "cffo.123456", "gfeo.123456", "us.股票"} {
+	for _, s := range []string{"", "hk.", "us.", "sh.12345", "sh.AAPL", "cff.IF", "IF2609", "us.A..B", "us.A--", "us.1234", "hk.123456", "hk.ABCDEFGHIJ", "us.ABCDEFGHIJ", "cff.IF$2609", "nq.400001", "cffo.123456", "gfeo.123456", "us.股票"} {
 		if i, err := ParseInstrument(s); err == nil {
 			t.Errorf("accepted invalid/unsupported code %q as %s", s, i)
 		}
 	}
-	for _, s := range []string{"wi.", "wi.1234", "wi.A__IXIC", "wi.A_IXIC.", "wi.ABCDEFGHIJ", "qhz.1234", "qhz.IM_CI", "us.A_IXIC", "AAPL.330"} {
+	for _, s := range []string{"wi.", "wi.1234", "wi.A__IXIC", "wi.A_IXIC.", "wi.ABCDEFGHIJ", "qhz.1234", "qhz.IM_CI", "us.A_IXIC",
+		"us.+", "us.+A", "us.A++", "us.A=B", "us.A^B", "us.A=-", "us.123+", "us.ABCDEFGHI+", "hk.AAC+", "AAPL.330"} {
 		if i, err := ParseInstrument(s); err == nil {
 			t.Errorf("accepted invalid code %q as %s", s, i)
 		}

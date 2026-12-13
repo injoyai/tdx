@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/injoyai/ios"
@@ -155,7 +156,7 @@ func (c *StConn) standardQuotes(instruments []protocol.Instrument, infos []proto
 	return c.getStandardQuotes(instruments, infos)
 }
 
-// GetCode 获取标准市场代码的一页；北交所使用完整报表列表后分页。
+// GetCode 获取标准市场代码的一页；北交所先合并报表和预置指数再分页。
 func (c *StConn) GetCode(ex protocol.Exchange, start uint32, count uint16) (*CodeResp, error) {
 	if err := codePageBounds(ex, start, count); err != nil {
 		return nil, err
@@ -177,7 +178,7 @@ func (c *StConn) GetCode(ex protocol.Exchange, start uint32, count uint16) (*Cod
 	return codePage(standardCodes(ex, r), 0, count), nil
 }
 
-// GetCodeAll 获取标准市场完整代码列表，北交所沿用报表来源。
+// GetCodeAll 获取标准市场完整代码列表，北交所报表末尾补入缺少的预置指数。
 func (c *StConn) GetCodeAll(ex protocol.Exchange) (*CodeResp, error) {
 	if err := protocolExchange(ex, false); err != nil {
 		return nil, err
@@ -189,7 +190,7 @@ func (c *StConn) GetCodeAll(ex protocol.Exchange) (*CodeResp, error) {
 	return standardCodes(ex, r), nil
 }
 
-// GetCount 返回标准市场品种数量；北交所按报表列表统计。
+// GetCount 返回标准市场品种数量；北交所统计包含预置指数。
 func (c *StConn) GetCount(ex protocol.Exchange) (int, error) {
 	if err := protocolExchange(ex, false); err != nil {
 		return 0, err
@@ -365,6 +366,16 @@ func (c *StConn) getStandardCodeAll(exchange protocol.Exchange) (*protocol.CodeR
 		if err != nil {
 			return nil, fmt.Errorf("市场 %d: %w", exchange, err)
 		}
+		if exchange == protocol.ExchangeBJ {
+			for _, index := range bjIndexCodes() {
+				if !slices.ContainsFunc(list, func(row *protocol.Code) bool { return row.Code == index.Code }) {
+					list = append(list, index)
+				}
+			}
+		}
+		if len(list) > 65535 {
+			return nil, errors.New("累计记录数超过返回类型 uint16 上限")
+		}
 		resp.List = list
 		resp.Count = uint16(len(resp.List))
 		return resp, nil
@@ -403,10 +414,21 @@ func (c *StConn) GetETFCodeAll() ([]string, error) {
 	return c.codeList(nil, protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
 
+// 北交所报表未完整收录交易所公布的指数。每次返回独立记录，供代码快照和指数列表共用。
+func bjIndexCodes() []*protocol.Code {
+	return []*protocol.Code{
+		{Code: "899050", Name: "北证50"},
+		{Code: "899601", Name: "北证专精特新"},
+	}
+}
+
 // GetIndexCodeAll 获取沪深指数代码并附加北交所预置指数，返回带市场前缀的代码。
 func (c *StConn) GetIndexCodeAll() ([]string, error) {
-	// 北交所代码报表缺少指数，使用交易所公布的北证50和北证专精特新代码。
-	return c.codeList([]string{"bj899050", "bj899601"}, protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ)
+	var indexes []string
+	for _, index := range bjIndexCodes() {
+		indexes = append(indexes, protocol.ExchangeBJ.String()+index.Code)
+	}
+	return c.codeList(indexes, protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
 
 func (c *StConn) codeList(ls []string, match func(string) bool, exchanges ...protocol.Exchange) ([]string, error) {

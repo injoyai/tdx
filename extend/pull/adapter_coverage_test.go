@@ -2,6 +2,7 @@ package pull
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -578,5 +579,132 @@ func TestUpdateRetriesMinuteSnapshotConflict(t *testing.T) {
 	s.units = []Unit{u}
 	if err := s.Update(true); err != nil || u.minCalls != 2 {
 		t.Fatalf("分钟尝试次数=%d, err=%v", u.minCalls, err)
+	}
+}
+
+func TestNativeHistoryPreservesIncompleteDays(t *testing.T) {
+	s, code := coverageTestService(t, "20251229")
+	day := s.Start().AddDate(0, 0, 1)
+	f := &minuteFallback{
+		days: func(time.Time) ([]tdx.Kline, error) {
+			return []tdx.Kline{{Time: day.Format(time.DateOnly), Volume: 1000}}, nil
+		},
+		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(d), nil },
+	}
+	empty := func(string) ([]*model.KlineMinute, error) { return nil, nil }
+	if err := pullMinutes(s, code, day.Add(40*time.Hour), empty, f); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []*model.KlineMinute {
+		t.Helper()
+		rows, err := s.QueryMinute(code, "2025-12-30 00:00", "2025-12-30 23:59")
+		if err != nil || len(rows) != 241 {
+			t.Fatal(len(rows), err)
+		}
+		return rows
+	}
+	before := read()
+	native := coverageTestMinutes(t, day)
+	for _, row := range native {
+		row.Source = ""
+	}
+	now := day.AddDate(0, 0, 7)
+	for _, gap := range []int{121, 0, 240, -1} {
+		fetch := func(from string) ([]*model.KlineMinute, error) {
+			if from != s.Start().Format(protocol.TimeLayout) {
+				t.Fatal("过早跳过旧年度", from)
+			}
+			var batch []*model.KlineMinute
+			for i, row := range native {
+				if i != gap {
+					batch = append(batch, row)
+				}
+			}
+			// 缺失开盘分钟时仅返回当天剩余部分，其他情况也刷新前一天。
+			if gap != 0 {
+				batch = append(batch, &model.KlineMinute{Time: "2025-12-29 14:59", Close: 11})
+			}
+			return append(batch, &model.KlineMinute{Time: "2026-01-05 09:31", Volume: 100}), nil
+		}
+		if err := pullMinutes(s, code, now, fetch, nil); err != nil {
+			t.Fatal(err)
+		}
+		want := before
+		if gap < 0 {
+			want = native
+		}
+		if !reflect.DeepEqual(read(), want) {
+			t.Fatalf("缺口 %d 时旧合成日有误", gap)
+		}
+		if done, err := s.MinuteYearComplete(code, 2025, s.Start().Format(protocol.TimeLayout)); err != nil || done != (gap < 0) {
+			t.Fatal(gap, done, err)
+		}
+	}
+}
+
+func TestNativeHistoryRetainsUnreturnedMinutes(t *testing.T) {
+	s, code := coverageTestService(t, "20251230")
+	old := []*model.KlineMinute{{Time: "2025-12-30 09:32", Close: 12}, {Time: "2025-12-31 15:00", Close: 13}}
+	if err := s.SaveMinute(code, 2025, "", old); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(string) ([]*model.KlineMinute, error) {
+		return []*model.KlineMinute{{Time: "2025-12-30 09:33"}, {Time: "2025-12-30 09:31"}}, nil
+	}
+	if err := pullMinutes(s, code, s.Start().AddDate(0, 0, 7), fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.QueryMinute(code, "", "")
+	if err != nil || len(rows) != 4 || !reflect.DeepEqual([]*model.KlineMinute{rows[1], rows[3]}, old) {
+		t.Fatal(rows, err)
+	}
+}
+
+func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
+	s, code := coverageTestService(t, "20251230")
+	day := s.Start()
+	old := coverageTestMinutes(t, day)
+	if err := s.SaveMinute(code, 2025, "", old); err != nil {
+		t.Fatal(err)
+	}
+	now := day.AddDate(0, 0, 7)
+	network := errors.New("trades unavailable")
+	bad := &model.KlineMinute{Time: "2025-12-30 13:01", Volume: 900, Close: 13}
+	f := &minuteFallback{
+		days: func(time.Time) ([]tdx.Kline, error) {
+			return []tdx.Kline{{Time: "2025-12-30", Volume: 1000}, {Time: "2025-12-31", Volume: 1000}}, nil
+		},
+		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(d), nil },
+	}
+	fetch := func(string) ([]*model.KlineMinute, error) { return []*model.KlineMinute{bad}, nil }
+	for _, fail := range []bool{false, true} {
+		if fail {
+			f.trades = func(d time.Time) (protocol.Trades, error) {
+				if d.Equal(day) {
+					return nil, network
+				}
+				return fallbackTrades(d), nil
+			}
+		}
+		err := pullMinutes(s, code, now, fetch, f)
+		if fail && !errors.Is(err, network) || !fail && (err == nil || !strings.Contains(err.Error(), "原生 900 股，分笔 400 股")) {
+			t.Fatal(err)
+		}
+		rows, err := s.QueryMinute(code, "", "")
+		if err != nil || len(rows) != 482 || !reflect.DeepEqual(rows[:241], old) || !reflect.DeepEqual(rows[241:], coverageTestMinutes(t, day.AddDate(0, 0, 1))) {
+			t.Fatal("失败日应恢复，其他日期仍可提交", len(rows), err)
+		}
+		if mark, err := s.QueryMinuteCoverage(code, 2025); err != nil || mark != nil {
+			t.Fatal(mark, err)
+		}
+	}
+	bad.Volume = 400
+	f.trades = func(d time.Time) (protocol.Trades, error) { return fallbackTrades(d), nil }
+	if err := pullMinutes(s, code, now, fetch, f); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.QueryMinute(code, bad.Time, bad.Time)
+	if err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], bad) {
+		t.Fatal(rows, err)
 	}
 }

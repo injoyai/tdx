@@ -29,3 +29,15 @@ func TestParseReportCodes(t *testing.T) {
 		t.Fatal("未知解析器未报错")
 	}
 }
+
+func TestBjReportEmptyAndTextCompatibility(t *testing.T) {
+	r := CodeReport{Member: FileTdxBjMore, Parser: ReportTdxBjMore}
+	raw := []byte("  # comment\r\n\r\n")
+	if rows, err := ParseReportCodes(r, map[string][]byte{r.Member: raw}); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	rows := ParseTdxBjMore([]byte("44|920001|2|First|1|\n44|920002|2"))
+	if len(rows) != 1 || rows[0].Code != "920001" {
+		t.Fatal(rows)
+	}
+}

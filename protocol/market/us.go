@@ -1,6 +1,9 @@
 package market
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 const (
 	MarketUS   ID       = "us/stock"
@@ -18,10 +21,14 @@ func (us) Info() MarketInfo {
 	}
 }
 
+// 市场 74 的品种名录还使用符号后缀。保留原符号发包，不将其解释为品种类别。
+var usSuffixedSymbol = regexp.MustCompile(`^[A-Za-z]+(\+[A-Za-z-]?|\^-?|=|-)$`)
+
 func (us) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 	letter, _, valid := symbolParts(code.Symbol, ".-")
+	accepted := valid && letter || len(code.Symbol) <= 9 && usSuffixedSymbol.MatchString(code.Symbol)
 	code.Symbol = strings.ToUpper(code.Symbol)
-	return validateInstrument(ExchangeUS, code, valid && letter)
+	return validateInstrument(ExchangeUS, code, accepted)
 }
 
 func (us) Rules(i Instrument) (InstrumentRules, error) {

@@ -42,6 +42,8 @@ func TestMarketPrefixForms(t *testing.T) {
 		{[]string{"WIX.US", "us.WIX"}, protocol.MarketUS, "WIX"},
 		{[]string{"USB.Us", "us.USB"}, protocol.MarketUS, "USB"},
 		{[]string{"us.BRK.B", "US.BRK.B", "brk.b.US"}, protocol.MarketUS, "BRK.B"},
+		{[]string{"us/stock.AAC+", "aac+.US"}, protocol.MarketUS, "AAC+"},
+		{[]string{"us/stock.DCOM-", "us.dcom-"}, protocol.MarketUS, "DCOM-"},
 		{[]string{"us.ABC1", "US.abc1"}, protocol.MarketUS, "ABC1"},
 		{[]string{"cff.IF2609", "CFF.IF2609", "IF2609.CFF"}, protocol.MarketCFF, "IF2609"},
 		{[]string{"czc.SR2609", "CZC.SR2609"}, protocol.MarketCZC, "SR2609"},
@@ -208,7 +210,7 @@ func TestMarketPrefixWithUSAndHongKongSymbols(t *testing.T) {
 
 func TestBuiltinCodesUseProtocolValidation(t *testing.T) {
 	for _, input := range []string{
-		"us.12345", "us.ABCDEFGHIJ", "ABCDEFGHIJ", "us.AAPL-", "hk.ABCDEFGHIJ", "cff.12345", "cff.ABCDEFGHI1",
+		"us.12345", "us.ABCDEFGHIJ", "ABCDEFGHIJ", "us.AAPL--", "hk.ABCDEFGHIJ", "cff.12345", "cff.ABCDEFGHI1",
 		"cn/stock.sh600000", "cn/index.sh000001", "cn/stock.sh110001", "cn/bond.sh110075", "hk/stock.HSI", "hk/index.00700",
 		"hi.HSI",
 		"us/stock.12345", "us/stock.ABCDEFGHIJ", "cn/future.us.AAPL", "cn/future.cff/IF2609", "unknown/IF2609",
