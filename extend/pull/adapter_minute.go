@@ -242,7 +242,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		}
 		complete := target.historical
 		if target.historical {
-			out, complete, err = s.mergeNativeHistory(code, target.year, out)
+			out, complete, err = s.mergeNativeHistory(code, target, out)
 			if err != nil {
 				return result, err
 			}
@@ -268,15 +268,9 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	return result, nil
 }
 
-// mergeNativeHistory 保护原生重扫删尾区间内的旧记录。关闭补线后无法复核
-// 混合日的成交量，原生响应未覆盖该日全部旧分钟时保留整日，下一轮继续扫描。
-func (s *Service) mergeNativeHistory(code model.Code, year int, native []*model.KlineMinute) ([]*model.KlineMinute, bool, error) {
-	first := native[0].Time
-	for _, row := range native {
-		first = min(first, row.Time)
-	}
-	// 第一根可能落在合成日中间，必须同时检查当天更早的记录。
-	local, err := s.QueryMinute(code, first[:10]+" 00:00", fmt.Sprintf("%04d-12-31 23:59", year))
+// mergeNativeHistory 按整段请求判定年度完成，只从允许替换的首根原生分钟开始写入。
+func (s *Service) mergeNativeHistory(code model.Code, target minuteTarget, native []*model.KlineMinute) ([]*model.KlineMinute, bool, error) {
+	local, err := s.QueryMinute(code, target.from, fmt.Sprintf("%04d-12-31 23:59", target.year))
 	if err != nil || len(local) == 0 {
 		return native, true, err
 	}
@@ -284,24 +278,23 @@ func (s *Service) mergeNativeHistory(code model.Code, year int, native []*model.
 	for _, row := range native {
 		incoming[row.Time] = true
 	}
-	synthetic := make(map[string]bool)
 	missing := make(map[string]bool)
 	for _, row := range local {
-		date := row.Time[:10]
-		if row.Source == model.MinuteSourceTrade {
-			synthetic[date] = true
-		}
 		if !incoming[row.Time] {
-			missing[date] = true
+			missing[row.Time[:10]] = true
 		}
 	}
-	complete := true
+	// 即使合成日早于服务器返回的第一根，也必须保留整日并等待下次复查。
+	keepDay := make(map[string]bool)
+	for _, row := range local {
+		if row.Source == model.MinuteSourceTrade && missing[row.Time[:10]] {
+			keepDay[row.Time[:10]] = true
+		}
+	}
 	out := native[:0]
 	writeFrom := ""
 	for _, row := range native {
-		date := row.Time[:10]
-		if synthetic[date] && missing[date] {
-			complete = false
+		if keepDay[row.Time[:10]] {
 			continue
 		}
 		out = append(out, row)
@@ -313,17 +306,11 @@ func (s *Service) mergeNativeHistory(code model.Code, year int, native []*model.
 		return nil, false, nil
 	}
 	for _, row := range local {
-		if row.Time < writeFrom {
-			continue
-		}
-		date := row.Time[:10]
-		if synthetic[date] && missing[date] {
-			complete = false
-		} else if incoming[row.Time] {
+		if row.Time < writeFrom || (incoming[row.Time] && !keepDay[row.Time[:10]]) {
 			continue
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
-	return out, complete, nil
+	return out, len(keepDay) == 0, nil
 }

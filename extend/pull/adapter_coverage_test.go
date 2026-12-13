@@ -642,6 +642,58 @@ func TestNativeHistoryPreservesIncompleteDays(t *testing.T) {
 	}
 }
 
+func TestNativeHistoryChecksSyntheticPrefixBeforeCompletion(t *testing.T) {
+	for _, start := range []string{"20251229", "20251231"} {
+		t.Run(start, func(t *testing.T) {
+			s, code := coverageTestService(t, start)
+			day := time.Date(2025, 12, 29, 0, 0, 0, 0, protocol.Location())
+			first := coverageTestMinutes(t, day)
+			middle := coverageTestMinutes(t, day.AddDate(0, 0, 1))
+			last := coverageTestMinutes(t, day.AddDate(0, 0, 2))
+			for _, rows := range [][]*model.KlineMinute{first, last} {
+				for _, row := range rows {
+					row.Source = ""
+				}
+			}
+			want := append(append(first, middle...), last...)
+			if err := s.SaveMinute(code, 2025, "", want); err != nil {
+				t.Fatal(err)
+			}
+			// 第一轮仅返回最后一天的修订值。前两天应参与范围判断，但不应重写。
+			last[0].Close++
+			now := day.AddDate(0, 0, 7)
+			from := s.Start().Format(protocol.TimeLayout)
+			scan := func(batch []*model.KlineMinute, complete bool) {
+				t.Helper()
+				result, err := pullMinutesResult(s, code, now, func(at string) ([]*model.KlineMinute, error) {
+					if at != from {
+						t.Fatalf("扫描起点 %s，预期 %s", at, from)
+					}
+					return batch, nil
+				}, nil)
+				if err != nil || result.Saved != len(batch) {
+					t.Fatal(result, err)
+				}
+				rows, err := s.QueryMinute(code, "", "")
+				if err != nil || !reflect.DeepEqual(rows, want) {
+					t.Fatal("请求前缀或原生修订值有误", len(rows), err)
+				}
+				if done, err := s.MinuteYearComplete(code, 2025, from); err != nil || done != complete {
+					t.Fatalf("年度完成=%t，预期 %t，err=%v", done, complete, err)
+				}
+			}
+			scan(last, start == "20251231")
+			if start == "20251229" {
+				// 第二轮补齐 30 日即可完成，未返回的 29 日只有原生记录。
+				for _, row := range middle {
+					row.Source = ""
+				}
+				scan(append(middle, last...), true)
+			}
+		})
+	}
+}
+
 func TestNativeHistoryRetainsUnreturnedMinutes(t *testing.T) {
 	s, code := coverageTestService(t, "20251230")
 	old := []*model.KlineMinute{{Time: "2025-12-30 09:32", Close: 12}, {Time: "2025-12-31 15:00", Close: 13}}
