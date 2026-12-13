@@ -58,6 +58,7 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 		ex    Exchange
 		code  string
 	}{
+		{"sh600000", ExchangeSH, "600000"}, {"sz000001", ExchangeSZ, "000001"}, {"bj899050", ExchangeBJ, "899050"},
 		{"us.WIX", ExchangeUS, "WIX"}, {"us.USB", ExchangeUS, "USB"}, {"us.BRK.B", ExchangeUS, "BRK.B"},
 		{"us.SHOP", ExchangeUS, "SHOP"}, {"hk.HKL", ExchangeHI, "HKL"},
 		{"hk/fund.02800", ExchangeHKFund, "02800"}, {"cff.IF2609", ExchangeCFF, "IF2609"},
@@ -79,9 +80,10 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 	}
 }
 
-func TestInstrumentRequiresMarketDot(t *testing.T) {
+func TestInstrumentRejectsInvalidMarketForms(t *testing.T) {
 	for _, input := range []string{
-		"SH.600000", "Sh.600000", "sh600000", "SH600000", "600000", "000001", "上海600000", "上海.600000",
+		"SH.600000", "Sh.600000", "SH600000", "Sz000001", "BJ899050", "600000", "000001", "上海600000", "上海.600000",
+		"sh60000", "sz0000010", "bj89905A", "sh/stock600000", "hk000001", "us123456", "wi123456",
 		"1.600000", "600000.sh", "600000.SH", "600000.1", "000001.sh/index", "SH/INDEX.000001",
 		"HK.00700", "00700", "00700.31", "hk00700", "HKL", "HSI", "HSI.hk/index", "香港基金02800", "02800.香港基金",
 		"BRK.B.US", "us/Stock.AAPL", "US.BRK.B", "AAC=.US", "IF2609.CFF", "A_IXIC.12",

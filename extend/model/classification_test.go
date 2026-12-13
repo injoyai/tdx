@@ -9,6 +9,9 @@ import (
 
 func TestStandardCodeUsesRouteProtocol(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
+		{"sh600000", "sh.600000"},
+		{"sz000001", "sz.000001"},
+		{"bj899050", "bj.899050"},
 		{"sh/stock.600000", "sh.600000"},
 		{"sh.600000", "sh.600000"},
 		{"sh/index.000001", "sh.000001"},

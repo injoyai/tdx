@@ -457,4 +457,4 @@ go test ./extend/pull/... -count=1
 
 > 存储/合并/单位换算均有单测（离线）；全市场拉取需联网，见 `examples/pull`。
 
-协议市场与 `protocol.ParseInstrument` 共用解析规则。查询使用小写市场简称或完整市场键加点和代码。应用专有 Unit 用小写名称作为前缀。品种键不增加 Unit 或调度配置，例如 `sh.600000` 和 `sh/stock.600000` 均使用 `sh` 的调度及 `sh/day/sh600000.db`。通过 `pull.ParseCode` 获取存储标识，不能直接把 `model.Code.Code` 当作查询参数。
+协议市场与 `protocol.ParseInstrument` 共用解析规则。查询使用小写市场简称或完整市场键加点和代码。应用专有 Unit 用小写名称作为前缀。品种键不增加 Unit 或调度配置。仅 `sh`、`sz`、`bj` 支持小写简称直接拼接六位数字。`sh600000`、`sh.600000`、`sh/stock.600000` 均使用 `sh` 的调度及 `sh/day/sh600000.db`。通过 `pull.ParseCode` 获取存储标识，跨市场再次查询时用 `Instrument.QueryCode()`。

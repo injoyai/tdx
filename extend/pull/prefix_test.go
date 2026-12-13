@@ -19,12 +19,12 @@ func TestMarketPrefixForms(t *testing.T) {
 		market protocol.MarketID
 		code   string
 	}{
-		{[]string{"sh.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
-		{[]string{"sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
-		{[]string{"bj.920001", "bj/stock.920001"}, protocol.MarketBJ, "bj920001"},
-		{[]string{"sh.000001", "sh/index.000001"}, protocol.MarketSH, "sh000001"},
+		{[]string{"sh600000", "sh.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
+		{[]string{"sz000001", "sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
+		{[]string{"bj920001", "bj.920001", "bj/stock.920001"}, protocol.MarketBJ, "bj920001"},
+		{[]string{"sh000001", "sh.000001", "sh/index.000001"}, protocol.MarketSH, "sh000001"},
 		{[]string{"sz.399001", "sz/index.399001"}, protocol.MarketSZ, "sz399001"},
-		{[]string{"bj.899050", "bj/index.899050"}, protocol.MarketBJ, "bj899050"},
+		{[]string{"bj899050", "bj.899050", "bj/index.899050"}, protocol.MarketBJ, "bj899050"},
 		{[]string{"sh.510300", "sh/fund.510300"}, protocol.MarketSH, "sh510300"},
 		{[]string{"sh.110075", "sh/bond.110075"}, protocol.MarketSH, "sh110075"},
 		{[]string{"sz.123126", "sz/bond.123126"}, protocol.MarketSZ, "sz123126"},
@@ -92,10 +92,10 @@ func TestBuiltinParsersAgree(t *testing.T) {
 	}
 }
 
-func TestParseCodeRequiresMarketDot(t *testing.T) {
+func TestParseCodeRejectsInvalidMarketForms(t *testing.T) {
 	registerMockOnce.Do(func() { Register(&mockUnit{name: "test"}) })
 	for _, input := range []string{
-		"sh600000", "SH.600000", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "HK/INDEX.HSI", "Aa12.TESTEX", "TEST.one",
+		"SH600000", "SH.600000", "hk00700", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "HK/INDEX.HSI", "Aa12.TESTEX", "TEST.one",
 		"sh/index.600000", "sh/stock.000001", "sz/block.880001", "bj/fund.920001", "sh/other.019001",
 		"ANT", "SHOP", "BRK.B", "usANT", "usBRK.B", "us/stockAAPL",
 		"cffIF2609", "cff/IF2609", "CSI000300", "WIA_IXIC", "hk/indexHSI", "TESTone", "test/one",

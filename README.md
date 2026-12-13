@@ -52,7 +52,7 @@
 
 跨市场行情可只创建一个业务对象，自动路由标准和扩展连接：
 
-证券代码使用小写市场简称或完整市场键，如 `sh.600000`、`sh/stock.600000`、`hk/index.HSI`、`us.BRK.B`。指定品种时会校验分类。见[迁移指南](docs/v2-migration.md#证券代码格式)。
+证券代码使用小写市场简称或完整市场键，如 `sh.600000`、`sh/stock.600000`、`hk/index.HSI`、`us.BRK.B`。仅沪深北还可直接拼接小写简称和六位数字，如 `sh600000`、`sz000001`、`bj899050`。指定品种时会校验分类。见[迁移指南](docs/v2-migration.md#证券代码格式)。
 
 ```go
 c := tdx.NewClient(tdx.WithRedial(false)) // 首次查询才联网

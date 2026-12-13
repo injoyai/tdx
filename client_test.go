@@ -195,7 +195,7 @@ func TestMarketClientMixedQuotesAndMetadata(t *testing.T) {
 		binary.LittleEndian.PutUint32(data[30:34], math.Float32bits(500))
 		return data
 	})
-	inputs := []string{"hk.00700", "sz.000001", "us.AAPL", "sh.110075", "sz.000001"}
+	inputs := []string{"hk.00700", "sz000001", "us.AAPL", "sh110075", "sz.000001"}
 	for repeat := 0; repeat < 2; repeat++ {
 		r, err := c.GetQuote(inputs...)
 		if err != nil || len(r) != len(inputs) {
@@ -486,7 +486,7 @@ func TestMarketClientValidationBeforeDial(t *testing.T) {
 			t.Errorf("validation %d passed", j)
 		}
 	}
-	for _, code := range []string{"ANT", "SHOP", "BRK.B", "usANT", "cff/IF2609", "CSI000300", "sh/index.600000", "sh/stock.000001", "600000", "sh600000", "SH.600000", "600000.sh", "600000.1", "00700.31"} {
+	for _, code := range []string{"ANT", "SHOP", "BRK.B", "usANT", "cff/IF2609", "CSI000300", "sh/index.600000", "sh/stock.000001", "600000", "SH600000", "hk00700", "SH.600000", "600000.sh", "600000.1", "00700.31"} {
 		if _, err := c.GetQuote(code); err == nil {
 			t.Errorf("GetQuote(%q) accepted an invalid security code", code)
 		}

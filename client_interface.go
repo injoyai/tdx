@@ -25,6 +25,7 @@ type KlineReader interface {
 // StConn 和 ExConn 直接实现对应协议业务，内部 conn 只负责传输和生命周期。
 //
 // code 使用小写市场键和点分隔的代码，如 sh.600000、sh/stock.600000、us.ANT、cff.IF2609。
+// 仅 sh、sz、bj 可直接拼接六位数字，如 sh600000、sz000001、bj899050。
 // 显式传入 exchange 的方法使用该市场的代码主体。date 使用有效 YYYYMMDD。
 // 统一结果的价格按品种原币种/报价单位表示，成交量和五档买卖量使用最小单位：股票为股，可转债和期货为张；
 // Standard、Extended 和 RangeExtended 保留原始协议数据，未知尺度不推测换算。
