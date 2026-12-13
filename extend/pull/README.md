@@ -15,7 +15,7 @@ downloader := pull.NewTrade("./output/trade")
 downloader.Pool = pool
 downloader.Workday = calendar
 downloader.CodeName = codeCache.GetName // 可选，用于导出名称
-err := downloader.PullYear(ctx, 2025, "sz000001")
+err := downloader.PullYear(ctx, 2025, "sz.000001")
 ```
 
 `ctx` 为 `context.Context`，`Pool` 为标准行情连接池，`Workday` 为提供 RangeYear 的历史交易日历接口；缺少其中任意组件会返回错误。`CodeName` 为可选的 `func(string) string`，未提供时导出名称为空。组件由调用方维护和关闭。`PullYear` 按指定年份下载，`Pull(ctx, startYear, endYear, code)` 只执行明确年份范围（含两端）；使用标准行情分笔及沪深 241 分钟合成规则。
@@ -56,7 +56,7 @@ func syncExample(ctx context.Context, pool tdx.ClientPool) error {
     service, err := pull.New(&pull.Config{
         Store: backend,
         Pool: pool,
-        Codes: []string{"sz000001"},
+        Codes: []string{"sz.000001"},
         Day: true,
         StartAt: "20260101",
     })
@@ -181,7 +181,7 @@ codeSnapshot, err := s.FetchCodes(ctx) // 默认沪深北；可明确传入交�
 if err != nil { return err }
 codeIndex, err := metadata.NewCodes(codeSnapshot.Rows)
 if err != nil { return err }
-events, err := s.FetchGbbq(ctx, []string{"sh600000"})
+events, err := s.FetchGbbq(ctx, []string{"sh.600000"})
 if err != nil { return err }
 equity, err := metadata.NewGbbq(events.Rows)
 if err != nil { return err }
@@ -222,16 +222,15 @@ cfg.OnEvent = func(e pull.Event) {
 
 ```go
 Codes: []string{
-    "sz000001", // 沪深股票（带前缀）
-    "600000",   // 沪深股票（6 位裸数字，自动补 sh 前缀）
-    "510300",   // ETF（自动补前缀并分类）
-    "399001",   // 深证成指（指数）
-    "880001",   // 板块指数
-    "00700",    // 港股，以品种清单确认协议市场
-    "hk.00823", // 领展，清单中的协议市场为 49
-    "hk02800",  // 盈富基金（香港 ETF，市场 49）
-    "HSI",      // 恒生指数（知名港股指数白名单）
-    "AAPL",     // 美股（纯字母）
+    "sz.000001",
+    "sh/stock.600000",
+    "sh/fund.510300",
+    "sz/index.399001",
+    "sh/block.880001",
+    "hk.00700", // 由品种清单确认协议市场
+    "hk/fund.02800",
+    "hk/index.HSI",
+    "us.AAPL",
     "cff.IF2609", // 期货（带交易所前缀）
 }
 ```
@@ -242,7 +241,7 @@ Codes: []string{
 
 `model.Code.Key()` 对港股股票、基金和指数统一使用 `hk` 前缀，例如 `hk.00700`、`hk.02800`、`hk.HSI`。存储接口仍使用市场类别和代码主体来标识证券，如 `{hk/stock, 00700}` 和 `{hk/index, HSI}`。
 
-> 注意：`000001` 按股票（平安银行 `sz000001`）路由；上证指数需带前缀写 `sh000001`。
+> 平安银行用 `sz.000001`，上证指数用 `sh.000001`。裸代码会报错。
 > 其余港股指数（HZ50xx/CESxxx 等）用完整键指定，如 `hk/index.CES120`。香港基金的存储目录为 `hk/fund`。
 
 ---
@@ -458,4 +457,4 @@ go test ./extend/pull/... -count=1
 
 > 存储/合并/单位换算均有单测（离线）；全市场拉取需联网，见 `examples/pull`。
 
-协议市场的证券代码与 `protocol.ParseInstrument` 共用解析规则，只有 `bj`、`sz`、`sh`、`hk` 可以直接拼接。其他市场使用点分隔，如 `us.BRK.B`、`cff.IF2609`、`demoex.Aa12`。应用专有 Unit 使用 `unit.code`。完整内置市场键与简称使用相同的规范化文件名，例如 `sh.600000` 和 `sh600000` 的日线均使用 `sh/day/sh600000.db`。
+协议市场与 `protocol.ParseInstrument` 共用解析规则。查询使用小写市场简称或完整市场键加点和代码。应用专有 Unit 用小写名称作为前缀。品种键不增加 Unit 或调度配置，例如 `sh.600000` 和 `sh/stock.600000` 均使用 `sh` 的调度及 `sh/day/sh600000.db`。通过 `pull.ParseCode` 获取存储标识，不能直接把 `model.Code.Code` 当作查询参数。

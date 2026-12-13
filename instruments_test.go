@@ -252,7 +252,7 @@ func TestHongKongMarketRouting(t *testing.T) {
 	}
 	// Compiled codes route directly, including on a cold connection.
 	var workers sync.WaitGroup
-	inputs := []string{"hk.00823", "HK00823", "00823.Hk", "00823", "香港交易所00823", "00823.香港交易所"}
+	inputs := []string{"hk.00823", "hk/fund.00823", "hk/fund.00823", "hk.00823", "hk.00823", "hk/fund.00823"}
 	for n, input := range inputs {
 		workers.Go(func() {
 			var client Client = native.protocolClient
@@ -279,7 +279,7 @@ func TestHongKongMarketRouting(t *testing.T) {
 	if err != nil || empty.Count != 0 || empty.Instrument.Exchange != protocol.ExchangeHKFund {
 		t.Fatal(empty, err)
 	}
-	got, err := native.GetQuote("hk.02800", "02800.49")
+	got, err := native.GetQuote("hk.02800", "hk/fund.02800")
 	if err != nil || len(got) != 2 || got[0].Extended.Market != 49 || got[1].Extended.Market != 49 {
 		t.Fatal(got, err)
 	}

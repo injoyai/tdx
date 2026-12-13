@@ -19,7 +19,7 @@ if err != nil { return err }
 if err := backend.ReplaceCodes(ctx, snapshot); err != nil { return err }
 index, err := metadata.NewCodes(snapshot.Rows)
 if err != nil { return err }
-_ = index.GetName("sh600000")
+_ = index.GetName("sh.600000")
 ```
 
 pool 与 ctx 由应用提供。只获取元数据无需存储或注册行情市场；仅在内存查询时可省略 backend 和 ReplaceCodes。加入 `Store: backend` 后可通过 `pull` 同步已注册协议市场的行情。标准证券自动发现通过 ListCodes 提供列表；显式指定证券时可省略。

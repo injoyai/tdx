@@ -10,7 +10,7 @@ func TestGetSinaFactor(t *testing.T) {
 	if os.Getenv("TDX_SPIDER_LIVE") != "1" {
 		t.Skip("set TDX_SPIDER_LIVE=1 to run live spider tests")
 	}
-	res, err := GetSinaFactor("sz000001", SinaHFQ)
+	res, err := GetSinaFactor("sz.000001", SinaHFQ)
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -24,7 +24,7 @@ func TestGetSinaFactorFull(t *testing.T) {
 	if os.Getenv("TDX_SPIDER_LIVE") != "1" {
 		t.Skip("set TDX_SPIDER_LIVE=1 to run live spider tests")
 	}
-	res, err := GetSinaFactorFull("sz000001")
+	res, err := GetSinaFactorFull("sz.000001")
 	if err != nil {
 		t.Fatal(err)
 		return

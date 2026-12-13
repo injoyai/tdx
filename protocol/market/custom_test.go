@@ -45,13 +45,13 @@ func TestRegisterDefinition(t *testing.T) {
 			t.Fatalf("successful registrations = %d", successes.Load())
 		}
 	}
-	for _, input := range []string{"testex.Aa12", "Aa12.TESTEX", "Aa12.252"} {
+	for _, input := range []string{"testex.Aa12"} {
 		got, err := ParseInstrument(input)
 		if err != nil || got != (Instrument{Exchange: 252, Code: "Aa12"}) {
 			t.Fatal(input, got, err)
 		}
 	}
-	for _, input := range []string{"testexAa12", "testex.Aa123", "testex.xAa12", "testex../Aa12"} {
+	for _, input := range []string{"Aa12.TESTEX", "Aa12.252", "testexAa12", "testex.Aa123", "testex.xAa12", "testex../Aa12"} {
 		if _, err := ParseInstrument(input); err == nil {
 			t.Fatal("invalid code accepted", input)
 		}
@@ -72,13 +72,16 @@ func TestRegisterDefinition(t *testing.T) {
 	}
 }
 
-func TestCustomPrefixKeepsExplicitSuffix(t *testing.T) {
+func TestCustomPrefixPreservesDotsInSymbol(t *testing.T) {
 	if _, known := (ID("aa")).Exchange(); !known {
 		if err := registerDef(Definition{Key: "aa", Exchange: 246, CodePattern: "[A-Za-z.]+"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := ParseInstrument("AAPL.US")
+	if _, err := ParseInstrument("AAPL.US"); err == nil {
+		t.Fatal("accepted a market suffix")
+	}
+	got, err := ParseInstrument("us.AAPL")
 	if err != nil || got.Exchange != ExchangeUS || got.Code != "AAPL" {
 		t.Fatal(got, err)
 	}
@@ -140,7 +143,7 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 			if err := Register(second); err == nil {
 				t.Error("冲突的市场注册成功")
 			}
-			for _, input := range []string{tc.token + ".TEST", "TEST." + tc.alias} {
+			for _, input := range []string{first.info.Prefix + ".TEST", first.info.Routes[0].ID.String() + ".TEST"} {
 				got, err := ParseInstrument(input)
 				if err != nil || got.Exchange != want || got.Code != "TEST" {
 					t.Errorf("%q 路由=%+v err=%v，预期市场 %d", input, got, err, want)
@@ -190,12 +193,47 @@ func TestRegisterReservesProtocolNumbers(t *testing.T) {
 		}
 	}
 	for _, input := range []string{"00700.31", "00700.031"} {
-		i, err := ParseInstrument(input)
-		if err != nil || i.Exchange != ExchangeHK {
-			t.Fatalf("%q 解析为 %d, err=%v", input, i.Exchange, err)
+		if i, err := ParseInstrument(input); err == nil {
+			t.Fatalf("%q 解析为 %d", input, i.Exchange)
 		}
 	}
 	if _, err := ParseInstrument("31.00700"); err == nil {
 		t.Fatal("数字前缀被误当作市场别名")
+	}
+}
+
+func TestKindKeyRegistrationIsAtomic(t *testing.T) {
+	const key ID = "kindtest"
+	if _, ok := key.Exchange(); ok {
+		return
+	}
+	m, err := New(Definition{Key: key, Exchange: 224, CodePattern: "[A-Z]+", Security: SecurityStock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kinds := range [][]SecurityKind{{"stock", "stock"}, {"bad/key"}, {"STOCK"}, {""}} {
+		info := m.Info()
+		info.Routes[0].Kinds = kinds
+		if err := Register(namedMarket{Market: m, info: info}); err == nil {
+			t.Fatalf("registered invalid kinds %v", kinds)
+		}
+	}
+	info := m.Info()
+	info.Routes[0].ID = "kindtest/base"
+	info.Routes = append(info.Routes, RouteInfo{ID: "kindtest/base/stock", Exchange: 225, Protocol: ProtocolExtended, CodeSource: CodeListExtended})
+	if err := Register(namedMarket{Market: m, info: info}); err == nil {
+		t.Fatal("accepted a route sharing a checked key")
+	}
+	if _, ok := key.Exchange(); ok {
+		t.Fatal("invalid registration published partial state")
+	}
+	if err := Register(m); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"kindtest.ABC", "kindtest/stock.ABC"} {
+		i, err := ParseInstrument(input)
+		if err != nil || i.Exchange != 224 || i.QueryCode() != "kindtest.ABC" || i.CodeKey() != "kindtest/stock.ABC" {
+			t.Fatal(input, i, err)
+		}
 	}
 }

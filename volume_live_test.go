@@ -34,7 +34,7 @@ func TestForeignVolumeSamplesLive(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	codes := []string{"00700.31", "us.AAPL", "hk.HSI", "hk.CES120"}
+	codes := []string{"hk/stock.00700", "us.AAPL", "hk.HSI", "hk.CES120"}
 	if os.Getenv("TDX_VOLUME_VARIANTS") == "1" {
 		codes = []string{"us.AAPL", "hk.HSI", "hk.CES120"}
 	}

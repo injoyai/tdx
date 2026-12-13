@@ -12,7 +12,7 @@ func TestFetchCodesRejectsInvalidSnapshot(t *testing.T) {
 	for _, payload := range []string{
 		`[null]`,
 		`[{"exchange":"SZ","code":"000001"}]`,
-		`[{"exchange":"sz","code":"sz000001"}]`,
+		`[{"exchange":"sz","code":"sz.000001"}]`,
 		`[{"exchange":"bad","code":"?"}]`,
 		`[{"exchange":"hk","code":"00700"}]`,
 		`[{"exchange":"sz","code":"000001"},{"exchange":"sz","code":"000001"}]`,
@@ -43,7 +43,7 @@ func TestFetchCodesKeepsDistinctExchangesAndAllCategories(t *testing.T) {
 	if err != nil || len(got.Snapshot()) != 4 {
 		t.Fatal("valid snapshot rejected", got, err)
 	}
-	for _, code := range []string{"sh000001", "sz000001", "sh113001", "sh019001"} {
+	for _, code := range []string{"sh.000001", "sz.000001", "sh.113001", "sh.019001"} {
 		if got.Get(code) == nil {
 			t.Fatal("missing security", code)
 		}

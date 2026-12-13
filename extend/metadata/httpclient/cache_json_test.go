@@ -30,7 +30,7 @@ func TestHTTPCacheJSONValidation(t *testing.T) {
 			t.Run(kind+"/"+mode, func(t *testing.T) {
 				payload := `[{"exchange":"sz","code":"000001","name":"new"}]`
 				if kind == "gbbq" {
-					payload = `{"sz000001":[{"Code":"sz000001","Time":"2026-01-06T15:00:00+08:00","Category":5,"C3":300}]}`
+					payload = `{"sz.000001":[{"Code":"sz.000001","Time":"2026-01-06T15:00:00+08:00","Category":5,"C3":300}]}`
 				}
 				ok := mode == "valid" || mode == "empty" || mode == "null"
 				if mode == "empty" {
@@ -80,12 +80,12 @@ func TestHTTPCacheJSONValidation(t *testing.T) {
 							want = ""
 						}
 					}
-					if c.GetName("sz000001") != want {
-						t.Fatal("cache replacement contract changed", c.GetName("sz000001"), want)
+					if c.GetName("sz.000001") != want {
+						t.Fatal("cache replacement contract changed", c.GetName("sz.000001"), want)
 					}
 				} else {
 					at := time.Date(2026, 1, 6, 15, 0, 0, 0, protocol.Location())
-					snapshot, err := metadata.NewGbbq([]*protocol.Gbbq{{Code: "sz000001", Time: at, Category: 5, C3: 100}})
+					snapshot, err := metadata.NewGbbq([]*protocol.Gbbq{{Code: "sz.000001", Time: at, Category: 5, C3: 100}})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -106,7 +106,7 @@ func TestHTTPCacheJSONValidation(t *testing.T) {
 							want = 300
 						}
 					}
-					eq := c.GetEquity("sz000001", at)
+					eq := c.GetEquity("sz.000001", at)
 					if (want == 0 && eq != nil) || (want != 0 && (eq == nil || eq.Float != want)) {
 						t.Fatal("cache replacement contract changed", eq, want)
 					}

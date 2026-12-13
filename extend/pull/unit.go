@@ -73,6 +73,9 @@ func protocolUnit(id protocol.MarketID) (Unit, bool) {
 		return nil, false
 	}
 	route, _ := ex.Route()
+	if route.ID != id {
+		return nil, false
+	}
 	switch route.Protocol {
 	case protocol.ProtocolStandard:
 		return &stdUnit{name: id}, true

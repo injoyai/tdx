@@ -42,9 +42,9 @@ Source、Current 完整复制输入 K 线，保留时间、成交量、成交额
 ## 文件与导出
 
 ```go
-result, err := client.GetKlineDayAll("sz000001")
+result, err := client.GetKlineDayAll("sz.000001")
 if err != nil { return err }
-return export.KlinesToCSV("./output/export/sz000001.csv", "sz000001", "平安银行", result.List)
+return export.KlinesToCSV("./output/export/sz000001.csv", "sz.000001", "平安银行", result.List)
 ```
 
 CSV 接受统一 Client 的 []tdx.Kline 或 []tdx.Trade，直接输出股数，不再经过整数手转换。保留原表头与 UTF-8 BOM；日线没有来源时刻时，时间列为空；未知成交额或价格留空。表头适用于人民币、股数口径的数据。原始 protocol.Klines、复权和本地文件结果须按明确来源单位显式转换后再导出。本地 Write* 仍只返回字节，不写文件。spider.Factor 是第三方比例因子，与 protocol.Factor 的仿射复权模型不同，不能互换。

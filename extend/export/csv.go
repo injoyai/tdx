@@ -58,7 +58,7 @@ func TradesToCSVForCode(filename, code string, ts []tdx.Trade) error {
 }
 
 func volumeTitle(code string) string {
-	if i, err := protocol.ParseInstrument(code); err == nil && protocol.IsConvertibleBond(i.Exchange.String()+i.Code) {
+	if protocol.IsConvertibleBond(code) {
 		return "成交量(张)"
 	}
 	return "成交量(股)"

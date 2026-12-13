@@ -404,12 +404,12 @@ func (c *StConn) getStandardCodeAll(exchange protocol.Exchange) (*protocol.CodeR
 	return resp, nil
 }
 
-// GetStockCodeAll 获取所有股票代码,带前缀例sz000001
+// GetStockCodeAll 获取所有股票代码,带前缀例sz.000001
 func (c *StConn) GetStockCodeAll() ([]string, error) {
 	return c.codeList(nil, protocol.IsStock, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
 }
 
-// GetETFCodeAll 获取所有ETF代码,带前缀例sz159399
+// GetETFCodeAll 获取所有ETF代码,带前缀例sz.159399
 func (c *StConn) GetETFCodeAll() ([]string, error) {
 	return c.codeList(nil, protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
@@ -426,7 +426,7 @@ func bjIndexCodes() []*protocol.Code {
 func (c *StConn) GetIndexCodeAll() ([]string, error) {
 	var indexes []string
 	for _, index := range bjIndexCodes() {
-		indexes = append(indexes, protocol.ExchangeBJ.String()+index.Code)
+		indexes = append(indexes, (protocol.Instrument{Exchange: protocol.ExchangeBJ, Code: index.Code}).String())
 	}
 	return c.codeList(indexes, protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
@@ -438,7 +438,7 @@ func (c *StConn) codeList(ls []string, match func(string) bool, exchanges ...pro
 			return nil, err
 		}
 		for _, v := range resp.List {
-			if code := ex.String() + v.Code; match(code) {
+			if code := (protocol.Instrument{Exchange: ex, Code: v.Code}).String(); match(code) {
 				ls = append(ls, code)
 			}
 		}
@@ -823,7 +823,6 @@ func (c *StConn) getStandardHistoryMinute(date, code string) (*protocol.MinuteRe
 
 // getStandardTrade 获取标准分时交易详情,服务器最多返回1800条,count-start<=1800
 func (c *StConn) getStandardTrade(code string, start, count uint16) (*protocol.TradeResp, error) {
-	code = protocol.AddPrefix(code)
 	f, err := protocol.MTrade.Frame(code, start, count)
 	if err != nil {
 		return nil, err
@@ -839,7 +838,6 @@ func (c *StConn) getStandardTrade(code string, start, count uint16) (*protocol.T
 }
 
 func (c *StConn) getStandardHistoryTrade(date, code string, start, count uint16) (*protocol.TradeResp, error) {
-	code = protocol.AddPrefix(code)
 	f, err := protocol.MHistoryTrade.Frame(date, code, start, count)
 	if err != nil {
 		return nil, err

@@ -24,9 +24,9 @@ func TestCodeFilters(t *testing.T) {
 		get  func(...int) model.CodeModels
 		want []string
 	}{
-		{"stocks", c.GetStocks, []string{"sz000001", "bj920001"}},
-		{"etfs", c.GetETFs, []string{"sh510300", "sz159001"}},
-		{"indexes", c.GetIndexes, []string{"sh000001", "sh880001"}},
+		{"stocks", c.GetStocks, []string{"sz.000001", "bj.920001"}},
+		{"etfs", c.GetETFs, []string{"sh.510300", "sz.159001"}},
+		{"indexes", c.GetIndexes, []string{"sh.000001", "sh.880001"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, limits := range [][]int{nil, {0}, {-1}, {10}, {1}, {2}, {1, 2}} {

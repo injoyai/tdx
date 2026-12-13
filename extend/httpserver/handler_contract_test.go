@@ -135,15 +135,15 @@ func TestHTTPHandlerContracts(t *testing.T) {
 		{"/tdx/xgsg", "GetXgsg", "", []*protocol.TdxXgsg{}},
 		{"/tdx/hy", "GetTdxHy", "", []*protocol.TdxHy{}},
 		{"/spblock", "GetSpBlock", "", []*protocol.SpBlock{}},
-		{"/call_auction?code=sh600000", "GetCallAuction", "sh600000", &protocol.CallAuctionResp{}},
-		{"/gbbq?code=sh600000", "GetGbbq", "sh600000", &protocol.GbbqResp{}},
+		{"/call_auction?code=sh.600000", "GetCallAuction", "sh.600000", &protocol.CallAuctionResp{}},
+		{"/gbbq?code=sh.600000", "GetGbbq", "sh.600000", &protocol.GbbqResp{}},
 		{"/block/data?file=sample", "GetBlockData", "sample", []*protocol.Block{}},
 		{"/block/data/index?file=sample", "GetBlockDataWithIndex", "sample", []*protocol.Block{}},
 		{"/block/file?file=sample", "GetBlockFileRaw", "sample", []byte{1, 2}},
 		{"/report/file?file=sample", "GetReportFile", "sample", []byte{3, 4}},
-		{"/finance?code=sh600000", "GetFinanceInfo", "sh600000", &protocol.FinanceInfo{}},
-		{"/company/category?code=sh600000", "GetCompanyCategory", "sh600000", []protocol.CompanyCategory{}},
-		{"/company/content?code=sh600000&filename=info.txt&start=7&length=4", "GetCompanyContent", "sh600000/info.txt/7/4", "info"},
+		{"/finance?code=sh/stock.600000", "GetFinanceInfo", "sh/stock.600000", &protocol.FinanceInfo{}},
+		{"/company/category?code=sh.600000", "GetCompanyCategory", "sh.600000", []protocol.CompanyCategory{}},
+		{"/company/content?code=sh.600000&filename=info.txt&start=7&length=4", "GetCompanyContent", "sh.600000/info.txt/7/4", "info"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			for _, mode := range []string{"success", "client error", "pool error"} {
@@ -196,7 +196,7 @@ func TestHTTPHandlerContracts(t *testing.T) {
 			}
 		})
 	}
-	for _, path := range []string{"/code/stocks", "/call_auction?code=sh600000"} {
+	for _, path := range []string{"/code/stocks", "/call_auction?code=sh.600000"} {
 		c := &dedupClient{nilData: true}
 		mux := http.NewServeMux()
 		(&Server{pool: handlerPool(t, c)}).registerRoutes(mux)
@@ -221,9 +221,15 @@ func TestHTTPStandardSecurityParameters(t *testing.T) {
 		"/finance?exchange=sz&code=000001",
 		"/company/category?exchange=sz&code=000001",
 		"/company/content?exchange=sz&code=000001&filename=info.txt&start=7&length=4",
-		"/finance?code=hk00700",
+		"/finance?code=hk.00700",
+		"/finance?code=sh/index.600000",
+		"/finance?code=SH.600000",
+		"/finance?code=600000.sh",
+		"/finance?code=600000.1",
+		"/finance?code=sh600000",
+		"/finance?code=600000",
 		"/company/category?code=sh.invalid",
-		"/company/content?code=sh600000&filename=info.txt&start=7",
+		"/company/content?code=sh.600000&filename=info.txt&start=7",
 	} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))

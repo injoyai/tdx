@@ -21,7 +21,7 @@ func TestHistoryTradeRejectsTypedNilCalendar(t *testing.T) {
 	// 没有行情来源：空日历必须在访问数据源之前报错。
 	q := &queries{}
 	for _, calendar := range []TradingCalendar{nil, (*completionCalendar)(nil)} {
-		if r, err := q.GetHistoryTradeBefore("sz000001", calendar, time.Now()); r != nil || err == nil || err.Error() != "交易日历不能为空" {
+		if r, err := q.GetHistoryTradeBefore("sz.000001", calendar, time.Now()); r != nil || err == nil || err.Error() != "交易日历不能为空" {
 			t.Fatalf("accepted nil calendar: %v, %v", r, err)
 		}
 	}
@@ -74,9 +74,9 @@ func TestHistoryTradeRequiresDailyKline(t *testing.T) {
 						}
 						return []byte{1, 0, 0, 0, 0, 0, 0x3a, 2, 0xa8, 0x0f, 1, 0, 0}
 					})
-					code := "sz000001"
+					code := "sz.000001"
 					if extended {
-						code = "00700.31"
+						code = "hk/stock.00700"
 					}
 					var r *TradeResp
 					var err error
@@ -126,7 +126,7 @@ func TestHistoryTradeDailyPagination(t *testing.T) {
 		trades.Add(1)
 		return []byte{1, 0, 0, 0, 0, 0, 0x3a, 2, 0xa8, 0x0f, 1, 0, 0}
 	})
-	r, err := c.GetHistoryTradeDay("20261009", "sz000001")
+	r, err := c.GetHistoryTradeDay("20261009", "sz.000001")
 	if err != nil || r.Count != 1 || daily.Load() != 2 || trades.Load() != 1 {
 		t.Fatal("daily pagination missed requested date", r, err, daily.Load(), trades.Load())
 	}
@@ -165,9 +165,9 @@ func TestTradePaginationOverflow(t *testing.T) {
 			var r *TradeResp
 			var err error
 			if historical {
-				r, err = c.GetHistoryTradeDay("20250102", "sz000001")
+				r, err = c.GetHistoryTradeDay("20250102", "sz.000001")
 			} else {
-				r, err = c.GetTradeAll("sz000001")
+				r, err = c.GetTradeAll("sz.000001")
 			}
 			if err == nil || !strings.Contains(err.Error(), "uint16") || r != nil {
 				t.Fatal("expected pagination limit error", r, err)
@@ -214,16 +214,16 @@ func TestOtherPaginationLimits(t *testing.T) {
 			var err error
 			switch mode {
 			case "extended":
-				_, err = c.GetKlineAll(protocol.TypeKlineDay, "00700.31")
+				_, err = c.GetKlineAll(protocol.TypeKlineDay, "hk/stock.00700")
 			case "code":
 				_, err = c.GetCodeAll(protocol.ExchangeSZ)
 			case "index":
-				_, err = c.GetKlineAll(protocol.TypeKlineDay, "sh000001")
+				_, err = c.GetKlineAll(protocol.TypeKlineDay, "sh.000001")
 			case "stock":
-				_, err = c.GetKlineAll(protocol.TypeKlineDay, "sz000001")
+				_, err = c.GetKlineAll(protocol.TypeKlineDay, "sz.000001")
 			case "until":
 				seen := 0
-				r, e := c.GetKlineUntil(protocol.TypeKlineDay, "sz000001", func(Kline) bool {
+				r, e := c.GetKlineUntil(protocol.TypeKlineDay, "sz.000001", func(Kline) bool {
 					seen++
 					return seen == 65535
 				})
@@ -289,11 +289,11 @@ func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 		}
 		return []byte{1, 0, 0, 0, 0, 0, 0x35, 2, 0xa8, 0x0f, 1, 0, 0}
 	})
-	normal, err := c.GetKlineMinuteUntil("sz000001", func(Kline) bool { return false })
+	normal, err := c.GetKlineMinuteUntil("sz.000001", func(Kline) bool { return false })
 	if err != nil || len(normal.List) != 1 {
 		t.Fatal("normal minute", normal, err)
 	}
-	split, err := c.GetKlineMinute241Until("sz000001", func(Kline) bool { return false })
+	split, err := c.GetKlineMinute241Until("sz.000001", func(Kline) bool { return false })
 	if err != nil || len(split.List) != 1 {
 		t.Fatal("241 minute", split, err)
 	}
@@ -318,7 +318,7 @@ func TestMinute241AuctionConservesVolume(t *testing.T) {
 		}
 		return []byte{1, 0, 0, 0, 0, 0, 0x35, 2, 0xa8, 0x0f, 1, 0, 0} // 历史9:25成交1手、10元。
 	})
-	r, err := c.GetKlineMinute241Until("sz000001", func(Kline) bool { return false })
+	r, err := c.GetKlineMinute241Until("sz.000001", func(Kline) bool { return false })
 	if err != nil || r.Count != 2 {
 		t.Fatal("auction split", r, err)
 	}
@@ -350,7 +350,7 @@ func TestMinute241WithoutAuction(t *testing.T) {
 	})
 	var held Kline
 	var saved protocol.Kline
-	r, err := c.GetKlineMinute241Until("sz000001", func(k Kline) bool {
+	r, err := c.GetKlineMinute241Until("sz.000001", func(k Kline) bool {
 		if strings.HasSuffix(k.Time, " 09:31") {
 			held, saved = k, *k.Standard
 		}
@@ -386,7 +386,7 @@ func TestMinute241PreservesNativeBarWhenAuctionExceedsVolume(t *testing.T) {
 	})
 	var held Kline
 	var saved protocol.Kline
-	r, err := c.GetKlineMinute241Until("sz000001", func(k Kline) bool {
+	r, err := c.GetKlineMinute241Until("sz.000001", func(k Kline) bool {
 		if strings.HasSuffix(k.Time, " 09:31") {
 			held, saved = k, *k.Standard
 		}
@@ -515,7 +515,7 @@ func checkMinute241Midpoint(t *testing.T, wireAmount float32, auctionShares, con
 		prices := append(native[:6:6], 0x82, 0x9d, 1, 0xaa, 2, 0xaa, 2, 0)
 		return append(prices, native[len(native)-8:]...)
 	})
-	resp, err := client.GetKlineMinute241Until("sz000001", func(Kline) bool { return false })
+	resp, err := client.GetKlineMinute241Until("sz.000001", func(Kline) bool { return false })
 	if err != nil || resp.Count != 2 {
 		t.Fatal(resp, err)
 	}
@@ -672,7 +672,7 @@ func TestExtendedKlineRangeContinuesAtBoundary(t *testing.T) {
 				}
 				return data
 			})
-			r, err := c.GetKlineRange("00700.31", "20160115", "20160122")
+			r, err := c.GetKlineRange("hk/stock.00700", "20160115", "20160122")
 			if int(requests.Load()) != len(tc.replies) {
 				t.Errorf("requests=%d, want %d", requests.Load(), len(tc.replies))
 			}
@@ -746,7 +746,7 @@ func TestExtendedKlineRangeContinuationDeadline(t *testing.T) {
 					client = WithContext(ctx, client)
 				}
 				started := time.Now()
-				r, err := client.GetKlineRange("00700.31", "20261009", "20261010")
+				r, err := client.GetKlineRange("hk/stock.00700", "20261009", "20261010")
 				if elapsed := time.Since(started); r != nil || !errors.Is(err, context.DeadlineExceeded) || requests.Load() != tc.requests || elapsed != tc.want {
 					t.Fatalf("response=%v error=%v requests=%d elapsed=%v, want %d requests after %v", r, err, requests.Load(), elapsed, tc.requests, tc.want)
 				}
@@ -771,7 +771,7 @@ func TestStandardKlineRangeChecksPageBeyondBoundary(t *testing.T) {
 			return completionStandardBars(nil, nil, false)
 		}
 	})
-	r, err := c.GetKlineRange("sz000001", "20261125", "20261127")
+	r, err := c.GetKlineRange("sz.000001", "20261125", "20261127")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,7 +826,7 @@ func TestStandardKlineRangeAtOffsetLimit(t *testing.T) {
 				}
 				return completionStandardBars(days, minutes, false)
 			})
-			r, err := c.GetKlineRange("sz000001", tc.date, tc.date)
+			r, err := c.GetKlineRange("sz.000001", tc.date, tc.date)
 			if requests.Load() != 94 {
 				t.Fatalf("requests=%d, want 94", requests.Load())
 			}
@@ -854,9 +854,9 @@ func TestUnifiedConvenienceAndRange(t *testing.T) {
 	for _, extended := range []bool{false, true} {
 		t.Run(map[bool]string{false: "standard", true: "extended"}[extended], func(t *testing.T) {
 			var sent atomic.Int32
-			code := "sh000001"
+			code := "sh.000001"
 			if extended {
-				code = "00700.31"
+				code = "hk/stock.00700"
 			}
 			c := respondingTestClient(t, extended, func(h, b []byte) []byte {
 				sent.Add(1)
@@ -954,9 +954,9 @@ func TestUnifiedConvenienceAndRange(t *testing.T) {
 			if _, err = c.GetKlineUntil(9, code, nil); err == nil {
 				t.Fatal("nil stop accepted")
 			}
-			wrong := "00700.31"
+			wrong := "hk/stock.00700"
 			if extended {
-				wrong = "sz000001"
+				wrong = "sz.000001"
 			}
 			if _, err = c.GetKlineRange(wrong, "20261009", "20261009"); err == nil {
 				t.Fatal("wrong protocol accepted")
@@ -1008,7 +1008,7 @@ func TestUnifiedKlinePaginationLast(t *testing.T) {
 		}
 		return completionStandardBars(pages[page], nil, false)
 	})
-	r, err := c.GetKlineDayAll("sz000001")
+	r, err := c.GetKlineDayAll("sz.000001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1058,7 +1058,7 @@ func TestUnifiedKlineOverlappingPages(t *testing.T) {
 			if tc.until {
 				var visited []string
 				wantRequests = 3
-				r, err = c.GetKlineDayUntil("sz000001", func(k Kline) bool {
+				r, err = c.GetKlineDayUntil("sz.000001", func(k Kline) bool {
 					visited = append(visited, k.Time)
 					return k.Close == 9.999
 				})
@@ -1067,7 +1067,7 @@ func TestUnifiedKlineOverlappingPages(t *testing.T) {
 					t.Errorf("stop visited %v, want %v", visited, want)
 				}
 			} else {
-				r, err = c.GetKlineDayAll("sz000001")
+				r, err = c.GetKlineDayAll("sz.000001")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1115,7 +1115,7 @@ func TestKlineUntilKeepsPreviousCloseAtBoundary(t *testing.T) {
 				}
 				return bars
 			})
-			r, err := c.GetKlineDayUntil("sz000001", func(k Kline) bool { return k.Time == "2026-11-25" })
+			r, err := c.GetKlineDayUntil("sz.000001", func(k Kline) bool { return k.Time == "2026-11-25" })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1154,7 +1154,7 @@ func BenchmarkKlineLongPagination(b *testing.B) {
 	q := queries{source: benchmarkKlineSource{bars: bars}}
 	b.ReportAllocs()
 	for b.Loop() {
-		r, err := q.GetKlineAll(protocol.TypeKlineMinute, "sz000001")
+		r, err := q.GetKlineAll(protocol.TypeKlineMinute, "sz.000001")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -1205,9 +1205,9 @@ func TestExtendedKlineShortPage(t *testing.T) {
 			var err error
 			if tc.name == "until" {
 				boundary := oldest.AddDate(0, 0, 1).Format(time.DateOnly)
-				r, err = c.GetKlineDayUntil("00700.31", func(k Kline) bool { return k.Time <= boundary })
+				r, err = c.GetKlineDayUntil("hk/stock.00700", func(k Kline) bool { return k.Time <= boundary })
 			} else {
-				r, err = c.GetKlineDayAll("00700.31")
+				r, err = c.GetKlineDayAll("hk/stock.00700")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1252,7 +1252,7 @@ func TestExtendedDayPaginationSkipsPlaceholders(t *testing.T) {
 		return data
 	})
 
-	const code = "00277.31"
+	const code = "hk/stock.00277"
 	page, err := c.GetKlineDay(code, 0, 700)
 	if err != nil {
 		t.Fatal(err)
@@ -1350,9 +1350,9 @@ func TestUnifiedTradePaging(t *testing.T) {
 					}
 					return r
 				})
-				code := "sz000001"
+				code := "sz.000001"
 				if extended {
-					code = "00700.31"
+					code = "hk/stock.00700"
 				}
 				var r *TradeResp
 				var err error
@@ -1387,7 +1387,7 @@ func TestUnifiedTradePaging(t *testing.T) {
 	c := newMarketClient()
 	defer c.Close()
 	c.dial[0] = func(context.Context) (protocolClient, error) { return nil, io.ErrClosedPipe }
-	if r, err := c.GetTradeAll("sz000001"); r != nil || !errors.Is(err, io.ErrClosedPipe) {
+	if r, err := c.GetTradeAll("sz.000001"); r != nil || !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal("partial result returned", r, err)
 	}
 }
@@ -1432,14 +1432,14 @@ func TestUnifiedHistoryCalendar(t *testing.T) {
 	})
 	days := []time.Time{time.Date(2026, 10, 8, 0, 0, 0, 0, time.FixedZone("caller", 8*3600)), time.Date(2026, 10, 9, 0, 0, 0, 0, time.FixedZone("caller", 8*3600))}
 	calendar := completionCalendar{append([]time.Time{days[0].AddDate(0, 0, -1)}, days...)}
-	r, err := c.GetHistoryTradeBefore("00700.31", calendar, days[1].AddDate(0, 0, 1))
+	r, err := c.GetHistoryTradeBefore("hk/stock.00700", calendar, days[1].AddDate(0, 0, 1))
 	if err != nil || r.Count != 2 || r.List[0].Date != "20261008" || r.List[1].Date != "20261009" {
 		t.Fatal(r, err)
 	}
 	if daily.Load() != 2 {
 		t.Fatal("repeated daily guard", daily.Load())
 	}
-	if _, err = c.GetHistoryTradeFull("00700.31", nil); err == nil {
+	if _, err = c.GetHistoryTradeFull("hk/stock.00700", nil); err == nil {
 		t.Fatal("nil calendar accepted")
 	}
 	failed := respondingTestClient(t, true, func(h, b []byte) []byte {
@@ -1462,7 +1462,7 @@ func TestUnifiedHistoryCalendar(t *testing.T) {
 		binary.LittleEndian.PutUint16(r[14:], 1)
 		return r
 	})
-	if r, err = failed.GetHistoryTradeBefore("00700.31", calendar, days[1].AddDate(0, 0, 1)); r != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+	if r, err = failed.GetHistoryTradeBefore("hk/stock.00700", calendar, days[1].AddDate(0, 0, 1)); r != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("failed day returned partial history", r, err)
 	}
 }
@@ -1480,7 +1480,7 @@ func TestUnifiedAuctionMinute(t *testing.T) {
 		}
 		return []byte{1, 0, 0, 0, 0, 0, 0x35, 2, 0xa8, 0x0f, 1, 0, 0} // 历史9:25成交1手、10元。
 	})
-	r, err := c.GetKlineMinute241Until("sz000001", func(Kline) bool { return false })
+	r, err := c.GetKlineMinute241Until("sz.000001", func(Kline) bool { return false })
 	if err != nil || r.Count != 2 || r.List[0].Time != "2026-10-09 09:30" || r.List[0].Volume != 100 || r.List[1].Volume != 0 || r.List[1].Standard.Last != 10 {
 		t.Fatal("auction split changed", r, err)
 	}
@@ -1488,7 +1488,7 @@ func TestUnifiedAuctionMinute(t *testing.T) {
 		t.Fatal("auction amount units changed", r)
 	}
 	before := c.native.Info.WriteCount
-	for _, code := range []string{"00700.31", "sh000001", "sz123126"} {
+	for _, code := range []string{"hk/stock.00700", "sh.000001", "sz.123126"} {
 		if _, err = c.GetKlineMinute241Until(code, func(Kline) bool { return false }); err == nil || c.native.Info.WriteCount != before {
 			t.Fatal("unsupported auction sent request", code, err)
 		}

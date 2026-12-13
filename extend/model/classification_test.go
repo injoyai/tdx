@@ -9,17 +9,17 @@ import (
 
 func TestStandardCodeUsesRouteProtocol(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
-		{"600000", "sh600000"},
-		{"sh.600000", "sh600000"},
-		{"600000.SH", "sh600000"},
-		{"000001", "sz000001"},
+		{"sh/stock.600000", "sh.600000"},
+		{"sh.600000", "sh.600000"},
+		{"sh/index.000001", "sh.000001"},
+		{"sz/stock.000001", "sz.000001"},
 	} {
 		got, err := StandardCode(tc.in)
 		if err != nil || got != tc.want {
 			t.Fatalf("StandardCode(%q)=%q, %v", tc.in, got, err)
 		}
 	}
-	for _, in := range []string{"us.AAPL", "00700.31", "cff.IF2609"} {
+	for _, in := range []string{"us.AAPL", "hk/stock.00700", "cff.IF2609"} {
 		if _, err := StandardCode(in); err == nil {
 			t.Fatalf("扩展市场 %q 不应进入标准元数据缓存", in)
 		}

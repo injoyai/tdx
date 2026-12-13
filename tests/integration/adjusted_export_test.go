@@ -33,7 +33,7 @@ func TestAdjustedIndexExportsAndIndicatorsUseLots(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, adjust := range []func(string, protocol.Klines) protocol.Klines{g.QFQ, g.HFQ} {
-		response, err := (&adjustedIndexClient{raw: raw}).GetKlineDayAll("sh000001")
+		response, err := (&adjustedIndexClient{raw: raw}).GetKlineDayAll("sh.000001")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func TestAdjustedIndexExportsAndIndicatorsUseLots(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ks = adjust("sh000001", ks)
+		ks = adjust("sh.000001", ks)
 		if ks[0].Volume != 200 || raw.Volume != 20000 || ks.VWAP() != 10.8 {
 			t.Fatal("index units changed", ks[0], raw, ks.VWAP())
 		}
@@ -52,7 +52,7 @@ func TestAdjustedIndexExportsAndIndicatorsUseLots(t *testing.T) {
 			rowsToExport = append(rowsToExport, tdx.Kline{Time: k.Time.Format(protocol.TimeLayout), Open: k.Open,
 				High: k.High, Low: k.Low, Close: k.Close, Volume: protocol.ToShares(k.Volume), Amount: &amount})
 		}
-		if err := export.KlinesToCSV(path, "sh000001", "index", rowsToExport); err != nil {
+		if err := export.KlinesToCSV(path, "sh.000001", "index", rowsToExport); err != nil {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(path)

@@ -89,11 +89,11 @@ func TestMarketClientKlineRouting(t *testing.T) {
 		code string
 		vol  int64
 	}{
-		{"sz000001", 10000},
-		{"sh000001", 1000000},
-		{"hk00700", 45600},
-		{"hk02800", 45600},
-		{"00823.49", 45600},
+		{"sz.000001", 10000},
+		{"sh.000001", 1000000},
+		{"hk.00700", 45600},
+		{"hk.02800", 45600},
+		{"hk/fund.00823", 45600},
 		{"cff.IF2609", 456}, {"us.AAPL", 456},
 	} {
 		r, err := c.GetKlineDay(tc.code, 0, 1)
@@ -108,7 +108,7 @@ func TestMarketClientKlineRouting(t *testing.T) {
 			if k.Close != 10 || k.Amount == nil || *k.Amount != 1000 {
 				t.Fatal("standard prices/amount changed", k)
 			}
-		} else if tc.code == "hk00700" || tc.code == "hk02800" || tc.code == "00823.49" || tc.code == "us.AAPL" {
+		} else if tc.code == "hk.00700" || tc.code == "hk.02800" || tc.code == "hk/fund.00823" || tc.code == "us.AAPL" {
 			if k.Close != 10.5 || k.Amount == nil || *k.Amount != 478800 {
 				t.Fatal(tc.code, "daily amount missing or incorrect", k)
 			}
@@ -195,13 +195,13 @@ func TestMarketClientMixedQuotesAndMetadata(t *testing.T) {
 		binary.LittleEndian.PutUint32(data[30:34], math.Float32bits(500))
 		return data
 	})
-	inputs := []string{"hk00700", "sz000001", "us.AAPL", "sh110075", "sz000001"}
+	inputs := []string{"hk.00700", "sz.000001", "us.AAPL", "sh.110075", "sz.000001"}
 	for repeat := 0; repeat < 2; repeat++ {
 		r, err := c.GetQuote(inputs...)
 		if err != nil || len(r) != len(inputs) {
 			t.Fatal(r, err)
 		}
-		for j, input := range []string{"00700.31", "sz000001", "us.AAPL", "sh110075", "sz000001"} {
+		for j, input := range []string{"hk/stock.00700", "sz.000001", "us.AAPL", "sh.110075", "sz.000001"} {
 			i, _ := protocol.ParseInstrument(input)
 			if r[j].Instrument != i {
 				t.Fatal("mixed quote order lost", r)
@@ -235,14 +235,14 @@ func TestQuotePrecisionCacheAcrossExchanges(t *testing.T) {
 		}
 		return data
 	}, nil)
-	for _, codes := range [][]string{{"sh110075"}, {"sz123001"}, {"sh110075", "sz123001"}} {
+	for _, codes := range [][]string{{"sh.110075"}, {"sz.123001"}, {"sh.110075", "sz.123001"}} {
 		quotes, err := c.GetQuote(codes...)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i, code := range codes {
 			want := 0.1
-			if code == "sz123001" {
+			if code == "sz.123001" {
 				want = 1000
 			}
 			if quotes[i].Price != want {
@@ -250,10 +250,10 @@ func TestQuotePrecisionCacheAcrossExchanges(t *testing.T) {
 			}
 		}
 	}
-	if _, err := c.GetQuote("sh110076"); err == nil {
+	if _, err := c.GetQuote("sh.110076"); err == nil {
 		t.Fatal("missing precision metadata was accepted")
 	}
-	quotes, err := c.GetQuote("sz123001")
+	quotes, err := c.GetQuote("sz.123001")
 	if err != nil || len(quotes) != 1 || quotes[0].Price != 1000 {
 		t.Fatal("refreshing Shanghai metadata affected Shenzhen", quotes, err)
 	}
@@ -333,7 +333,7 @@ func TestMarketClientTicks(t *testing.T) {
 		binary.LittleEndian.PutUint16(b[30:32], nature)
 		return b
 	})
-	for _, code := range []string{"sz000001", "hk00700", "hk02800", "cff.IF2609", "us.AAPL"} {
+	for _, code := range []string{"sz.000001", "hk.00700", "hk.02800", "cff.IF2609", "us.AAPL"} {
 		for _, historical := range []bool{false, true} {
 			minute, err := c.GetMinute(code)
 			if historical {
@@ -347,7 +347,7 @@ func TestMarketClientTicks(t *testing.T) {
 				trade, err = c.GetHistoryTrade("20261009", code, 0, 1)
 			}
 			wantDirection := -1
-			if code == "us.AAPL" || code == "hk02800" {
+			if code == "us.AAPL" || code == "hk.02800" {
 				wantDirection = 0
 			}
 			if err != nil || trade.Count != 1 || trade.List[0].Direction != wantDirection ||
@@ -355,13 +355,13 @@ func TestMarketClientTicks(t *testing.T) {
 				t.Fatal(trade, err)
 			}
 			wantMinute, wantTrade := int64(123), int64(100)
-			if code == "sz000001" {
+			if code == "sz.000001" {
 				wantMinute, wantTrade = 200, 100
 			}
 			if minute.List[0].Volume != wantMinute || trade.List[0].Volume != wantTrade {
 				t.Fatal("tick minimum units changed", code, minute, trade)
 			}
-			if code != "sz000001" {
+			if code != "sz.000001" {
 				if minute.List[0].Price != 500 || minute.List[0].Extended.OpenInterest != 123 ||
 					trade.List[0].Price == nil || *trade.List[0].Price != 500 || trade.List[0].Extended.Price != 500000 {
 					t.Fatal("extended fields/scales changed", minute, trade)
@@ -446,7 +446,7 @@ func TestMarketClientLazyLifecycleAndFailures(t *testing.T) {
 	f := marketTestClient(t, func(_ []byte, b []byte) []byte {
 		return testQuoteResponse(b)
 	}, func(_, _ []byte) []byte { return nil })
-	if r, err := f.GetQuote("sz000001", "hk00700"); err == nil || r != nil {
+	if r, err := f.GetQuote("sz.000001", "hk.00700"); err == nil || r != nil {
 		t.Fatal("mixed failure returned partial quotes", r, err)
 	}
 	if err := f.Close(); err != nil {
@@ -468,16 +468,16 @@ func TestMarketClientValidationBeforeDial(t *testing.T) {
 	c := marketTestClient(t, nil, nil)
 	oversized := make([]string, 9361)
 	for j := range oversized {
-		oversized[j] = "sz000001"
+		oversized[j] = "sz.000001"
 	}
 	checks := []func() error{
 		func() error { _, e := c.GetKlineDay("hk.1234567890", 0, 1); return e },
-		func() error { _, e := c.GetKlineDay("sz000001", 0, 801); return e },
-		func() error { _, e := c.GetKline(12, "sz000001", 0, 1); return e },
-		func() error { _, e := c.GetHistoryMinute("20260230", "hk00700"); return e },
-		func() error { _, e := c.GetHistoryTrade("", "hk00700", 0, 1); return e },
-		func() error { _, e := c.GetTrade("sz000001", 0, 0); return e },
-		func() error { _, e := c.GetQuote("sz000001", "hk.invalid$"); return e },
+		func() error { _, e := c.GetKlineDay("sz.000001", 0, 801); return e },
+		func() error { _, e := c.GetKline(12, "sz.000001", 0, 1); return e },
+		func() error { _, e := c.GetHistoryMinute("20260230", "hk.00700"); return e },
+		func() error { _, e := c.GetHistoryTrade("", "hk.00700", 0, 1); return e },
+		func() error { _, e := c.GetTrade("sz.000001", 0, 0); return e },
+		func() error { _, e := c.GetQuote("sz.000001", "hk.invalid$"); return e },
 		func() error { _, e := c.GetCodeAll(255); return e },
 		func() error { _, e := c.GetQuote(oversized...); return e },
 	}
@@ -486,9 +486,9 @@ func TestMarketClientValidationBeforeDial(t *testing.T) {
 			t.Errorf("validation %d passed", j)
 		}
 	}
-	for _, code := range []string{"ANT", "SHOP", "BRK.B", "usANT", "cff/IF2609", "CSI000300"} {
+	for _, code := range []string{"ANT", "SHOP", "BRK.B", "usANT", "cff/IF2609", "CSI000300", "sh/index.600000", "sh/stock.000001", "600000", "sh600000", "SH.600000", "600000.sh", "600000.1", "00700.31"} {
 		if _, err := c.GetQuote(code); err == nil {
-			t.Errorf("GetQuote(%q) accepted a code without an explicit market", code)
+			t.Errorf("GetQuote(%q) accepted an invalid security code", code)
 		}
 	}
 }
@@ -505,7 +505,7 @@ func TestMarketClientMinuteCategories(t *testing.T) {
 		}
 		return make([]byte, 20)
 	})
-	for _, code := range []string{"sz000001", "sh000001", "hk00700", "cff.IF2609", "us.AAPL"} {
+	for _, code := range []string{"sz.000001", "sh.000001", "hk.00700", "cff.IF2609", "us.AAPL"} {
 		r, err := c.GetKlineMinute(code, 0, 1)
 		if err != nil || r.Count != 0 {
 			t.Fatal(code, r, err)
@@ -519,7 +519,7 @@ func TestMarketClientDialFailureDoesNotPoisonOtherProtocol(t *testing.T) {
 	c.dial[0] = func(_ context.Context) (protocolClient, error) { return std, nil }
 	c.dial[1] = func(_ context.Context) (protocolClient, error) { return nil, io.ErrClosedPipe }
 	defer c.Close()
-	if _, err := c.GetKlineDay("hk00700", 0, 1); !errors.Is(err, io.ErrClosedPipe) {
+	if _, err := c.GetKlineDay("hk.00700", 0, 1); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal(err)
 	}
 	if n, err := c.GetCount(protocol.ExchangeSZ); err != nil || n != 2 {
@@ -539,7 +539,7 @@ func TestMarketClientCapturedHKDay(t *testing.T) {
 		}
 		return data
 	})
-	r, err := c.GetKlineDay("hk00700", 0, 1)
+	r, err := c.GetKlineDay("hk.00700", 0, 1)
 	if err != nil || r.Count != 1 || r.List[0].Volume != 20422500 {
 		t.Fatal("captured Tencent cross-validation sample changed", r, err)
 	}
@@ -575,14 +575,14 @@ func TestMarketClientExtendedKlineAmount(t *testing.T) {
 		known    bool
 		volume   int64
 	}{
-		{"hk00700", protocol.TypeKlineMinute, true, true, 45_600},
-		{"hk00700", protocol.TypeKline5Minute, false, true, 45_600},
-		{"hk00700", protocol.TypeKline15Minute, false, true, 45_600},
-		{"hk00700", protocol.TypeKlineWeek, false, true, 4_560_000},
-		{"hk00700", protocol.TypeKlineMonth, false, true, 4_560_000},
-		{"hk00700", protocol.TypeKlineQuarter, false, true, 4_560_000},
-		{"hk00700", protocol.TypeKlineYear, false, true, 4_560_000},
-		{"hk02800", protocol.TypeKlineMinute, true, true, 45_600},
+		{"hk.00700", protocol.TypeKlineMinute, true, true, 45_600},
+		{"hk.00700", protocol.TypeKline5Minute, false, true, 45_600},
+		{"hk.00700", protocol.TypeKline15Minute, false, true, 45_600},
+		{"hk.00700", protocol.TypeKlineWeek, false, true, 4_560_000},
+		{"hk.00700", protocol.TypeKlineMonth, false, true, 4_560_000},
+		{"hk.00700", protocol.TypeKlineQuarter, false, true, 4_560_000},
+		{"hk.00700", protocol.TypeKlineYear, false, true, 4_560_000},
+		{"hk.02800", protocol.TypeKlineMinute, true, true, 45_600},
 		{"hk.02800", protocol.TypeKlineWeek, false, true, 4_560_000},
 		{"us.AAPL", protocol.TypeKlineMinute2, true, true, 456},
 		{"us.AAPL", protocol.TypeKline30Minute, false, true, 456},
@@ -634,7 +634,7 @@ func TestMarketClientKlinePagination(t *testing.T) {
 		}
 		return data
 	})
-	r, err := c.GetKlineUntil(9, "hk00700", func(k Kline) bool { return k.Volume == 29900 })
+	r, err := c.GetKlineUntil(9, "hk.00700", func(k Kline) bool { return k.Volume == 29900 })
 	if err != nil || r.Count != 701 || r.List[0].Volume != 29900 || r.List[700].Volume != 99900 || calls.Load() != 2 {
 		t.Fatal("pagination order/inclusive boundary changed", r, err)
 	}
@@ -654,7 +654,7 @@ func TestMarketClientSlowDialKeepsOtherProtocolUsable(t *testing.T) {
 		<-release
 		return nil, io.ErrClosedPipe
 	}
-	go func() { _, err := c.GetKlineDay("00700.31", 0, 1); dialDone <- err }()
+	go func() { _, err := c.GetKlineDay("hk/stock.00700", 0, 1); dialDone <- err }()
 	<-started
 	t.Cleanup(func() { close(release); <-dialDone; c.Close() })
 	queryDone := make(chan error, 1)
@@ -687,7 +687,7 @@ func TestMarketClientCloseDuringDialDiscardsLateConnection(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	dialDone := make(chan error, 1)
 	c.dial[1] = func(_ context.Context) (protocolClient, error) { close(started); <-release; return ex, nil }
-	go func() { _, err := c.GetKlineDay("00700.31", 0, 1); dialDone <- err }()
+	go func() { _, err := c.GetKlineDay("hk/stock.00700", 0, 1); dialDone <- err }()
 	<-started
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- c.Close() }()
@@ -803,7 +803,7 @@ func TestClientInterfaceRoutesStandardCapabilities(t *testing.T) {
 
 func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Instrument) {
 	t.Helper()
-	code := i.Exchange.String() + i.Code
+	code := i.CodeKey()
 	market := i.Exchange.Uint8()
 	api := NewClient(WithRedial(false))
 	m, ok := api.(*MarketClient)
@@ -867,7 +867,7 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 		}), nil
 	}
 	api.SetTimeout(time.Second)
-	quotes, err := api.GetQuote("sz000001", "00700.31")
+	quotes, err := api.GetQuote("sz.000001", "hk/stock.00700")
 	if err != nil || len(quotes) != 2 {
 		t.Fatal(quotes, err)
 	}
@@ -881,14 +881,14 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 		t.Fatal(cats, err)
 	}
 	cat := cats[0]
-	content, err := api.GetCompanyContent(i.Code+"."+i.Exchange.String(), cat.Filename, cat.Start, cat.Length)
+	content, err := api.GetCompanyContent(i.QueryCode(), cat.Filename, cat.Start, cat.Length)
 	if err != nil || content != "info" {
 		t.Fatal(content, err)
 	}
-	if _, err = api.GetGbbq("sz000001"); err != nil {
+	if _, err = api.GetGbbq("sz.000001"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = api.GetCallAuction("sz000001"); err != nil {
+	if _, err = api.GetCallAuction("sz.000001"); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := api.GetReportFile("sample.txt")
@@ -914,12 +914,12 @@ func TestClientInterfaceRejectsUnsupportedCapabilities(t *testing.T) {
 	native := respondingTestClient(t, true, func(_, _ []byte) []byte { requests.Add(1); return nil })
 	var api Client = native
 	for _, call := range []func() error{
-		func() error { _, e := api.GetFinanceInfo("sz000001"); return e },
-		func() error { _, e := api.GetCompanyCategory("sz000001"); return e },
-		func() error { _, e := api.GetCompanyContent("sz000001", "a", 0, 1); return e },
-		func() error { _, e := api.GetGbbq("sz000001"); return e },
+		func() error { _, e := api.GetFinanceInfo("sz.000001"); return e },
+		func() error { _, e := api.GetCompanyCategory("sz.000001"); return e },
+		func() error { _, e := api.GetCompanyContent("sz.000001", "a", 0, 1); return e },
+		func() error { _, e := api.GetGbbq("sz.000001"); return e },
 		func() error { _, e := api.GetGbbqAll(); return e },
-		func() error { _, e := api.GetCallAuction("sz000001"); return e },
+		func() error { _, e := api.GetCallAuction("sz.000001"); return e },
 		func() error { _, e := api.GetStockCodeAll(); return e },
 		func() error { _, e := api.GetETFCodeAll(); return e },
 		func() error { _, e := api.GetIndexCodeAll(); return e },
@@ -948,7 +948,7 @@ func TestClientInterfaceRejectsUnsupportedCapabilities(t *testing.T) {
 	m := unified.(*MarketClient)
 	var dials atomic.Int32
 	m.dial[0] = func(_ context.Context) (protocolClient, error) { dials.Add(1); return nil, io.ErrClosedPipe }
-	if _, err := unified.GetFinanceInfo("hk00700"); err == nil {
+	if _, err := unified.GetFinanceInfo("hk.00700"); err == nil {
 		t.Fatal("HK finance accepted")
 	}
 	if _, err := unified.GetCompanyContent("sz.too-long", "a", 0, 1); err == nil {
@@ -1250,10 +1250,10 @@ func TestMarketClientCodeFormats(t *testing.T) {
 		symbol string
 		inputs []string
 	}{
-		{31, "00700", []string{"hk/stock.00700", "hk.00700", "hk00700", "00700.hk", "00700.HK/STOCK"}},
-		{49, "02800", []string{"HK/FUND.02800", "hk.02800", "hk02800", "02800.HK", "02800.hk/fund"}},
-		{27, "HSI", []string{"hk/index.HSI", "hk.HSI", "hkHSI", "HSI.hk", "HSI.hk/index"}},
-		{74, "BRK.B", []string{"us/stock.BRK.B", "BRK.B.US/STOCK"}},
+		{31, "00700", []string{"hk/stock.00700", "hk.00700"}},
+		{49, "02800", []string{"hk/fund.02800", "hk.02800"}},
+		{27, "HSI", []string{"hk/index.HSI", "hk.HSI"}},
+		{74, "BRK.B", []string{"us/stock.BRK.B", "us.BRK.B"}},
 	} {
 		for _, input := range tc.inputs {
 			t.Run(input, func(t *testing.T) {
@@ -1302,7 +1302,7 @@ func TestRegisteredMarketQueries(t *testing.T) {
 		}
 		return bar
 	})
-	for _, input := range []string{"configuredex.Aa12", "Aa12.CONFIGUREDEX", "Aa12.249"} {
+	for _, input := range []string{"configuredex.Aa12"} {
 		day, err := c.GetKlineDayAll(input)
 		if err != nil || day.Count != 1 || day.List[0].Volume != 4560 ||
 			day.List[0].Amount == nil || *day.List[0].Amount != 125 {
@@ -1336,18 +1336,13 @@ func (standardRouteMarket) Rules(protocol.Instrument) (protocol.InstrumentRules,
 	return r, nil
 }
 
-func TestNamelessMarketPreservesBareCodes(t *testing.T) {
+func TestNamelessMarketRejectsBareCodes(t *testing.T) {
 	const id protocol.MarketID = "emptyex"
-	bare := map[string]protocol.Exchange{
-		"600000": protocol.ExchangeSH, "000001": protocol.ExchangeSZ, "899050": protocol.ExchangeBJ,
-		"HKL": protocol.ExchangeHI,
-	}
 	check := func() {
 		t.Helper()
-		for code, want := range bare {
-			i, err := protocol.ParseInstrument(code)
-			if err != nil || i.Exchange != want || i.Code != code {
-				t.Errorf("%s: %+v, %v; want wire market %d", code, i, err, want)
+		for _, code := range []string{"600000", "000001", "899050", "HKL"} {
+			if i, err := protocol.ParseInstrument(code); err == nil {
+				t.Errorf("bare code %q resolved to %v", code, i)
 			}
 		}
 	}
@@ -1409,7 +1404,7 @@ func TestStandardQuotePreservesWireRoute(t *testing.T) {
 		}
 	}, nil)
 	for range 2 {
-		rows, err := c.GetQuote("stprobe/two.123456", "stprobe/one.123456", "123456.238")
+		rows, err := c.GetQuote("stprobe/two.123456", "stprobe/one.123456", "stprobe/two.123456")
 		if err != nil || len(rows) != 3 {
 			t.Fatal(rows, err)
 		}

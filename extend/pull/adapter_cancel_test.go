@@ -43,7 +43,7 @@ func TestCanceledFetchDoesNotSaveBarsOrCompletion(t *testing.T) {
 			t.Fatal(err)
 		}
 		store := testStore(t.TempDir())
-		s, err := New(&Config{Store: store, Codes: []string{"sz000001"}, StartAt: "20260101",
+		s, err := New(&Config{Store: store, Codes: []string{"sz.000001"}, StartAt: "20260101",
 			Day: !minute, Minute: minute, Pool: pool, Retry: 1})
 		if err != nil {
 			cancel()
@@ -78,7 +78,7 @@ func (p *waitingPool) DoContext(ctx context.Context, fn func(tdx.Client) error) 
 }
 
 func TestUpdateCancellationWhileWaitingForPool(t *testing.T) {
-	for _, code := range []string{"sz000001", "us.AAPL", "sh880001"} {
+	for _, code := range []string{"sz.000001", "us.AAPL", "sh.880001"} {
 		t.Run(code, func(t *testing.T) {
 			pool, err := tdx.NewPool(func() (tdx.Client, error) { return &unifiedClient{}, nil }, 1)
 			if err != nil {

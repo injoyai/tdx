@@ -10,7 +10,7 @@ import (
 func TestStockKlineFrame(t *testing.T) {
 	//预期0c02000000001c001c002d050000303030303031 0900 0100 0000 0a00 00000000000000000000
 	//   0c00000000011c001c002d050000313030303030 0900 0000 0000 0a00 00000000000000000000
-	f, _ := MKline.Frame(TypeKlineDay, "sz000001", 0, 10)
+	f, _ := MKline.Frame(TypeKlineDay, "sz.000001", 0, 10)
 	t.Log(f.Bytes().HEX())
 }
 
@@ -42,10 +42,10 @@ func TestNormalizeKlineVolume(t *testing.T) {
 		cache  KlineCache
 		want   int64
 	}{
-		{name: "stock minute", volume: 43600, cache: KlineCache{Type: TypeKlineMinute, Code: "sh600000"}, want: 436},
-		{name: "sh convertible bond minute", volume: 436, cache: KlineCache{Type: TypeKlineMinute, Code: "sh110075"}, want: 436},
-		{name: "sz convertible bond minute", volume: 534, cache: KlineCache{Type: TypeKlineMinute, Code: "sz123064"}, want: 534},
-		{name: "stock day", volume: 43600, cache: KlineCache{Type: TypeKlineDay, Code: "sh600000"}, want: 43600},
+		{name: "stock minute", volume: 43600, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.600000"}, want: 436},
+		{name: "sh convertible bond minute", volume: 436, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.110075"}, want: 436},
+		{name: "sz convertible bond minute", volume: 534, cache: KlineCache{Type: TypeKlineMinute, Code: "sz.123064"}, want: 534},
+		{name: "stock day", volume: 43600, cache: KlineCache{Type: TypeKlineDay, Code: "sh.600000"}, want: 43600},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -65,11 +65,11 @@ func TestStandardKlineBusinessVolume(t *testing.T) {
 		category uint8
 		want     int64
 	}{
-		{name: "stock minute keeps remainder", volume: 150, code: "sh600000", category: TypeKlineMinute, want: 150},
-		{name: "stock day", volume: 150, code: "sh600000", category: TypeKlineDay, want: 15000},
-		{name: "convertible bond minute", volume: 150, code: "sh110075", category: TypeKlineMinute, want: 1500},
-		{name: "index intraday volume unavailable", volume: 150, code: "sh000001", category: TypeKlineMinute, want: 0},
-		{name: "block minute keeps remainder", volume: 150, code: "sh880001", category: TypeKlineMinute, want: 150},
+		{name: "stock minute keeps remainder", volume: 150, code: "sh.600000", category: TypeKlineMinute, want: 150},
+		{name: "stock day", volume: 150, code: "sh.600000", category: TypeKlineDay, want: 15000},
+		{name: "convertible bond minute", volume: 150, code: "sh.110075", category: TypeKlineMinute, want: 1500},
+		{name: "index intraday volume unavailable", volume: 150, code: "sh.000001", category: TypeKlineMinute, want: 0},
+		{name: "block minute keeps remainder", volume: 150, code: "sh.880001", category: TypeKlineMinute, want: 150},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -93,7 +93,7 @@ func TestKlineWireVolumePreserved(t *testing.T) {
 	b = append(b, 0, 0, 0)
 	b = append(b, Bytes(math.Float32bits(150))...)
 	b = append(b, Bytes(math.Float32bits(1500))...)
-	resp, err := MKline.Decode(b, KlineCache{Type: TypeKlineMinute, Kind: KindStock, Code: "sh600000"})
+	resp, err := MKline.Decode(b, KlineCache{Type: TypeKlineMinute, Kind: KindStock, Code: "sh.600000"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +123,8 @@ func TestKlineDecodeDefaultsSession(t *testing.T) {
 	b = append(b, Bytes(math.Float32bits(1500))...)
 	for _, c := range []KlineCache{
 		{Type: TypeKlineMinute},
-		{Type: TypeKlineMinute, Kind: KindStock, Code: "sh600000"},
-		{Type: TypeKlineMinute, Kind: KindStock, Code: "sh600000", Session: DomesticSession},
+		{Type: TypeKlineMinute, Kind: KindStock, Code: "sh.600000"},
+		{Type: TypeKlineMinute, Kind: KindStock, Code: "sh.600000", Session: DomesticSession},
 	} {
 		resp, err := MKline.Decode(b, c)
 		if err != nil {
@@ -147,7 +147,7 @@ func TestKlineDecodeUsesProvidedRules(t *testing.T) {
 	b = append(b, 0, 0, 0)
 	b = append(b, Bytes(math.Float32bits(150))...)
 	b = append(b, Bytes(math.Float32bits(1500))...)
-	i, err := ParseInstrument("sh110000") // 可转债的分钟量除数为 1
+	i, err := ParseInstrument("sh.110000") // 可转债的分钟量除数为 1
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,11 +155,11 @@ func TestKlineDecodeUsesProvidedRules(t *testing.T) {
 	if !ok {
 		t.Fatal("可转债规则缺失")
 	}
-	resp, err := MKline.Decode(b, KlineCache{Type: TypeKlineMinute, Code: "sh600000", Rules: &rules})
+	resp, err := MKline.Decode(b, KlineCache{Type: TypeKlineMinute, Code: "sh.600000", Rules: &rules})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 按 sh600000 解析会除以 100 得到 1，使用传入规则应保留 150。
+	// 按 sh.600000 解析会除以 100 得到 1，使用传入规则应保留 150。
 	if got := resp.List[0].Volume; got != 150 {
 		t.Fatalf("成交量 %d, want 150", got)
 	}
@@ -167,7 +167,7 @@ func TestKlineDecodeUsesProvidedRules(t *testing.T) {
 
 // TestKlineFrameCodeMatchesFrame 固定复用已解析交易所和代码主体时帧内容不变。
 func TestKlineFrameCodeMatchesFrame(t *testing.T) {
-	f, err := MKline.Frame(TypeKlineMinute, "sh600000", 3, 10)
+	f, err := MKline.Frame(TypeKlineMinute, "sh.600000", 3, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

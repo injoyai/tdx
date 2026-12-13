@@ -67,11 +67,15 @@ func (m customMarket) Info() MarketInfo {
 	if slices.Contains(rawExchanges, m.def.Exchange) {
 		name = m.def.Exchange.rawName()
 	}
+	var kinds []SecurityKind
+	if m.def.Security != SecurityOther {
+		kinds = []SecurityKind{m.def.Security}
+	}
 	return MarketInfo{
-		Prefix: m.def.Key.String(), Name: name, PreferBareSymbol: true,
+		Prefix: m.def.Key.String(), Name: name,
 		TimeZone: m.def.TimeZone, CloseTime: m.def.CloseTime,
 		Routes: []RouteInfo{{
-			ID: m.def.Key, Exchange: m.def.Exchange, Name: name,
+			ID: m.def.Key, Exchange: m.def.Exchange, Name: name, Kinds: kinds,
 			Protocol: ProtocolExtended, CodeSource: CodeListExtended,
 		}},
 	}

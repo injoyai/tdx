@@ -12,30 +12,21 @@ func TestParseInstrument(t *testing.T) {
 		ex    Exchange
 		code  string
 	}{
-		{"sz000001", ExchangeSZ, "000001"}, {" SH.000001 ", ExchangeSH, "000001"},
-		{"000001", ExchangeSZ, "000001"}, {"600000.SH", ExchangeSH, "600000"},
-		{"bj899050", ExchangeBJ, "899050"}, {"899050", ExchangeBJ, "899050"},
-		{"上海600000", ExchangeSH, "600000"},
-		{"00700.31", ExchangeHK, "00700"}, {"hk.HSI", ExchangeHI, "HSI"},
-		{"02800.49", ExchangeHKFund, "02800"}, {"香港基金02800", ExchangeHKFund, "02800"},
-		{"02800.香港基金", ExchangeHKFund, "02800"},
-		{"HKCES120", ExchangeHI, "CES120"}, {"HKL", ExchangeHI, "HKL"},
-		{"HSI", ExchangeHI, "HSI"}, {"HSI.HK", ExchangeHI, "HSI"},
+		{"sz.000001", ExchangeSZ, "000001"}, {" sh.000001 ", ExchangeSH, "000001"},
+		{"sh/stock.600000", ExchangeSH, "600000"}, {"bj/index.899050", ExchangeBJ, "899050"},
+		{"hk/stock.00700", ExchangeHK, "00700"}, {"hk.HSI", ExchangeHI, "HSI"},
+		{"hk/fund.02800", ExchangeHKFund, "02800"}, {"hk/index.HSI", ExchangeHI, "HSI"},
+		{"hk.CES120", ExchangeHI, "CES120"}, {"hk.HKL", ExchangeHI, "HKL"},
 		{"hk.HZ5021", ExchangeHI, "HZ5021"}, {"us.SHOP", ExchangeUS, "SHOP"},
 		{"us.bRk.B", ExchangeUS, "BRK.B"},
-		{"us.aac+", ExchangeUS, "AAC+"}, {"AAC=.US", ExchangeUS, "AAC="},
-		{"us/stock.AIIA^", ExchangeUS, "AIIA^"}, {"ASGI^-.74", ExchangeUS, "ASGI^-"},
+		{"us.aac+", ExchangeUS, "AAC+"}, {"us.AAC=", ExchangeUS, "AAC="},
+		{"us/stock.AIIA^", ExchangeUS, "AIIA^"}, {"us.ASGI^-", ExchangeUS, "ASGI^-"},
 		{"us.ne+a", ExchangeUS, "NE+A"}, {"us.SKYD+-", ExchangeUS, "SKYD+-"},
-		{"us.DCOM-", ExchangeUS, "DCOM-"},
-		{"us.WIX", ExchangeUS, "WIX"}, {"WING.US", ExchangeUS, "WING"},
-		{"WIX.US", ExchangeUS, "WIX"}, {"USB.Us", ExchangeUS, "USB"},
-		{"US.BRK.B", ExchangeUS, "BRK.B"}, {"BRK.B.US", ExchangeUS, "BRK.B"},
-		{"wi.A_IXIC", ExchangeWI, "A_IXIC"}, {"Wi.a_ndx", ExchangeWI, "A_NDX"},
-		{"wi.A_SOX", ExchangeWI, "A_SOX"}, {"A_IXIC.12", ExchangeWI, "A_IXIC"},
-		{"B_SDAX.K.WI", ExchangeWI, "B_SDAX.K"},
-		{"cff.IF2609", ExchangeCFF, "IF2609"}, {"US.ANT", ExchangeUS, "ANT"},
-		{"shf.cu2609", ExchangeSHF, "cu2609"}, {"IF2609.CFF", ExchangeCFF, "IF2609"},
-		{"qhz.IMCI", ExchangeQHZ, "IMCI"}, {"IMCI.QHZ", ExchangeQHZ, "IMCI"}, {"T001.QHZ", ExchangeQHZ, "T001"},
+		{"us.DCOM-", ExchangeUS, "DCOM-"}, {"us.WING", ExchangeUS, "WING"},
+		{"wi.A_IXIC", ExchangeWI, "A_IXIC"}, {"wi.a_ndx", ExchangeWI, "A_NDX"},
+		{"wi.A_SOX", ExchangeWI, "A_SOX"}, {"wi.B_SDAX.K", ExchangeWI, "B_SDAX.K"},
+		{"cff.IF2609", ExchangeCFF, "IF2609"}, {"us.ANT", ExchangeUS, "ANT"},
+		{"shf.cu2609", ExchangeSHF, "cu2609"}, {"qhz.IMCI", ExchangeQHZ, "IMCI"}, {"qhz.T001", ExchangeQHZ, "T001"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			i, err := ParseInstrument(tc.input)
@@ -67,16 +58,9 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 		ex    Exchange
 		code  string
 	}{
-		// 代码主体中的点不能被更短的市场前缀抢占。
-		{"WIX.US", ExchangeUS, "WIX"}, {"us.WIX", ExchangeUS, "WIX"},
-		{"USB.US", ExchangeUS, "USB"}, {"BRK.B.US", ExchangeUS, "BRK.B"},
-		// 裸代码推断保持不变。
-		{"000001", ExchangeSZ, "000001"}, {"us.SHOP", ExchangeUS, "SHOP"},
-		// 裸品种符号与完整市场键。
-		{"HKL", ExchangeHI, "HKL"},
-		{"hk/fund.02800", ExchangeHKFund, "02800"},
-		{"02800.hk/fund", ExchangeHKFund, "02800"},
-		{"cff.IF2609", ExchangeCFF, "IF2609"},
+		{"us.WIX", ExchangeUS, "WIX"}, {"us.USB", ExchangeUS, "USB"}, {"us.BRK.B", ExchangeUS, "BRK.B"},
+		{"us.SHOP", ExchangeUS, "SHOP"}, {"hk.HKL", ExchangeHI, "HKL"},
+		{"hk/fund.02800", ExchangeHKFund, "02800"}, {"cff.IF2609", ExchangeCFF, "IF2609"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			i, err := ParseInstrument(tc.input)
@@ -97,6 +81,10 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 
 func TestInstrumentRequiresMarketDot(t *testing.T) {
 	for _, input := range []string{
+		"SH.600000", "Sh.600000", "sh600000", "SH600000", "600000", "000001", "上海600000", "上海.600000",
+		"1.600000", "600000.sh", "600000.SH", "600000.1", "000001.sh/index", "SH/INDEX.000001",
+		"HK.00700", "00700", "00700.31", "hk00700", "HKL", "HSI", "HSI.hk/index", "香港基金02800", "02800.香港基金",
+		"BRK.B.US", "us/Stock.AAPL", "US.BRK.B", "AAC=.US", "IF2609.CFF", "A_IXIC.12",
 		"ANT", "SHOP", "BRK.B", "WIX", "WING", "usANT", "usBRK.B", "us/ANT", "us/stockAAPL",
 		"cffIF2609", "cff/IF2609", "shfcu2609", "QHZIMCI", "CSI000300", "WIA_IXIC",
 		"hk/00823", "hk/stock00700", "hk/fund02800", "hk/indexHSI",
@@ -112,20 +100,9 @@ func TestInstrumentRequiresMarketDot(t *testing.T) {
 }
 
 func TestParseInstrumentMarketNumberBounds(t *testing.T) {
-	// 编号越界必须报错，不能按 uint8 回绕成其他市场。
-	for _, input := range []string{"600000.257", "000001.999", "00700.256"} {
-		i, err := ParseInstrument(input)
-		if err == nil || i.Exchange != 0 || !strings.Contains(err.Error(), "0-255") {
-			t.Fatalf("%q 未按编号越界报错: %+v, %v", input, i, err)
-		}
-	}
-	// 合规但未接入的编号保持原始协议编号，不得映射到其他市场。
-	if i, err := ParseInstrument("00700.44"); err == nil || i.Exchange != 0 || !strings.Contains(err.Error(), "44") {
-		t.Fatalf("未接入编号未报错: %+v, %v", i, err)
-	}
-	for _, input := range []string{"600000.-1", "600000.257.SH"} {
+	for _, input := range []string{"600000.257", "000001.999", "00700.256", "00700.44", "600000.-1", "600000.257.SH"} {
 		if i, err := ParseInstrument(input); err == nil {
-			t.Fatalf("accepted invalid market number %q as %s", input, i)
+			t.Errorf("accepted numeric market suffix %q as %v", input, i)
 		}
 	}
 	if _, err := ParseExchange("257"); err == nil || !strings.Contains(err.Error(), "0-255") {
@@ -137,7 +114,7 @@ func TestParseInstrumentMarketNumberBounds(t *testing.T) {
 }
 
 func TestInstrumentBlockMarket(t *testing.T) {
-	for _, code := range []string{"sh880001", "sh881001", "880001"} {
+	for _, code := range []string{"sh.880001", "sh.881001", "sh/block.880001"} {
 		i, err := ParseInstrument(code)
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +124,7 @@ func TestInstrumentBlockMarket(t *testing.T) {
 			t.Fatal(code, market, err)
 		}
 	}
-	for _, code := range []string{"sz880001", "bj881001", "sh000001"} {
+	for _, code := range []string{"sz.880001", "bj.881001", "sh.000001"} {
 		i, err := ParseInstrument(code)
 		if err != nil {
 			t.Fatal(err)
@@ -165,11 +142,11 @@ func TestDomesticInstrumentMarkets(t *testing.T) {
 		market MarketID
 		kind   SecurityKind
 	}{
-		{"sh110075", MarketSH, SecurityBond}, {"sz123126", MarketSZ, SecurityBond},
-		{"sh118001", MarketSH, SecurityBond}, {"sh019001", MarketSH, SecurityOther},
-		{"sz131810", MarketSZ, SecurityOther}, {"sz000001", MarketSZ, SecurityStock},
-		{"sh000001", MarketSH, SecurityIndex}, {"sh510300", MarketSH, SecurityFund},
-		{"bj920001", MarketBJ, SecurityStock}, {"bj899050", MarketBJ, SecurityIndex},
+		{"sh.110075", MarketSH, SecurityBond}, {"sz.123126", MarketSZ, SecurityBond},
+		{"sh.118001", MarketSH, SecurityBond}, {"sh.019001", MarketSH, SecurityOther},
+		{"sz.131810", MarketSZ, SecurityOther}, {"sz.000001", MarketSZ, SecurityStock},
+		{"sh.000001", MarketSH, SecurityIndex}, {"sh.510300", MarketSH, SecurityFund},
+		{"bj.920001", MarketBJ, SecurityStock}, {"bj.899050", MarketBJ, SecurityIndex},
 	} {
 		i, err := ParseInstrument(tc.code)
 		if err != nil {
@@ -206,7 +183,7 @@ func TestExtendedTradePriceScale(t *testing.T) {
 }
 
 func TestHongKongFundWithKnownExchange(t *testing.T) {
-	i, err := ParseInstrument("00823.49")
+	i, err := ParseInstrument("hk/fund.00823")
 	if err != nil || i.Exchange != ExchangeHKFund || i.String() != "hk.00823" {
 		t.Fatalf("known market 49: %+v, %v", i, err)
 	}
@@ -214,9 +191,8 @@ func TestHongKongFundWithKnownExchange(t *testing.T) {
 
 func TestNumericHongKongRequiresSnapshot(t *testing.T) {
 	for _, input := range []string{
-		"00700", "hk00700", "HK.00700", "00700.HK", "hk09988", "02800", "02800.HK",
-		"HK02849", "hk.02850", "HK03199", "hk03200", "hk03499", "hk03500",
-		"hk09801", "hk09850", "hk82800", "hk83200", "hk.02800",
+		"hk.00700", "hk.09988", "hk.02849", "hk.02850", "hk.03199", "hk.03200", "hk.03499", "hk.03500",
+		"hk.09801", "hk.09850", "hk.82800", "hk.83200", "hk.02800",
 	} {
 		t.Run(input, func(t *testing.T) {
 			if _, err := ParseInstrument(input); err == nil || !strings.Contains(err.Error(), "品种快照") {
@@ -234,7 +210,7 @@ func TestNumericHongKongRequiresSnapshot(t *testing.T) {
 	snapshot := NewInstrumentSnapshot([]ExInstrument{
 		{Market: 31, Code: "02800"}, {Market: 49, Code: "00823"},
 	})
-	for input, want := range map[string]Exchange{"HK.02800": ExchangeHK, "hk.00823": ExchangeHKFund} {
+	for input, want := range map[string]Exchange{"hk.02800": ExchangeHK, "hk.00823": ExchangeHKFund} {
 		calls := 0
 		got, err := ResolveInstrument(input, func(lookup InstrumentLookup) (InstrumentSnapshot, error) {
 			calls++
@@ -253,7 +229,7 @@ func TestNumericHongKongRequiresSnapshot(t *testing.T) {
 	}); !errors.Is(err, sentinel) {
 		t.Fatalf("snapshot loader error lost: %v", err)
 	}
-	if _, needed := LookupInstrument("00823.49"); needed {
+	if _, needed := LookupInstrument("hk/fund.00823"); needed {
 		t.Fatal("explicit wire market requested a snapshot")
 	}
 }

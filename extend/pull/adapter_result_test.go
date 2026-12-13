@@ -30,7 +30,7 @@ func TestFetchResultFilteringAndPartialSave(t *testing.T) {
 	c := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	failure := errors.New("write failed")
 	store := &failingYearStore{BarStore: testStore(t.Name()), year: 2025, err: failure}
-	s, err := New(&Config{Store: store, Codes: []string{"sz000001"}, StartAt: "20240101"})
+	s, err := New(&Config{Store: store, Codes: []string{"sz.000001"}, StartAt: "20240101"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestFetchResultFilteringAndPartialSave(t *testing.T) {
 }
 
 func TestMinuteResultEmptyAndFuture(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.Name()), Codes: []string{"sz000001"}, StartAt: "20260101"})
+	s, err := New(&Config{Store: testStore(t.Name()), Codes: []string{"sz.000001"}, StartAt: "20260101"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestMinuteResultEmptyAndFuture(t *testing.T) {
 }
 
 func TestBuiltinResultsAndRecheckKeepHistoricalCoverage(t *testing.T) {
-	for _, input := range []string{"sz000001", "sh880001", "hk00700", "hk.HSI", "us.AAPL", "cff.IF2609"} {
+	for _, input := range []string{"sz.000001", "sh.880001", "hk.00700", "hk.HSI", "us.AAPL", "cff.IF2609"} {
 		t.Run(input, func(t *testing.T) {
 			year := time.Now().In(protocol.Location()).Year()
 			dayTime := fmt.Sprintf("%04d-01-05", year)
@@ -136,12 +136,12 @@ func TestMinuteAuctionResume(t *testing.T) {
 		old, next int64
 		saved     int
 	}{
-		{"sz000001", 0, 100, 2},
-		{"sz000001", 100, 0, 2},
-		{"sz000001", 100, 100, 2},
-		{"sh510300", 0, 100, 2},
-		{"bj920001", 100, 0, 2},
-		{"sh000001", 100, 100, 1},
+		{"sz.000001", 0, 100, 2},
+		{"sz.000001", 100, 0, 2},
+		{"sz.000001", 100, 100, 2},
+		{"sh.510300", 0, 100, 2},
+		{"bj.920001", 100, 0, 2},
+		{"sh.000001", 100, 100, 1},
 		{"us.AAPL", 100, 100, 1},
 	} {
 		t.Run(fmt.Sprintf("%s/%d-to-%d", tc.input, tc.old, tc.next), func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestMinuteAuctionResume(t *testing.T) {
 
 func TestMinuteAuctionRollback(t *testing.T) {
 	c := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
-	s := minuteTestService(t, Config{Codes: []string{c.Code}, StartAt: "20260101"})
+	s := minuteTestService(t, Config{Codes: []string{c.Key()}, StartAt: "20260101"})
 	const auction, first = "2026-01-05 09:30", "2026-01-05 09:31"
 	old := []*model.KlineMinute{{Time: auction, Volume: 100}, {Time: first, Volume: 200}}
 	if err := s.SaveMinute(c, 2026, auction, old); err != nil {

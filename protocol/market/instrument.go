@@ -21,26 +21,26 @@ func (i Instrument) String() string {
 
 // QueryCode formats an instrument so another query preserves its known wire market.
 func (i Instrument) QueryCode() string {
-	route, ok := routeFor(i.Exchange)
-	if ok {
-		info := route.owner.info
-		if route.Snapshot || (len(info.Routes) > 1 && route.ID.String() == info.Prefix) {
-			return fmt.Sprintf("%s.%d", i.Code, i.Exchange.Uint8())
-		}
-		if len(info.Routes) > 1 {
-			return route.ID.String() + "." + i.Code
-		}
+	if route, ok := routeFor(i.Exchange); ok && len(route.owner.info.Routes) > 1 {
+		return route.ID.String() + "." + i.Code
 	}
 	return i.String()
 }
 
-// CodeKey preserves compact sh, sz and bj standard codes and uses a qualified
-// query code for other securities.
+// CodeKey returns the full registered key, including the kind for shared wire routes.
 func (i Instrument) CodeKey() string {
-	if route, ok := routeFor(i.Exchange); ok && route.Protocol == ProtocolStandard && compactExchange(i.Exchange) {
-		return route.owner.info.Prefix + i.Code
+	route, ok := routeFor(i.Exchange)
+	if !ok {
+		return i.String()
 	}
-	return i.QueryCode()
+	key := route.ID
+	if len(route.Kinds) > 0 {
+		kind := i.Kind()
+		if slices.Contains(route.Kinds, kind) {
+			key += "/" + ID(kind)
+		}
+	}
+	return key.String() + "." + i.Code
 }
 
 // Market returns the storage key associated with the instrument's wire exchange.
@@ -153,116 +153,43 @@ func (m ID) ParseInstrument(body string) (Instrument, error) {
 		return Instrument{}, fmt.Errorf("未定义的行情市场 %s", m)
 	}
 	route, _ := routeFor(ex)
-	return route.resolve(Code{Symbol: body, Exchange: ex, explicit: true}, InstrumentSnapshot{})
+	i, err := route.resolve(Code{Symbol: body, Exchange: ex, explicit: true}, InstrumentSnapshot{})
+	if err != nil {
+		return Instrument{}, err
+	}
+	if m != route.ID && m != route.ID+"/"+ID(i.Kind()) {
+		return Instrument{}, fmt.Errorf("代码 %q 不属于品种市场 %s", body, m)
+	}
+	return i, nil
 }
 
-// ParseInstrument parses a dot-qualified code such as us.ANT or ANT.US.
-// SH, SZ, BJ and HK also accept compact forms and their supported bare codes.
+// ParseInstrument accepts a registered market prefix or exact key before the first dot.
 func ParseInstrument(s string) (Instrument, error) { return parseInstrument(s, false) }
 
 func parseInstrument(s string, allowRaw bool) (Instrument, error) {
-	resolve := func(ex Exchange, body string, explicit bool) (Instrument, error) {
-		if route, ok := routeFor(ex); ok {
-			return route.resolve(Code{Symbol: body, Exchange: ex, explicit: explicit}, InstrumentSnapshot{})
-		}
-		if allowRaw {
-			return rawInstrument(ex, body)
-		}
-		return Instrument{}, fmt.Errorf("行情市场 %d 尚未接入统一 Client", ex)
+	prefix, body, ok := strings.Cut(strings.TrimSpace(s), ".")
+	if !ok || prefix == "" || body == "" {
+		return Instrument{}, fmt.Errorf("无效的证券代码 %q，请使用市场.代码格式", s)
 	}
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return Instrument{}, fmt.Errorf("代码不能为空")
-	}
-
-	// A full route key has precedence even when a symbol contains a dot.
-	prefix, body, dotted := strings.Cut(s, ".")
-	if dotted {
-		if id, exact := exactRoute(prefix); exact {
-			return id.ParseInstrument(body)
-		}
-	}
-	p := strings.LastIndexByte(s, '.')
-	if p > 0 && strings.Contains(s[p+1:], "/") {
-		if id, exact := exactRoute(s[p+1:]); exact {
-			return id.ParseInstrument(s[:p])
-		}
-	}
-	if dotted {
-		if ex, known := parseMarketToken(prefix); known {
-			return resolve(ex, body, isRouteName(ex, prefix))
-		}
-	}
-	if p > 0 {
-		suffix := s[p+1:]
-		if id, exact := exactRoute(suffix); exact {
-			return id.ParseInstrument(s[:p])
-		}
-		if isDigits(suffix) {
-			n, err := strconv.Atoi(suffix)
-			if err != nil || n > 255 {
-				return Instrument{}, fmt.Errorf("市场编号 %q 超出协议编号范围 0-255", suffix)
-			}
-			return resolve(Exchange(n), s[:p], true)
-		}
-		if ex, ok := parseMarketToken(suffix); ok {
-			return resolve(ex, s[:p], isRouteName(ex, suffix))
-		}
-	}
-
 	marketMu.RLock()
-	ex, bare := bareInstruments[strings.ToUpper(s)]
+	m := prefixMarkets[prefix]
 	marketMu.RUnlock()
-	if bare {
-		return resolve(ex, s, true)
+	if m != nil {
+		ex := m.info.Routes[0].Exchange
+		route, _ := routeFor(ex)
+		return route.resolve(Code{Symbol: body, Exchange: ex}, InstrumentSnapshot{})
 	}
-	var required *snapshotRequired
-	for _, ex := range compactExchanges {
-		for _, alias := range []string{ex.String(), ex.Name()} {
-			if alias == "" || len(s) <= len(alias) || marketNameKey(s[:len(alias)]) != marketNameKey(alias) {
-				continue
+	if allowRaw {
+		for _, ex := range rawExchanges {
+			if prefix == ex.rawPrefix() {
+				if _, registered := routeFor(ex); !registered {
+					return rawInstrument(ex, body)
+				}
+				break
 			}
-			i, err := resolve(ex, s[len(alias):], isRouteName(ex, alias))
-			if err == nil || errors.As(err, &required) {
-				return i, err
-			}
 		}
 	}
-	switch {
-	case len(s) == 5 && isDigits(s):
-		return resolve(ExchangeHK, s, false)
-	case len(s) == 6 && isDigits(s):
-		if strings.HasPrefix(s, "89") {
-			return resolve(ExchangeBJ, s, false)
-		}
-		if prefixed := AddPrefix(s); prefixed != s {
-			ex, _ := parseMarketToken(prefixed[:2])
-			return resolve(ex, s, false)
-		}
-	}
-	return Instrument{}, fmt.Errorf("无法识别的代码 %q，请使用市场.代码格式", s)
-}
-
-var compactExchanges = [...]Exchange{ExchangeSH, ExchangeSZ, ExchangeBJ, ExchangeHK, ExchangeHKFund, ExchangeHI}
-
-func compactExchange(ex Exchange) bool {
-	return slices.Contains(compactExchanges[:], ex)
-}
-
-func isRouteName(ex Exchange, name string) bool {
-	route, ok := routeFor(ex)
-	return ok && route.Name != "" && marketNameKey(strings.TrimSpace(name)) == marketNameKey(route.Name) && route.Name != route.owner.info.Name
-}
-
-// exactRoute recognizes a route key distinct from the logical market prefix.
-func exactRoute(token string) (ID, bool) {
-	id := ID(marketNameKey(token))
-	ex, ok := id.Exchange()
-	if !ok {
-		return "", false
-	}
-	route, _ := routeFor(ex)
-	return id, route.owner.info.Prefix != id.String()
+	return ID(prefix).ParseInstrument(body)
 }
 
 func (r registeredRoute) resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error) {
@@ -275,21 +202,6 @@ func (r registeredRoute) resolve(code Code, snapshot InstrumentSnapshot) (Instru
 		return Instrument{}, fmt.Errorf("代码 %q 解析到了不匹配的协议市场 %d", code.Symbol, i.Exchange)
 	}
 	return i, nil
-}
-
-// parseMarketToken 解析显式前缀里市场标识部分（不含斜杠的简称、缩写或中文名）。
-func parseMarketToken(token string) (Exchange, bool) {
-	token = marketNameKey(strings.TrimSpace(token))
-	if token == "" || strings.Contains(token, "/") {
-		return 0, false
-	}
-	marketMu.RLock()
-	m, known := prefixMarkets[token]
-	marketMu.RUnlock()
-	if known {
-		return m.info.Routes[0].Exchange, true
-	}
-	return exchangeByName(token)
 }
 
 // symbolParts validates an extended wire code and describes its ASCII contents.

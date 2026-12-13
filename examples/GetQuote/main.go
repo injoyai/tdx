@@ -20,7 +20,7 @@ func run() error {
 	flag.Parse()
 	codes := flag.Args()
 	if len(codes) == 0 {
-		codes = []string{"sz000001", "sh600000", "sz159558"}
+		codes = []string{"sz.000001", "sh.600000", "sz.159558"}
 	}
 	c := tdx.NewClient(tdx.WithRedial(false))
 	defer c.Close()

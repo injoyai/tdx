@@ -52,8 +52,7 @@ func ReadDay(dir string, code string) (protocol.Klines, error) {
 	if err != nil {
 		return nil, err
 	}
-	// decodeCode 返回的 c 已带交易所前缀(如 sh000001),直接用于判断指数
-	index := protocol.IsIndex(c)
+	index := protocol.IsIndex(code)
 	ks := protocol.Klines{}
 	for i := 0; i+32 <= len(bs); i += 32 {
 		rec := bs[i : i+32]
@@ -111,8 +110,7 @@ func readMinute(dir string, code string, sub, ext string, skipTailPlaceholder bo
 	if err != nil {
 		return nil, err
 	}
-	// decodeCode 返回的 c 已带交易所前缀(如 sh000001),直接用于判断指数
-	index := protocol.IsIndex(c)
+	index := protocol.IsIndex(code)
 	ks := protocol.Klines{}
 	for i := 0; i+32 <= len(bs); i += 32 {
 		rec := bs[i : i+32]
@@ -156,7 +154,7 @@ func readMinute(dir string, code string, sub, ext string, skipTailPlaceholder bo
 	return ks, nil
 }
 
-// decodeCode 解析股票代码,带交易所前缀(如 sz000001),返回交易所和带前缀的完整代码
+// decodeCode 解析股票代码,带交易所前缀(如 sz.000001),返回交易所和带前缀的完整代码
 func decodeCode(code string) (protocol.Exchange, string, error) {
 	ex, c, err := protocol.DecodeCode(code)
 	if err != nil {
@@ -204,15 +202,14 @@ func priceFromInt(v uint32) float64 {
 //	            28~31 保留
 
 // WriteDay 将日线 K 线编码为通达信 .day 格式字节流(不落盘,由调用方自由处理)。
-// code 需带交易所前缀(如 sz000001),用于判断指数与股票(成交量单位不同):
+// code 需带交易所前缀(如 sz.000001),用于判断指数与股票(成交量单位不同):
 // 股票 .day 存"股",指数存"手"。Kline.Volume 为"手",此处换算: 股票写 手×100=股,指数原样写手。
 func WriteDay(code string, ks protocol.Klines) ([]byte, error) {
-	_, c, err := decodeCode(code)
+	_, _, err := decodeCode(code)
 	if err != nil {
 		return nil, err
 	}
-	// decodeCode 返回的 c 已带交易所前缀(如 sh000001),直接用于判断指数
-	index := protocol.IsIndex(c)
+	index := protocol.IsIndex(code)
 	bs := make([]byte, 0, len(ks)*32)
 	for i, k := range ks {
 		if err := validateWriteKline(k, true, index); err != nil {
@@ -224,7 +221,7 @@ func WriteDay(code string, ks protocol.Klines) ([]byte, error) {
 }
 
 // WriteMinute1 将 1 分钟 K 线编码为通达信 .lc1 格式字节流(不落盘,由调用方自由处理)。
-// code 需带交易所前缀(如 sz000001)。
+// code 需带交易所前缀(如 sz.000001)。
 // 成交量单位处理与 WriteDay 一致(指数为手,股票×100转股)。
 // 注意: 与真实通达信 .lc1 一致,含 15:00 收盘记录的交易日末尾会补一条
 // "量=0额=0"的 14:59 占位记录;若数据本身已含尾盘占位则不再重复补(否则会多一条)。
@@ -233,7 +230,7 @@ func WriteMinute1(code string, ks protocol.Klines) ([]byte, error) {
 }
 
 // WriteMinute5 将 5 分钟 K 线编码为通达信 .lc5 格式字节流(不落盘,由调用方自由处理)。
-// code 需带交易所前缀(如 sz000001)。
+// code 需带交易所前缀(如 sz.000001)。
 // 成交量单位处理与 WriteDay 一致(指数为手,股票×100转股)。
 // 注意: 5 分钟 .lc5 无尾盘占位记录,所有记录原样编码。
 func WriteMinute5(code string, ks protocol.Klines) ([]byte, error) {
@@ -242,11 +239,11 @@ func WriteMinute5(code string, ks protocol.Klines) ([]byte, error) {
 
 // writeMinute 分钟线编码通用实现,placeholder: 是否补 .lc1 尾盘占位
 func writeMinute(code string, placeholder bool, ks protocol.Klines) ([]byte, error) {
-	_, c, err := decodeCode(code)
+	_, _, err := decodeCode(code)
 	if err != nil {
 		return nil, err
 	}
-	index := protocol.IsIndex(c)
+	index := protocol.IsIndex(code)
 	for i, k := range ks {
 		if err := validateWriteKline(k, false, index); err != nil {
 			return nil, fmt.Errorf("分钟记录 %d: %w", i, err)

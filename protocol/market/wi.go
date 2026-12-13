@@ -13,7 +13,7 @@ var _ Market = wi{}
 
 func (wi) Info() MarketInfo {
 	return MarketInfo{
-		Prefix: "wi", Name: "国际指数", PreferBareSymbol: true,
+		Prefix: "wi", Name: "国际指数",
 		Routes: []RouteInfo{{ID: MarketInternationalIndex, Exchange: ExchangeWI, Name: "国际指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }

@@ -66,14 +66,14 @@ func TestRouteSessionAndTradeFallback(t *testing.T) {
 		code     string
 		fallback bool
 	}{
-		{"sh600000", true},
-		{"sz000001", true},
-		{"bj920001", true},
-		{"sh510300", true},
-		{"sh000001", false},
-		{"sh110075", false},
-		{"sh880001", false},
-		{"00700.31", false},
+		{"sh.600000", true},
+		{"sz.000001", true},
+		{"bj.920001", true},
+		{"sh.510300", true},
+		{"sh.000001", false},
+		{"sh.110075", false},
+		{"sh.880001", false},
+		{"hk/stock.00700", false},
 	} {
 		i, err := ParseInstrument(tc.code)
 		if err != nil {

@@ -73,10 +73,7 @@ func (gbbq) Decode(bs []byte) (*GbbqResp, error) {
 			return nil, fmt.Errorf("股本变迁记录 %d: %w", i, err)
 		}
 		i := Instrument{Exchange: Exchange(bs[0]), Code: string(bs[1:7])}
-		code := i.Exchange.String() + i.Code
-		if route, ok := i.Exchange.Route(); ok && route.Protocol == ProtocolStandard {
-			code = i.CodeKey()
-		}
+		code := i.QueryCode()
 		g := &Gbbq{
 			Code:     code,
 			Time:     at,
@@ -174,7 +171,7 @@ func (g *Gbbq) XRXD() *XRXD {
 
 type Equity struct {
 	Category int       //2, 3, 5, 7, 8, 9, 10
-	Code     string    //例sh600000
+	Code     string    //例sh.600000
 	Time     time.Time //时间
 	Float    int64     //流通股本,单位股
 	Total    int64     //总股本,单位股
@@ -191,7 +188,7 @@ XRXD
 除息 ex-dividend
 */
 type XRXD struct {
-	Code        string    //例sh600000
+	Code        string    //例sh.600000
 	Time        time.Time //时间
 	Fenhong     float64   //分红,10股分n元
 	Peigujia    float64   // 配股价，元/股

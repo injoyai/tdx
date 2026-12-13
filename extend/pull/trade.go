@@ -127,7 +127,7 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		return err
 	}
 
-	filename := code + "-" + conv.String(year) + ".csv"
+	filename := instrument.StorageCode() + "-" + conv.String(year) + ".csv"
 	if err := export.TradesToCSVForCode(filepath.Join(p.Dir, "分时成交", filename), code, tss); err != nil {
 		return err
 	}

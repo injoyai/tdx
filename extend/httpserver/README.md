@@ -121,7 +121,7 @@ func main() {
 | `GET /company/category` | `code` | 获取公司信息(F10)文件目录 |
 | `GET /company/content` | `code`, `filename`, `start`, `length` | 获取公司信息(F10)文件内容 |
 
-财务和 F10 通过 `code` 指定证券，例如 `GET /finance?code=sh600000`。
+财务和 F10 通过 `code` 指定证券，例如 `GET /finance?code=sh.600000`。
 
 ### 分时/成交
 
@@ -196,8 +196,8 @@ func main() {
 | 参数 | 说明 | 示例 |
 | --- | --- | --- |
 | `exchange` | 交易所代码，基础行情支持 `sh`、`sz`、`bj`、`hk`（港股股票）、`27`（港股指数）、`us`、期货交易所；财务/F10 仍限沪深北 | `sh` |
-| `code` | 证券代码,可带交易所前缀 | `600519` 或 `sh600519` |
-| `codes` | 多个证券代码,逗号分隔 | `sz000001,sh600008` |
+| `code` | 证券代码，市场键须小写 | `sh.600519` 或 `sh/stock.600519` |
+| `codes` | 多个证券代码,逗号分隔 | `sz.000001,sh.600008` |
 | `type` | K 线类型(数字),见下表 | `9` |
 | `start` | 起始位置(数字) | `0` |
 | `count` | 获取数量(数字) | `100` |
@@ -231,17 +231,17 @@ func main() {
 **获取报价:**
 
 ```bash
-curl "http://localhost:8080/quote?codes=sz000001,sh600519"
+curl "http://localhost:8080/quote?codes=sz.000001,sh.600519"
 ```
 
 **获取日 K 线:**
 
 ```bash
 # 使用通用接口,指定 type=9(日)
-curl "http://localhost:8080/kline?type=9&code=600519&start=0&count=100"
+curl "http://localhost:8080/kline?type=9&code=sh.600519&start=0&count=100"
 
 # 使用专用接口
-curl "http://localhost:8080/kline/day?code=600519&start=0&count=100"
+curl "http://localhost:8080/kline/day?code=sh.600519&start=0&count=100"
 ```
 
 **获取扩展行情:**
@@ -251,7 +251,7 @@ curl "http://localhost:8080/kline/day?code=600519&start=0&count=100"
 curl "http://localhost:8080/markets"
 
 # 获取扩展行情报价
-curl "http://localhost:8080/quote?codes=hk00700,cff.IF2609"
+curl "http://localhost:8080/quote?codes=hk.00700,cff.IF2609"
 ```
 
 基础行情 HTTP 的 `data` 直接使用 Go Client 的统一模型，不转换回旧协议响应：
@@ -266,7 +266,7 @@ curl "http://localhost:8080/quote?codes=hk00700,cff.IF2609"
 | `/minute/*` | `tdx.MinuteResp` |
 | `/trade/*` | `tdx.TradeResp`；扩展价格尺度未确认时 `Price=null` |
 
-单代码查询按证券代码选择标准或扩展连接池。只有 `bj`、`sz`、`sh`、`hk` 支持直接拼接前缀，其他市场使用点分隔（如 `us.ANT`）。混合报价保持输入顺序与重复项，任一查询失败返回错误，不返回部分结果。取消请求会退出连接池等待，并取消原生客户端的响应等待与后续分页。扩展池未配置时拒绝扩展品种查询。
+单代码查询按证券代码选择标准或扩展连接池。使用小写市场简称或完整市场键加点和代码，如 `sh.600000`、`sh/stock.600000`、`us.ANT`。混合报价保持输入顺序与重复项，任一查询失败返回错误，不返回部分结果。取消请求会退出连接池等待，并取消原生客户端的响应等待与后续分页。扩展池未配置时拒绝扩展品种查询。
 
 `/code` 的 `count` 必填且为 1..1000，`start` 为 uint32，表示指定交易所内的偏移。`/count`、`/code` 与原始 `/ex/count`、`/ex/instruments` 的全市场语义不同，后两者是独立的协议发现能力。
 

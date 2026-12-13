@@ -13,17 +13,17 @@ func TestSnapshotOwnsRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	row.Name = "changed by producer"
-	if c.GetName("sh600000") != "original" {
+	if c.GetName("sh.600000") != "original" {
 		t.Fatal("constructor retained input pointers")
 	}
-	c.Get("sh600000").Name = "changed by reader"
+	c.Get("sh.600000").Name = "changed by reader"
 	for _, record := range c.GetStocks() {
 		record.Name = "changed filter result"
 	}
 	for _, record := range c.Iter() {
 		record.Name = "changed iteration result"
 	}
-	if c.GetName("sh600000") != "original" {
+	if c.GetName("sh.600000") != "original" {
 		t.Fatal("reader mutated the published snapshot")
 	}
 }

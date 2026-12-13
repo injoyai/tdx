@@ -17,17 +17,17 @@ func TestRulesBoundary(t *testing.T) {
 		dayAmount         bool
 		extendedAmount    bool
 	}{
-		{"sh600000", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
-		{"sz000001", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
-		{"bj920001", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
-		{"sh000001", SecurityIndex, ProtocolStandard, 100, 0, 100, false, 1, TradeNeutral, true, true, true},
-		{"sh510300", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
-		{"sz159915", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
-		{"sh110075", SecurityBond, ProtocolStandard, 1000, 10, 1000, false, 10, TradeNeutral, true, true, true},
-		{"sh880001", SecurityBlock, ProtocolStandard, 1, 1, 1, false, 1, TradeNeutral, true, true, true},
-		{"00700.31", SecurityStock, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
-		{"00823.49", SecurityFund, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
-		{"HSI", SecurityIndex, ProtocolExtended, 0, 0, 0, false, 0, TradeNeutral, false, true, true},
+		{"sh.600000", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
+		{"sz.000001", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
+		{"bj.920001", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
+		{"sh.000001", SecurityIndex, ProtocolStandard, 100, 0, 100, false, 1, TradeNeutral, true, true, true},
+		{"sh.510300", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
+		{"sz.159915", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
+		{"sh.110075", SecurityBond, ProtocolStandard, 1000, 10, 1000, false, 10, TradeNeutral, true, true, true},
+		{"sh.880001", SecurityBlock, ProtocolStandard, 1, 1, 1, false, 1, TradeNeutral, true, true, true},
+		{"hk/stock.00700", SecurityStock, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
+		{"hk/fund.00823", SecurityFund, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
+		{"hk.HSI", SecurityIndex, ProtocolExtended, 0, 0, 0, false, 0, TradeNeutral, false, true, true},
 		{"us.AAPL", SecurityOther, ProtocolExtended, 1, 1, 100, false, 1000, TradeNeutral, true, true, true},
 		{"cff.IF2609", SecurityFuture, ProtocolExtended, 1, 1, 1, false, 1000, TradeFutures, true, false, false},
 		{"qhz.IMCI", SecurityIndex, ProtocolExtended, 1, 1, 1, false, 0, TradeFutures, true, false, false},
@@ -102,25 +102,21 @@ func TestRouteReturnsIsolatedReport(t *testing.T) {
 	}
 }
 
-// TestRouteReturnsIsolatedBareSymbols 固定路由返回的裸代码列表不与注册表共享。
-func TestRouteReturnsIsolatedBareSymbols(t *testing.T) {
-	route, ok := ExchangeHI.Route()
-	if !ok || len(route.BareSymbols) == 0 {
-		t.Fatal("港股指数路由缺少裸代码列表")
+func TestRouteReturnsIsolatedKinds(t *testing.T) {
+	route, ok := ExchangeSH.Route()
+	if !ok || len(route.Kinds) == 0 {
+		t.Fatal("missing SH kinds")
 	}
-	route.BareSymbols[0] = "XXXX"
-	again, ok := ExchangeHI.Route()
-	if !ok || len(again.BareSymbols) == 0 {
-		t.Fatal("港股指数路由缺少裸代码列表")
-	}
-	if again.BareSymbols[0] != "HSI" {
-		t.Fatalf("注册表裸代码列表被外部修改为 %q", again.BareSymbols[0])
+	route.Kinds[0] = SecurityOther
+	again, ok := ExchangeSH.Route()
+	if !ok || again.Kinds[0] != SecurityStock {
+		t.Fatal("route kinds mutated through returned slice")
 	}
 }
 
 // TestRulesProtocolFromRoute 固定规则中的协议类型由路由声明提供。
 func TestRulesProtocolFromRoute(t *testing.T) {
-	for _, code := range []string{"sh600000", "sz000001", "hkHSI", "us.AAPL", "cff.IF2609"} {
+	for _, code := range []string{"sh.600000", "sz.000001", "hk.HSI", "us.AAPL", "cff.IF2609"} {
 		i, err := ParseInstrument(code)
 		if err != nil {
 			t.Fatalf("%s: %v", code, err)

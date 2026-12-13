@@ -132,7 +132,7 @@ func TestHKFundMinuteRuleIsolation(t *testing.T) {
 	c := startExtendedFixture(t)
 	fundScale := hkFundMinuteScale(t)
 
-	minute, err := c.GetKline(protocol.TypeKlineMinute2, "02800.49", 0, 10)
+	minute, err := c.GetKline(protocol.TypeKlineMinute2, "hk/fund.02800", 0, 10)
 	if err != nil || len(minute.List) != 1 {
 		t.Fatal(minute, err)
 	}
@@ -143,7 +143,7 @@ func TestHKFundMinuteRuleIsolation(t *testing.T) {
 		t.Fatalf("香港基金分钟价格=%v", minute.List[0].Close)
 	}
 
-	day, err := c.GetKline(protocol.TypeKlineDay2, "02800.49", 0, 10)
+	day, err := c.GetKline(protocol.TypeKlineDay2, "hk/fund.02800", 0, 10)
 	if err != nil || len(day.List) != 1 {
 		t.Fatal(day, err)
 	}
@@ -151,7 +151,7 @@ func TestHKFundMinuteRuleIsolation(t *testing.T) {
 		t.Fatalf("香港基金日线量=%d, want 200（修改只作用于分钟规则）", day.List[0].Volume)
 	}
 
-	stock, err := c.GetKline(protocol.TypeKlineMinute2, "00700.31", 0, 10)
+	stock, err := c.GetKline(protocol.TypeKlineMinute2, "hk/stock.00700", 0, 10)
 	if err != nil || len(stock.List) != 1 || stock.List[0].Volume != 200 {
 		t.Fatalf("香港股票分钟量=%v, err=%v", stock, err)
 	}

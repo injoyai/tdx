@@ -43,11 +43,11 @@ func TestConfiguredCodesDeduplicateTasksAndIdentity(t *testing.T) {
 
 func TestDiscoveredCodesDeduplicateByMarketAndCode(t *testing.T) {
 	s := testService(t)
-	first, err := ParseCode("600000")
+	first, err := ParseCode("sh/stock.600000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	alias, err := ParseCode("sh600000")
+	alias, err := ParseCode("sh.600000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestDiscoveredCodesDeduplicateByMarketAndCode(t *testing.T) {
 
 func TestUSCodeCaseDedup(t *testing.T) {
 	var codes []model.Code
-	for _, input := range []string{"us.aapl", "AAPL.US", "uS.aaPL", "us.AAPL", "us/stock.aapl"} {
+	for _, input := range []string{"us.aapl", "us.aaPL", "us.AAPL", "us/stock.aapl"} {
 		code, err := ParseCode(input)
 		if err != nil || code.Code != "AAPL" || code.Market != protocol.MarketUS {
 			t.Fatal(input, code, err)

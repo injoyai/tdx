@@ -176,7 +176,7 @@ func TestTradeClockAndDateValidation(t *testing.T) {
 	for _, clock := range []uint16{0, 570, 690, 781, 1439, 1440, 65535} {
 		data := []byte{1, 0, 0, 0, 10, 1, 2, 0, 0}
 		binary.LittleEndian.PutUint16(data[2:], clock)
-		r, err := MTrade.Decode(data, TradeCache{Date: "20250102", Code: "sz000001"})
+		r, err := MTrade.Decode(data, TradeCache{Date: "20250102", Code: "sz.000001"})
 		if clock >= 1440 {
 			if err == nil || r != nil {
 				t.Fatal("accepted invalid clock", clock)

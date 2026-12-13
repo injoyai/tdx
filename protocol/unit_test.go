@@ -29,24 +29,24 @@ func TestFloat32Value(t *testing.T) {
 }
 
 func TestIsConvertibleBond(t *testing.T) {
-	for _, code := range []string{"sh110075", "SH111000", "sh113001", "sh118001", "sz123064", "sz125001", "sz126001", "sz127001", "sz128001"} {
+	for _, code := range []string{"sh.110075", "sh/bond.111000", "sh.113001", "sh.118001", "sz.123064", "sz.125001", "sz.126001", "sz.127001", "sz.128001"} {
 		if !IsConvertibleBond(code) {
 			t.Errorf("IsConvertibleBond(%q) = false, want true", code)
 		}
 	}
-	for _, code := range []string{"sh600000", "sz000001", "sh510300", "sz159919", "sh000001", "110075"} {
+	for _, code := range []string{"sh.600000", "sz.000001", "sh.510300", "sz.159919", "sh.000001", "110075"} {
 		if IsConvertibleBond(code) {
 			t.Errorf("IsConvertibleBond(%q) = true, want false", code)
 		}
 	}
 	// 可转债 AddPrefix: 沪市 110/111/113/118 -> sh, 深市 123/125/126/127/128 -> sz
-	shBonds := map[string]string{"110075": "sh110075", "111000": "sh111000", "113001": "sh113001", "118001": "sh118001"}
+	shBonds := map[string]string{"110075": "sh.110075", "111000": "sh.111000", "113001": "sh.113001", "118001": "sh.118001"}
 	for code, want := range shBonds {
 		if got := AddPrefix(code); got != want {
 			t.Errorf("AddPrefix(%q) = %q, want %q", code, got, want)
 		}
 	}
-	szBonds := map[string]string{"123064": "sz123064", "125001": "sz125001", "126001": "sz126001", "127001": "sz127001", "128001": "sz128001"}
+	szBonds := map[string]string{"123064": "sz.123064", "125001": "sz.125001", "126001": "sz.126001", "127001": "sz.127001", "128001": "sz.128001"}
 	for code, want := range szBonds {
 		if got := AddPrefix(code); got != want {
 			t.Errorf("AddPrefix(%q) = %q, want %q", code, got, want)
@@ -57,10 +57,10 @@ func TestIsConvertibleBond(t *testing.T) {
 func TestBlockIndex(t *testing.T) {
 	// 板块指数(880xxx/881xxx)自动补 sh 前缀, 且判定为指数而非股票。
 	for _, code := range []string{"880741", "880301", "881101"} {
-		if got := AddPrefix(code); got != "sh"+code {
-			t.Errorf("AddPrefix(%q) = %q, want %q", code, got, "sh"+code)
+		if got := AddPrefix(code); got != "sh."+code {
+			t.Errorf("AddPrefix(%q) = %q, want %q", code, got, "sh."+code)
 		}
-		full := "sh" + code
+		full := "sh." + code
 		if !IsIndex(full) {
 			t.Errorf("IsIndex(%q) = false, want true", full)
 		}
@@ -72,14 +72,14 @@ func TestBlockIndex(t *testing.T) {
 		}
 	}
 	// 非板块指数不受影响
-	if got := AddPrefix("000001"); got != "sz000001" {
-		t.Errorf("AddPrefix(000001) = %q, want sz000001", got)
+	if got := AddPrefix("000001"); got != "sz.000001" {
+		t.Errorf("AddPrefix(000001) = %q, want sz.000001", got)
 	}
-	if got := AddPrefix("399001"); got != "sz399001" {
-		t.Errorf("AddPrefix(399001) = %q, want sz399001", got)
+	if got := AddPrefix("399001"); got != "sz.399001" {
+		t.Errorf("AddPrefix(399001) = %q, want sz.399001", got)
 	}
-	if got := AddPrefix("600000"); got != "sh600000" {
-		t.Errorf("AddPrefix(600000) = %q, want sh600000", got)
+	if got := AddPrefix("600000"); got != "sh.600000" {
+		t.Errorf("AddPrefix(600000) = %q, want sh.600000", got)
 	}
 }
 
@@ -168,35 +168,20 @@ func TestDecodeCode(t *testing.T) {
 		ex  Exchange
 		num string
 	}{
-		{"sz000001", ExchangeSZ, "000001"},
-		{"sh600000", ExchangeSH, "600000"},
-		{"bj920000", ExchangeBJ, "920000"},
-		{"SH000001", ExchangeSH, "000001"}, //大写
-		{"000001", ExchangeSZ, "000001"},   //自动补前缀
-		{"600000", ExchangeSH, "600000"},
-		{"920000", ExchangeBJ, "920000"},
-		{"399001", ExchangeSZ, "399001"}, //深成指
+		{"sz.000001", ExchangeSZ, "000001"},
+		{"sh.600000", ExchangeSH, "600000"},
+		{"bj.920000", ExchangeBJ, "920000"},
+		{"sh/index.000001", ExchangeSH, "000001"},
+		{"sz/index.399001", ExchangeSZ, "399001"},
 		{"nq.400001", ExchangeNQ, "400001"},
 		{"cffo.123456", ExchangeCFFO, "123456"},
 		{"gfeo.123456", ExchangeGFEO, "123456"},
-		{"sh000001", ExchangeSH, "000001"}, //上证指数
-		{"880741", ExchangeSH, "880741"},   //板块指数(代糖概念),自动补 sh 前缀
-		{"881101", ExchangeSH, "881101"},   //行业板块指数,自动补 sh 前缀
-		{"sh880741", ExchangeSH, "880741"}, //显式 sh 前缀
-		{"上海600000", ExchangeSH, "600000"}, //中文名前缀
-
-		// 带点后缀
-		{"000001.SZ", ExchangeSZ, "000001"},
-		{"600000.SH", ExchangeSH, "600000"},
-		{"600000.sh", ExchangeSH, "600000"},   //小写后缀
-		{"399001.SZ", ExchangeSZ, "399001"},   //深成指
-		{"00700.31", ExchangeHK, "00700"},     //港股
-		{"AAPL.US", ExchangeUS, "AAPL"},       //美股
-		{"IF2609.CFF", ExchangeCFF, "IF2609"}, //期货
-
-		// 已指定协议编号的港股
-		{"02800.49", ExchangeHKFund, "02800"},
-		{"09988.31", ExchangeHK, "09988"},
+		{"sh.000001", ExchangeSH, "000001"}, //上证指数
+		{"sh/block.880741", ExchangeSH, "880741"},
+		{"sh.881101", ExchangeSH, "881101"},
+		{"hk/stock.00700", ExchangeHK, "00700"},
+		{"hk/fund.02800", ExchangeHKFund, "02800"},
+		{"hk/stock.09988", ExchangeHK, "09988"},
 
 		// 美股
 		{"us.AAPL", ExchangeUS, "AAPL"},

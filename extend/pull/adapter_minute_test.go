@@ -22,7 +22,7 @@ func (c *plainMinuteClient) GetKlineUntil(category uint8, _ string, _ func(tdx.K
 }
 
 func TestBondMinuteUsesPlainPaging(t *testing.T) {
-	for _, code := range []string{"sh110075", "sh019001"} {
+	for _, code := range []string{"sh.110075", "sh.019001"} {
 		c := &plainMinuteClient{}
 		u := stdUnit{name: protocol.MarketSH}
 		rows, err := u.minUntil(c, code, "2026-01-01 00:00")
@@ -33,7 +33,7 @@ func TestBondMinuteUsesPlainPaging(t *testing.T) {
 }
 
 func TestPullMinutesOneScanAndRecovery(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz000001"}})
+	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestPullMinutesOneScanAndRecovery(t *testing.T) {
 }
 
 func TestPullMinutesEmptyAndFailed(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz000001"}})
+	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestPullMinutesEmptyAndFailed(t *testing.T) {
 }
 
 func TestPullMinutesRetainsExpiredLocalBar(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20260101", Codes: []string{"sz000001"}})
+	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20260101", Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestPoolDoesNotInitializeGbbq(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"sh000001"}, Pool: pool})
+	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"sh.000001"}, Pool: pool})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestPoolDoesNotInitializeGbbq(t *testing.T) {
 }
 
 func TestPullMinutesEmptyHistoryCacheAndRecheck(t *testing.T) {
-	cfg := Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz000001"}}
+	cfg := Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz.000001"}}
 	s, err := New(&cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -101,12 +101,11 @@ func GetTHSDayKline(code string, adjustment uint8) (protocol.Klines, error) {
 		return nil, fmt.Errorf("数据类型错误,例如:不复权0或前复权1或后复权2")
 	}
 
-	code = protocol.AddPrefix(code)
-	if len(code) != 8 {
-		return nil, fmt.Errorf("股票代码错误,例如:SZ000001或000001")
+	inst, err := domesticInstrument(code)
+	if err != nil {
+		return nil, err
 	}
-
-	u := fmt.Sprintf(URLTHSDayKline, code[2:], adjustment)
+	u := fmt.Sprintf(URLTHSDayKline, inst.Code, adjustment)
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -218,4 +217,17 @@ func GetTHSDayKline(code string, adjustment uint8) (protocol.Klines, error) {
 	}
 
 	return ls, nil
+}
+
+// Third-party endpoints use either the bare symbol or the compact file code.
+func domesticInstrument(code string) (protocol.Instrument, error) {
+	i, err := protocol.ParseInstrument(code)
+	if err != nil {
+		return protocol.Instrument{}, err
+	}
+	switch i.Exchange {
+	case protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ:
+		return i, nil
+	}
+	return protocol.Instrument{}, fmt.Errorf("仅支持沪深北代码: %s", code)
 }

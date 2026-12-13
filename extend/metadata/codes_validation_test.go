@@ -30,7 +30,7 @@ func TestCodesRejectInvalidReplacement(t *testing.T) {
 			t.Fatal("failed replacement changed old snapshot", c.Snapshot())
 		}
 	}
-	if c.Get("000001.SZ") == nil {
+	if c.Get("sz/stock.000001") == nil {
 		t.Fatal("query aliases no longer accepted")
 	}
 	if err := c.Update(nil); err != nil || len(c.Snapshot()) != 0 {

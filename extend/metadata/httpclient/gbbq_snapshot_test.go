@@ -15,9 +15,9 @@ import (
 
 func TestGbbqHTTPValidatedSnapshot(t *testing.T) {
 	day := time.Date(2026, 1, 6, 0, 0, 0, 0, protocol.Location())
-	newer := &protocol.Gbbq{Code: "sz000001", Time: day.Add(15 * time.Hour), Category: 5, C3: 300, C4: 400}
-	older := &protocol.Gbbq{Code: "sz000001", Time: day.AddDate(0, 0, -1), Category: 5, C3: 100, C4: 200}
-	body, err := json.Marshal(map[string][]*protocol.Gbbq{"SZ000001": {newer, older}})
+	newer := &protocol.Gbbq{Code: "sz.000001", Time: day.Add(15 * time.Hour), Category: 5, C3: 300, C4: 400}
+	older := &protocol.Gbbq{Code: "sz.000001", Time: day.AddDate(0, 0, -1), Category: 5, C3: 100, C4: 200}
+	body, err := json.Marshal(map[string][]*protocol.Gbbq{"sz/stock.000001": {newer, older}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,22 +34,22 @@ func TestGbbqHTTPValidatedSnapshot(t *testing.T) {
 		at   time.Time
 		want int64
 	}{{day.Add(-time.Minute), 100}, {day, 300}} {
-		if eq := g.GetEquity("000001", tc.at); eq == nil || eq.Float != tc.want {
+		if eq := g.GetEquity("sz/stock.000001", tc.at); eq == nil || eq.Float != tc.want {
 			t.Fatalf("equity at %s = %+v, want %d", tc.at, eq, tc.want)
 		}
 	}
 	for _, tc := range []struct{ name, body string }{
-		{"null event", `{"sz000001":[null]}`},
-		{"missing date", `{"sz000001":[{"Code":"sz000001","Category":5,"C3":999}]}`},
-		{"invalid code", `{"sz000001":[{"Code":"bad","Time":"2026-01-06T15:00:00+08:00"}]}`},
-		{"wrong security", `{"sh600000":[{"Code":"sz000001","Time":"2026-01-06T15:00:00+08:00"}]}`},
+		{"null event", `{"sz.000001":[null]}`},
+		{"missing date", `{"sz.000001":[{"Code":"sz.000001","Category":5,"C3":999}]}`},
+		{"invalid code", `{"sz.000001":[{"Code":"bad","Time":"2026-01-06T15:00:00+08:00"}]}`},
+		{"wrong security", `{"sh.600000":[{"Code":"sz.000001","Time":"2026-01-06T15:00:00+08:00"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload = tc.body
 			if invalid, err := client.FetchGbbq(context.Background()); err == nil || invalid != nil {
 				t.Fatal("invalid response accepted")
 			}
-			if eq := g.GetEquity("sz000001", day); eq == nil || eq.Float != 300 {
+			if eq := g.GetEquity("sz.000001", day); eq == nil || eq.Float != 300 {
 				t.Fatalf("failed update replaced snapshot: %+v", eq)
 			}
 		})
@@ -61,12 +61,12 @@ func TestGbbqHTTPValidatedSnapshot(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
-				if eq := g.GetEquity("sz000001", day); eq == nil || eq.Float != 300 {
+				if eq := g.GetEquity("sz.000001", day); eq == nil || eq.Float != 300 {
 					t.Errorf("concurrent query: %+v", eq)
 				}
-				g.Turnover("sz000001", day, 3)
-				g.GetXRXDs("sz000001")
-				g.GetFactors("sz000001", nil)
+				g.Turnover("sz.000001", day, 3)
+				g.GetXRXDs("sz.000001")
+				g.GetFactors("sz.000001", nil)
 			}
 		}()
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 func TestCanceledRequestsDoNotQueueOrFetch(t *testing.T) {
-	for _, path := range []string{"/code/stocks", "/quote?codes=sz000001", "/ex/count"} {
+	for _, path := range []string{"/code/stocks", "/quote?codes=sz.000001", "/ex/count"} {
 		t.Run(path, func(t *testing.T) {
 			c := &dedupClient{}
 			p := handlerPool(t, c)

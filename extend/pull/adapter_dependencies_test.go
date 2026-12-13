@@ -73,7 +73,7 @@ func TestDirectMetadataDependencies(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
-				list = append(list, model.Code{Market: market, Code: row.FullCode(), Name: row.Name})
+				list = append(list, model.Code{Market: market, Code: i.StorageCode(), Name: row.Name})
 			}
 			return list, nil
 		}})
@@ -85,8 +85,8 @@ func TestDirectMetadataDependencies(t *testing.T) {
 		market protocol.MarketID
 		codes  []string
 	}{
-		{protocol.MarketSZ, []string{"sz000001"}},
-		{protocol.MarketSH, []string{"sh000001", "sh510300", "sh110075", "sh019001", "sh880001"}},
+		{protocol.MarketSZ, []string{"sz.000001"}},
+		{protocol.MarketSH, []string{"sh.000001", "sh.510300", "sh.110075", "sh.019001", "sh.880001"}},
 	} {
 		u, _ := Get(tc.market.String())
 		list, err := u.Codes(s)
@@ -98,10 +98,10 @@ func TestDirectMetadataDependencies(t *testing.T) {
 			want[code] = true
 		}
 		for _, code := range list {
-			if !want[code.Code] || code.Name == "" {
+			if !want[code.Key()] || code.Name == "" {
 				t.Fatal("unexpected security", code)
 			}
-			delete(want, code.Code)
+			delete(want, code.Key())
 			if err := u.FetchDay(s, code); err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestDirectMetadataDependencies(t *testing.T) {
 }
 
 func TestMissingStandardDependencies(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"sz000001"}})
+	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestMissingStandardDependencies(t *testing.T) {
 func TestSpecifiedMinuteNeedsOnlyPool(t *testing.T) {
 	pool := &adapterPool{c: &unifiedClient{}}
 	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20260101",
-		Codes: []string{"sz000001"}, Minute: true, Pool: pool})
+		Codes: []string{"sz.000001"}, Minute: true, Pool: pool})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestSpecifiedMinuteNeedsOnlyPool(t *testing.T) {
 	if err := s.Update(true); err != nil {
 		t.Fatal(err)
 	}
-	code, err := ParseCode("sz000001")
+	code, err := ParseCode("sz.000001")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -199,11 +199,11 @@ func TestUnifiedHTTPQueries(t *testing.T) {
 	s := &Server{pool: migrationPool(t, false, true), exPool: migrationPool(t, true, true)}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
-	quotes := httpData[[]tdx.Quote](t, mux, "/quote?codes=hk00700,sz000001,hk00700,hk.00823")
+	quotes := httpData[[]tdx.Quote](t, mux, "/quote?codes=hk.00700,sz.000001,hk.00700,hk.00823")
 	if len(quotes) != 4 || quotes[3].Instrument.Exchange != protocol.ExchangeHKFund || quotes[0].Price != 10 || quotes[0].Extended == nil || quotes[1].Price != 10 || quotes[1].Standard.Kline.Close != 10 || quotes[2].Instrument != quotes[0].Instrument {
 		t.Fatal("mixed quotes lost order, price or raw data", quotes)
 	}
-	for _, code := range []string{"sz000001", "hk00700"} {
+	for _, code := range []string{"sz.000001", "hk.00700"} {
 		for _, path := range []string{"/minute?", "/minute/history?date=20261009&"} {
 			r := httpData[tdx.MinuteResp](t, mux, path+"code="+code)
 			if r.Count != 1 || len(r.List) != 1 || r.List[0].Price != 10 {
@@ -216,7 +216,7 @@ func TestUnifiedHTTPQueries(t *testing.T) {
 				t.Fatal(path, r)
 			}
 			row := r.List[0]
-			if code == "sz000001" {
+			if code == "sz.000001" {
 				if row.Price == nil || *row.Price != 10 || row.Standard.Price != 10 || row.Volume != 100 || row.Standard.Volume != 1 {
 					t.Fatal(row)
 				}
@@ -225,11 +225,11 @@ func TestUnifiedHTTPQueries(t *testing.T) {
 			}
 		}
 	}
-	empty := httpData[tdx.KlineResp](t, mux, "/kline/day?code=hk00700&start=0&count=1")
+	empty := httpData[tdx.KlineResp](t, mux, "/kline/day?code=hk.00700&start=0&count=1")
 	if empty.Count != 0 || len(empty.List) != 0 {
 		t.Fatal(empty)
 	}
-	r := httpData[tdx.KlineResp](t, mux, "/kline/range?code=hk00700&date=20261009&date2=20261009")
+	r := httpData[tdx.KlineResp](t, mux, "/kline/range?code=hk.00700&date=20261009&date2=20261009")
 	if r.Count != 1 {
 		t.Fatal(r)
 	}
@@ -244,7 +244,7 @@ func TestHistoryTradeHTTPWithoutDailyKline(t *testing.T) {
 	s := &Server{exPool: migrationPool(t, true, false)}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
-	r := httpData[tdx.TradeResp](t, mux, "/trade/history?code=hk00700&date=20261009&start=0&count=1")
+	r := httpData[tdx.TradeResp](t, mux, "/trade/history?code=hk.00700&date=20261009&start=0&count=1")
 	if r.Count != 0 || len(r.List) != 0 {
 		t.Fatal("history without a daily kline was accepted", r)
 	}
@@ -293,13 +293,13 @@ func TestUnifiedHTTPKlinePeriods(t *testing.T) {
 	for _, period := range []string{"minute", "5minute", "15minute", "30minute", "60minute", "day", "week", "month", "quarter", "year"} {
 		paths = append(paths, "/kline/"+period+"?", "/kline/"+period+"/all?")
 	}
-	for _, code := range []string{"sz000001", "sh000001"} {
+	for _, code := range []string{"sz.000001", "sh.000001"} {
 		for _, path := range paths {
 			r := httpData[tdx.KlineResp](t, mux, path+"code="+code+"&start=0&count=1")
 			if r.Count != 1 || len(r.List) != 1 || r.List[0].Close != 10 || r.List[0].Standard.Close != 10 {
 				t.Fatal(path, r)
 			}
-			if code == "sh000001" && r.List[0].Standard.UpCount != 3 {
+			if code == "sh.000001" && r.List[0].Standard.UpCount != 3 {
 				t.Fatal("index fields lost", r)
 			}
 		}

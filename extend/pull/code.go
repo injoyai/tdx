@@ -9,7 +9,7 @@ import (
 )
 
 // ParseCode resolves a market-qualified code such as us.ANT or cff.IF2609.
-// SH, SZ, BJ and HK also accept compact forms. Numeric HK codes may need a snapshot.
+// Numeric HK codes may need a snapshot.
 func ParseCode(s string) (model.Code, error) {
 	return ParseCodeWithSnapshot(s, protocol.InstrumentSnapshot{})
 }
@@ -24,10 +24,10 @@ func parseCode(s string, resolve func(protocol.InstrumentLookup) (protocol.Instr
 	if s == "" {
 		return model.Code{}, fmt.Errorf("pull: 空代码")
 	}
-	// Unit names can contain dots, so prefer the longest matching name.
+	// Unit names can contain dots. Match the longest name and require its lowercase spelling in queries.
 	for p := strings.LastIndexByte(s, '.'); p > 0; p = strings.LastIndexByte(s[:p], '.') {
 		u, ok := Get(s[:p])
-		if !ok {
+		if !ok || s[:p] != strings.ToLower(u.Name()) {
 			continue
 		}
 		market := protocol.MarketID(u.Name())

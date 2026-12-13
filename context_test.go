@@ -39,7 +39,7 @@ func TestContextCancellationKeepsSharedTransport(t *testing.T) {
 	defer unblock.Do(func() { close(release) })
 	bound := WithContext(ctx, c.protocolClient)
 	done := make(chan error, 1)
-	go func() { _, err := bound.GetKlineDay("sz000001", 0, 1); done <- err }()
+	go func() { _, err := bound.GetKlineDay("sz.000001", 0, 1); done <- err }()
 	select {
 	case <-received:
 	case <-time.After(time.Second):
@@ -59,7 +59,7 @@ func TestContextCancellationKeepsSharedTransport(t *testing.T) {
 		t.Fatal("request ignored cancellation")
 	}
 	unblock.Do(func() { close(release) })
-	r, err := c.GetKlineDay("sz000001", 0, 1)
+	r, err := c.GetKlineDay("sz.000001", 0, 1)
 	if err != nil || r.Count != 1 {
 		t.Fatal("shared transport was poisoned", r, err)
 	}
@@ -73,7 +73,7 @@ func TestQuoteContextCancelsWhileAnotherQuoteIsActive(t *testing.T) {
 		return testQuoteResponse(body)
 	})
 	owner := make(chan error, 1)
-	go func() { _, err := c.GetQuote("sz000001"); owner <- err }()
+	go func() { _, err := c.GetQuote("sz.000001"); owner <- err }()
 	t.Cleanup(func() {
 		releaseOnce.Do(func() { close(release) })
 		select {
@@ -94,7 +94,7 @@ func TestQuoteContextCancelsWhileAnotherQuoteIsActive(t *testing.T) {
 	defer cancel()
 	observed := &observedContext{Context: ctx, waiting: make(chan struct{})}
 	done := make(chan error, 1)
-	go func() { _, err := WithContext(observed, c.protocolClient).GetQuote("sz000001"); done <- err }()
+	go func() { _, err := WithContext(observed, c.protocolClient).GetQuote("sz.000001"); done <- err }()
 	select {
 	case <-observed.waiting:
 	case <-time.After(100 * time.Millisecond):
@@ -131,7 +131,7 @@ func TestContextStopsPagination(t *testing.T) {
 		return data
 	})
 	bound := WithContext(ctx, c.protocolClient)
-	_, err := bound.GetKlineUntil(protocol.TypeKlineDay, "00700.31", func(Kline) bool { cancel(); return false })
+	_, err := bound.GetKlineUntil(protocol.TypeKlineDay, "hk/stock.00700", func(Kline) bool { cancel(); return false })
 	if !errors.Is(err, context.Canceled) || pages.Load() != 1 {
 		t.Fatal("continued canceled pagination", pages.Load(), err)
 	}
@@ -177,13 +177,13 @@ func TestContextCancelsInitialDialAndGateWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := WithContext(ctx, c).GetKlineDay("sz000001", 0, 1); done <- err }()
+	go func() { _, err := WithContext(ctx, c).GetKlineDay("sz.000001", 0, 1); done <- err }()
 	<-entered
 	queued, stop := context.WithCancel(context.Background())
 	defer stop()
 	observed := &observedContext{Context: queued, waiting: make(chan struct{})}
 	queuedDone := make(chan error, 1)
-	go func() { _, err := WithContext(observed, c).GetKlineDay("sz000001", 0, 1); queuedDone <- err }()
+	go func() { _, err := WithContext(observed, c).GetKlineDay("sz.000001", 0, 1); queuedDone <- err }()
 	select {
 	case <-observed.waiting:
 	case <-time.After(time.Second):

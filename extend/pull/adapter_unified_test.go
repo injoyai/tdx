@@ -53,7 +53,7 @@ func (c *unifiedClient) GetKlineMinute241Until(code string, stop func(tdx.Kline)
 func TestStandardMinuteBeyondUint16(t *testing.T) {
 	c := &unifiedClient{count: 65536}
 	u := &stdUnit{name: protocol.MarketSZ}
-	rows, err := u.minUntil(c, "sz000001", "2026-01-01 00:00")
+	rows, err := u.minUntil(c, "sz.000001", "2026-01-01 00:00")
 	if err != nil || len(rows) != c.count || rows[0].Volume != 12345 {
 		t.Fatalf("unified history truncated or rescaled: count=%d err=%v", len(rows), err)
 	}
@@ -61,11 +61,11 @@ func TestStandardMinuteBeyondUint16(t *testing.T) {
 
 func TestUnitsStoreUnifiedKlines(t *testing.T) {
 	for _, tc := range []struct{ input, request string }{
-		{"sz000001", "sz000001"}, {"sh000001", "sh000001"},
-		{"sh510300", "sh510300"}, {"sh880001", "sh880001"},
-		{"sh110075", "sh110075"}, {"sh019001", "sh019001"},
-		{"hk00700", "00700.31"}, {"hk.HSI", "hk/index.HSI"}, {"us.AAPL", "us.AAPL"},
-		{"hk02800", "02800.49"}, {"hk.00823", "00823.49"}, {"hk/fund.00823", "00823.49"},
+		{"sz/stock.000001", "sz.000001"}, {"sh/index.000001", "sh.000001"},
+		{"sh/fund.510300", "sh.510300"}, {"sh/block.880001", "sh.880001"},
+		{"sh/bond.110075", "sh.110075"}, {"sh.019001", "sh.019001"},
+		{"hk.00700", "hk/stock.00700"}, {"hk.HSI", "hk/index.HSI"}, {"us.AAPL", "us.AAPL"},
+		{"hk.02800", "hk/fund.02800"}, {"hk.00823", "hk/fund.00823"}, {"hk/fund.00823", "hk/fund.00823"},
 		{"cff.IF2609", "cff.IF2609"}, {"czc.TA2609", "czc.TA2609"},
 		{"dce.M2609", "dce.M2609"}, {"shf.cu2609", "shf.cu2609"},
 		{"gfe.SI2609", "gfe.SI2609"}, {"qhz.IFL9", "qhz.IFL9"}, {"qhz.IMCI", "qhz.IMCI"},

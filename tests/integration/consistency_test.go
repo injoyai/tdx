@@ -39,7 +39,7 @@ func (*consistencyClient) GetKlineUntil(category uint8, code string, stop func(t
 func consistencyDay(n int) time.Time { return time.Date(2026, 10, n, 15, 0, 0, 0, protocol.Location()) }
 
 func (*consistencyClient) GetGbbqAll() (map[string][]*protocol.Gbbq, error) {
-	return map[string][]*protocol.Gbbq{"sz000001": {{Code: "sz000001", Time: consistencyDay(20), Category: 1, C1: 10}}}, nil
+	return map[string][]*protocol.Gbbq{"sz.000001": {{Code: "sz.000001", Time: consistencyDay(20), Category: 1, C1: 10}}}, nil
 }
 
 func (*consistencyClient) GetKlineDayAll(code string) (*tdx.KlineResp, error) {
@@ -57,26 +57,26 @@ func (*consistencyClient) GetKlineDayAll(code string) (*tdx.KlineResp, error) {
 }
 
 func TestConsistencyAdjustmentCodeForms(t *testing.T) {
-	g, err := metadata.NewGbbq([]*model.Gbbq{{Code: "sz000001", Time: consistencyDay(20), Category: 1, C1: 10}})
+	g, err := metadata.NewGbbq([]*model.Gbbq{{Code: "sz.000001", Time: consistencyDay(20), Category: 1, C1: 10}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := (&consistencyClient{}).GetKlineDayAll("sz000001")
+	response, err := (&consistencyClient{}).GetKlineDayAll("sz.000001")
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, err := response.Klines()
-	want := g.QFQ("sz000001", raw)
+	want := g.QFQ("sz.000001", raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"SZ000001", "sz.000001", "000001.SZ"} {
+	for _, code := range []string{"sz/stock.000001", "sz.000001"} {
 		got := g.QFQ(code, raw)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got[0].Close != want[0].Close {
-			t.Errorf("%s: first adjusted close=%v; sz000001=%v", code, got[0].Close, want[0].Close)
+			t.Errorf("%s: first adjusted close=%v; sz.000001=%v", code, got[0].Close, want[0].Close)
 		}
 	}
 }
@@ -151,9 +151,9 @@ func TestConsistencyCodeCacheCanonicalOutput(t *testing.T) {
 	if err := c.Update(model.CodeModels{{Exchange: "sz", Code: "000001", Name: "sample"}}); err != nil {
 		t.Error(err)
 	}
-	i, _ := protocol.ParseInstrument("sz000001")
+	i, _ := protocol.ParseInstrument("sz.000001")
 	if got := c.GetName(i.String()); got != "sample" {
-		t.Errorf("GetName(%q)=%q; GetName(sz000001)=%q", i.String(), got, c.GetName("sz000001"))
+		t.Errorf("GetName(%q)=%q; GetName(sz.000001)=%q", i.String(), got, c.GetName("sz.000001"))
 	}
 }
 
@@ -251,7 +251,7 @@ func TestConsistencyIndexConsumers(t *testing.T) {
 	if got := ks.VWAP(); got != 10.8 {
 		t.Errorf("20000 shares, amount 216000 yuan: VWAP=%v, want 10.8 yuan", got)
 	}
-	bs, err := local.WriteDay("sh000001", ks)
+	bs, err := local.WriteDay("sh.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}

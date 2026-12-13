@@ -131,7 +131,7 @@ func TestTradeDecodeErrorReachesRequester(t *testing.T) {
 		}
 		return []byte{1, 0, 0, 0, 0, 0}
 	})
-	_, err := c.GetHistoryTrade("20250102", "sz000001", 0, 1)
+	_, err := c.GetHistoryTrade("20250102", "sz.000001", 0, 1)
 	if err == nil || err.Error() == "超时" {
 		t.Fatalf("expected decode error, got %v", err)
 	}

@@ -50,7 +50,7 @@ func run() error {
 	}
 	inputs := flag.Args()
 	if !*all && len(inputs) == 0 {
-		inputs = []string{"sz000001"}
+		inputs = []string{"sz.000001"}
 	}
 	needsSt, needsEx := *all, *all
 	for _, raw := range inputs {

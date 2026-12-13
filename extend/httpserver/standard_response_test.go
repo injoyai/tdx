@@ -50,9 +50,9 @@ func TestHTTPReturnsUnifiedData(t *testing.T) {
 		mux := http.NewServeMux()
 		(&Server{pool: p}).registerRoutes(mux)
 		for _, path := range []string{
-			"/trade?code=sz000001&start=0&count=1", "/trade/all?code=sz000001",
-			"/trade/history?date=20261020&code=sz000001&start=0&count=1", "/trade/history/day?date=20261020&code=sz000001",
-			"/minute?code=sz000001", "/minute/history?date=20261020&code=sz000001",
+			"/trade?code=sz.000001&start=0&count=1", "/trade/all?code=sz.000001",
+			"/trade/history?date=20261020&code=sz.000001&start=0&count=1", "/trade/history/day?date=20261020&code=sz.000001",
+			"/minute?code=sz.000001", "/minute/history?date=20261020&code=sz.000001",
 		} {
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))

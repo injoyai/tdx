@@ -36,18 +36,18 @@ func TestTradeExplicitYearRange(t *testing.T) {
 	c := &tradeYears{}
 	p := NewTrade(t.TempDir())
 	p.Pool, p.Workday = tradeTestPool{}, c
-	if err := p.Pull(context.Background(), 2024, 2025, "sz000001"); err != nil {
+	if err := p.Pull(context.Background(), 2024, 2025, "sz.000001"); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(c.years, []int{2024, 2025}) {
 		t.Fatal("implicit years were downloaded", c.years)
 	}
 	for _, years := range [][2]int{{0, 2025}, {2025, 2024}, {2025, 10000}} {
-		if err := p.Pull(context.Background(), years[0], years[1], "sz000001"); err == nil {
+		if err := p.Pull(context.Background(), years[0], years[1], "sz.000001"); err == nil {
 			t.Fatal("invalid year range accepted", years)
 		}
 	}
-	if err := p.Pull(nil, 2024, 2025, "sz000001"); err == nil {
+	if err := p.Pull(nil, 2024, 2025, "sz.000001"); err == nil {
 		t.Fatal("nil context accepted")
 	}
 }
@@ -73,7 +73,7 @@ func TestTradeCancellationBeforeBorrowDoesNotExport(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- p.PullYear(ctx, 2025, "sz000001") }()
+	go func() { done <- p.PullYear(ctx, 2025, "sz.000001") }()
 	select {
 	case <-waiting.entered:
 	case <-time.After(time.Second):
@@ -106,19 +106,19 @@ func (tradeTestCodes) GetName(string) string { return "测试股票" }
 
 func TestTradeMissingDependencies(t *testing.T) {
 	downloader := NewTrade(t.TempDir())
-	if err := downloader.PullYear(context.Background(), 2025, "sz000001"); err == nil || !strings.Contains(err.Error(), "Pool") {
+	if err := downloader.PullYear(context.Background(), 2025, "sz.000001"); err == nil || !strings.Contains(err.Error(), "Pool") {
 		t.Fatal("missing pool", err)
 	}
 	downloader.Pool = tradeTestPool{}
-	if err := downloader.PullYear(context.Background(), 2025, "sz000001"); err == nil || !strings.Contains(err.Error(), "Workday") {
+	if err := downloader.PullYear(context.Background(), 2025, "sz.000001"); err == nil || !strings.Contains(err.Error(), "Workday") {
 		t.Fatal("missing calendar", err)
 	}
 }
 
 func TestTradePeriods(t *testing.T) {
-	t.Run("stock", func(t *testing.T) { testTradePeriods(t, "sz000001", "成交量(股)", 100, 10, 1000) })
-	t.Run("convertible bond", func(t *testing.T) { testTradePeriods(t, "sh113052", "成交量(张)", 10, 1, 10) })
-	t.Run("index", func(t *testing.T) { testTradePeriods(t, "sh000001", "成交量(股)", 0, 10, 100) })
+	t.Run("stock", func(t *testing.T) { testTradePeriods(t, "sz.000001", "成交量(股)", 100, 10, 1000) })
+	t.Run("convertible bond", func(t *testing.T) { testTradePeriods(t, "sh/bond.113052", "成交量(张)", 10, 1, 10) })
+	t.Run("index", func(t *testing.T) { testTradePeriods(t, "sh.000001", "成交量(股)", 0, 10, 100) })
 }
 
 func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, tradeAmount int) {
@@ -201,7 +201,11 @@ func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, trad
 	if err := downloader.PullYear(context.Background(), 2025, code); err != nil {
 		t.Fatal(err)
 	}
-	filename := code + "-2025.csv"
+	i, err := protocol.ParseInstrument(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filename := i.StorageCode() + "-2025.csv"
 	file, err := os.Open(filepath.Join(dir, "分时成交", filename))
 	if err != nil {
 		t.Fatal(err)

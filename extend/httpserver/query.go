@@ -18,7 +18,7 @@ func queryExchange(r *http.Request) (protocol.Exchange, error) {
 
 func queryStandardCode(r *http.Request) (string, error) {
 	if r.URL.Query().Has("exchange") {
-		return "", fmt.Errorf("请使用 code=sh600000 形式指定证券")
+		return "", fmt.Errorf("请使用 code=sh.600000 形式指定证券")
 	}
 	code, err := queryStr(r, "code")
 	if err != nil {

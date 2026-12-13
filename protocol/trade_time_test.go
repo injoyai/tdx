@@ -49,7 +49,7 @@ func TestTradeDecodeTimezone(t *testing.T) {
 		if !historical {
 			bs = append(bs, 0)
 		}
-		r, err := decodeTrades(bs, 1, TradeCache{Date: "20261020", Code: "sz000001"}, historical)
+		r, err := decodeTrades(bs, 1, TradeCache{Date: "20261020", Code: "sz.000001"}, historical)
 		want := time.Date(2026, 10, 20, 9, 31, 0, 0, Location())
 		if err != nil || len(r.List) != 1 || !r.List[0].Time.Equal(want) {
 			t.Fatalf("historical=%v: %+v %v", historical, r, err)

@@ -50,13 +50,19 @@ func (snapshotMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, erro
 }
 
 func TestFetchCodesKeepsStandardRoutes(t *testing.T) {
-	const one, two protocol.MarketID = "stdmeta", "stdmeta/other"
+	const one, two protocol.MarketID = "stdmeta/stock", "stdmeta/other"
 	const exOne, exTwo protocol.Exchange = 239, 238
 	if _, known := one.Exchange(); !known {
 		m := snapshotMarket{protocol.MarketInfo{Prefix: "stdmeta", Routes: []protocol.RouteInfo{
 			{ID: one, Exchange: exOne, Protocol: protocol.ProtocolStandard},
 			{ID: two, Exchange: exTwo, Protocol: protocol.ProtocolStandard},
 		}}}
+		conflict := snapshotMarket{protocol.MarketInfo{Prefix: "stdmeta", Routes: []protocol.RouteInfo{
+			{ID: "stdmeta", Exchange: exOne, Protocol: protocol.ProtocolStandard}, m.info.Routes[1],
+		}}}
+		if err := protocol.Register(conflict); err == nil {
+			t.Fatal("shared prefix hides explicit route")
+		}
 		if err := protocol.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -71,13 +77,12 @@ func TestFetchCodesKeepsStandardRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Both routes advertise the same bare code. The first route shares its key
-	// with the logical prefix, so its canonical query uses the exact wire number.
+	// Both routes advertise the same symbol. Full keys must preserve each wire market.
 	cache, err := metadata.NewCodes(all.Rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstCode, secondCode := "600000.239", "stdmeta/other.600000"
+	firstCode, secondCode := "stdmeta/stock.600000", "stdmeta/other.600000"
 	first, second := cache.Get(firstCode), cache.Get(secondCode)
 	if first == nil || second == nil || first.Exchange != one.String() || second.Exchange != two.String() ||
 		first.FullCode() != firstCode || second.FullCode() != secondCode {

@@ -19,7 +19,7 @@ func main() {
 }
 
 func run() error {
-	code := flag.String("code", "sz000001", "证券代码；指数如 sh000001")
+	code := flag.String("code", "sz.000001", "证券代码；指数如 sh.000001")
 	category := flag.Uint("type", uint(protocol.TypeKlineDay), "周期：0=5分，1=15分，2=30分，3=60分，5=周，6=月，7=1分，9=日，10=季，11=年")
 	start := flag.Uint("start", 0, "从最新端的偏移，0..65535")
 	count := flag.Uint("count", 20, "单页数量，1..800")

@@ -5,14 +5,14 @@ import "testing"
 // TestClassificationAcceptsMarketQualifiedForms 保证同一标准证券的带市场标识写法分类一致。
 func TestClassificationAcceptsMarketQualifiedForms(t *testing.T) {
 	for _, tc := range []struct {
-		a, b string
+		a, b              string
 		stock, etf, index bool
 	}{
-		{"sh000001", "sh.000001", false, false, true},
-		{"sz399001", "399001.SZ", false, false, true},
-		{"sz000001", "sz.000001", true, false, false},
-		{"sh600000", "600000.SH", true, false, false},
-		{"sz159558", "sz.159558", false, true, false},
+		{"sh.000001", "sh/index.000001", false, false, true},
+		{"sz.399001", "sz/index.399001", false, false, true},
+		{"sz.000001", "sz/stock.000001", true, false, false},
+		{"sh.600000", "sh/stock.600000", true, false, false},
+		{"sz.159558", "sz/fund.159558", false, true, false},
 	} {
 		if IsStock(tc.a) != tc.stock || IsStock(tc.b) != tc.stock {
 			t.Fatalf("IsStock(%s/%s)", tc.a, tc.b)
@@ -31,7 +31,7 @@ func TestClassificationAcceptsMarketQualifiedForms(t *testing.T) {
 		}
 	}
 	// 扩展市场基金不能被当作 ETF。
-	if IsETF("00823.49") {
+	if IsETF("hk/fund.00823") {
 		t.Fatal("港股基金不应视为 ETF")
 	}
 }

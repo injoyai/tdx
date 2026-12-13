@@ -8,11 +8,11 @@ import "github.com/injoyai/tdx/v2/extend/metadata/httpclient"
 source := httpclient.New("http://127.0.0.1:8080", nil)
 index, err := source.FetchCodes(ctx)
 if err != nil { return err }
-name := index.GetName("sh600000")
+name := index.GetName("sh.600000")
 
 equity, err := source.FetchGbbq(ctx)
 if err != nil { return err }
-turnover, available := equity.Turnover("sh600000", at, volumeInShares)
+turnover, available := equity.Turnover("sh.600000", at, volumeInShares)
 ```
 
 New 的第二个参数可注入调用方的 *http.Client；nil 使用 30 秒总超时。每次 Fetch 都接收 context，超时和取消随请求传播。刷新频率、快照发布和资源关闭由应用安排；只有成功时才发布新快照，失败继续使用之前的查询对象。可通过 atomic.Pointer 发布快照。

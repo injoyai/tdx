@@ -5,7 +5,7 @@ import (
 )
 
 func TestHistoryTradeFrame(t *testing.T) {
-	f, err := MHistoryTrade.Frame("20241028", "sz000001", 0, 100)
+	f, err := MHistoryTrade.Frame("20241028", "sz.000001", 0, 100)
 	if err != nil {
 		t.Error(err)
 		return

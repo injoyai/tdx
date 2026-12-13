@@ -70,13 +70,13 @@ func TestApplicationMarketRegistration(t *testing.T) {
 	m := &testMarket{info: protocol.MarketInfo{
 		Prefix: "testex", Name: "Test Exchange", TimeZone: "UTC", CloseTime: "15:00", Version: "1",
 		Routes: []protocol.RouteInfo{
-			{ID: testCash, Exchange: 252, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended, BareSymbols: []string{"Aa12"}},
+			{ID: testCash, Exchange: 252, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
 			{ID: testFund, Exchange: 251, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
 		},
 	}}
 	if _, known := testCash.Exchange(); !known {
 		bad := &testMarket{info: protocol.MarketInfo{Prefix: rejected.String(), Routes: []protocol.RouteInfo{
-			{ID: rejected, Exchange: 252, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended, BareSymbols: []string{"Aa12"}},
+			{ID: rejected, Exchange: 252, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
 			{ID: "rejectex/other", Exchange: protocol.ExchangeCSI, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
 		}}}
 		if err := protocol.Register(bad); err == nil {
@@ -102,10 +102,10 @@ func TestApplicationMarketRegistration(t *testing.T) {
 		ex    protocol.Exchange
 		code  string
 	}{
-		{"TESTEX.Aa12", testCash, 252, "Aa12"},
-		{"Bb34.TESTEX", testFund, 251, "Bb34"},
+		{"testex.Aa12", testCash, 252, "Aa12"},
+		{"testex.Bb34", testFund, 251, "Bb34"},
 		{"testex/fund.Bb34", testFund, 251, "Bb34"},
-		{"Bb34.251", testFund, 251, "Bb34"},
+		{"testex/cash.Cc56", testCash, 252, "Cc56"},
 	} {
 		i, err := protocol.ParseInstrument(tc.input)
 		if err != nil || i.Exchange != tc.ex || i.Code != tc.code {
@@ -116,7 +116,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			t.Fatal(tc.input, code, err)
 		}
 	}
-	for _, input := range []string{"Aa12", "testexAa12", "testexBb34", "testex/fundBb34"} {
+	for _, input := range []string{"Aa12", "TESTEX.Aa12", "Bb34.TESTEX", "Bb34.251", "testexAa12", "testexBb34", "testex/fundBb34"} {
 		if _, err := protocol.ParseInstrument(input); err == nil {
 			t.Errorf("protocol accepted %q without a market separator", input)
 		}
@@ -146,7 +146,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 		day   float64
 		min   float64
 	}{
-		{"Aa12.TESTEX", testCash, 125, 25},
+		{"testex/cash.Aa12", testCash, 125, 25},
 		{"testex.Bb34", testFund, 5, 10},
 	} {
 		for _, period := range []struct {
@@ -187,7 +187,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			defer store.Close()
 			cfg := pull.Config{Store: store, ExPool: source, StartAt: "20260101", Goroutines: 1}
 			if mode == "explicit" {
-				cfg.Codes = []string{"Aa12.TESTEX", "testex.Bb34"}
+				cfg.Codes = []string{"testex/cash.Aa12", "testex.Bb34"}
 				cfg.Schedules = map[protocol.MarketID]pull.Schedule{testCash: {TimeZone: "Asia/Shanghai", CloseTime: "12:00"}}
 			}
 			s, err := pull.New(&cfg)
@@ -347,4 +347,52 @@ func newMarketFixture(t *testing.T) *marketFixture {
 	t.Cleanup(func() { ex.Close() })
 	s.ex = ex
 	return s
+}
+
+// A single application-defined wire exchange can expose several checked kinds.
+type mixedKindMarket struct{ testMarket }
+
+func (m *mixedKindMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
+	if c.Symbol != "ABC" && c.Symbol != "IX" {
+		return protocol.Instrument{}, fmt.Errorf("invalid symbol %s", c.Symbol)
+	}
+	return protocol.Instrument{Exchange: c.Exchange, Code: c.Symbol}, nil
+}
+
+func (m *mixedKindMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error) {
+	kind := protocol.SecurityStock
+	if i.Code == "IX" {
+		kind = protocol.SecurityIndex
+	}
+	return protocol.ExtendedRules(kind), nil
+}
+
+func TestApplicationSharedKindKeys(t *testing.T) {
+	const id protocol.MarketID = "mixex"
+	if _, ok := id.Exchange(); !ok {
+		m := &mixedKindMarket{}
+		m.info = protocol.MarketInfo{Prefix: id.String(), Routes: []protocol.RouteInfo{{
+			ID: id, Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
+			Kinds: []protocol.SecurityKind{protocol.SecurityStock, protocol.SecurityIndex},
+		}}}
+		if err := protocol.Register(m); err != nil {
+			t.Fatal(err)
+		}
+		m.info.Routes[0].Kinds[0] = protocol.SecurityOther
+	}
+	for full, short := range map[string]string{"mixex/stock.ABC": "mixex.ABC", "mixex/index.IX": "mixex.IX"} {
+		i, err := protocol.ParseInstrument(short)
+		if err != nil || i.Exchange != 226 || i.CodeKey() != full {
+			t.Fatal(i, err)
+		}
+		c, err := pull.ParseCode(full)
+		if err != nil || c.Market != id || c.Code != i.Code {
+			t.Fatal(c, err)
+		}
+	}
+	for _, input := range []string{"mixex/stock.IX", "mixex/index.ABC", "mixex/fund.IX", "mixex/other.ABC"} {
+		if _, err := pull.ParseCode(input); err == nil {
+			t.Errorf("accepted %s", input)
+		}
+	}
 }

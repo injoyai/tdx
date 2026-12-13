@@ -42,6 +42,11 @@ func GetSinaFactor(code string, adjustment string) (Factors, error) {
 	if adjustment != SinaQFQ && adjustment != SinaHFQ {
 		return nil, fmt.Errorf("must be qfq or hfq")
 	}
+	i, err := domesticInstrument(code)
+	if err != nil {
+		return nil, err
+	}
+	code = i.StorageCode()
 	url := fmt.Sprintf(URLSinaFactorHFQ, code)
 	if adjustment == SinaQFQ {
 		url = fmt.Sprintf(URLSinaFactorQFQ, code)

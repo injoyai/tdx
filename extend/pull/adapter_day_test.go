@@ -9,7 +9,7 @@ import (
 )
 
 func TestSaveDaysPreservesExpiredHistoryAndRefreshesBoundary(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20200101", Codes: []string{"sz000001"}})
+	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20200101", Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestSaveDaysPreservesExpiredHistoryAndRefreshesBoundary(t *testing.T) {
 }
 
 func TestSaveDaysFiltersStartAndEmptyResult(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20260101", Codes: []string{"sz000001"}})
+	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20260101", Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}

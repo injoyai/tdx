@@ -38,7 +38,7 @@ func minuteTestService(t *testing.T, cfg Config) *Service {
 func coverageTestService(t *testing.T, start string) (*Service, model.Code) {
 	t.Helper()
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
-	return minuteTestService(t, Config{StartAt: start, Codes: []string{code.Code}, TradeFallback: true}), code
+	return minuteTestService(t, Config{StartAt: start, Codes: []string{code.Key()}, TradeFallback: true}), code
 }
 
 func coverageTestMinutes(t *testing.T, day time.Time) []*model.KlineMinute {
@@ -51,7 +51,7 @@ func coverageTestMinutes(t *testing.T, day time.Time) []*model.KlineMinute {
 }
 
 func TestMinuteLegacyCoverageNativeScan(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20251230", Codes: []string{"sz000001"}})
+	s := minuteTestService(t, Config{StartAt: "20251230", Codes: []string{"sz.000001"}})
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	full := append(coverageTestMinutes(t, day), coverageTestMinutes(t, day.AddDate(0, 0, 1))...)
@@ -518,7 +518,7 @@ func TestMinuteFallbackWritesOnlyItsSnapshot(t *testing.T) {
 }
 
 func TestMinuteFallbackNeedsRangeWriter(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.Name()), StartAt: "20260105", Codes: []string{"sz000001"}, TradeFallback: true})
+	s, err := New(&Config{Store: testStore(t.Name()), StartAt: "20260105", Codes: []string{"sz.000001"}, TradeFallback: true})
 	if err != nil {
 		t.Fatal(err)
 	}

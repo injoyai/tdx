@@ -18,7 +18,7 @@ func StandardCode(code string) (string, error) {
 	if !ok || route.Protocol != protocol.ProtocolStandard {
 		return "", fmt.Errorf("元数据缓存不支持市场 %s", i.Exchange)
 	}
-	return i.CodeKey(), nil
+	return i.QueryCode(), nil
 }
 
 // CodeScope returns the CodeModel.Exchange key for a standard route.
@@ -48,7 +48,7 @@ type CodeModel struct {
 	LastPrice float64 `json:"lastPrice"` // 来源代码表的昨收参考值，保留其报价单位和有效性边界
 }
 
-// FullCode returns a query code retaining the row's route, e.g. sz000001.
+// FullCode returns a query code retaining the row's route, e.g. sz.000001.
 func (c *CodeModel) FullCode() string {
 	ex, ok := protocol.MarketID(c.Exchange).Exchange()
 	if !ok {
@@ -58,7 +58,7 @@ func (c *CodeModel) FullCode() string {
 		}
 		ex = parsed
 	}
-	return (protocol.Instrument{Exchange: ex, Code: c.Code}).CodeKey()
+	return (protocol.Instrument{Exchange: ex, Code: c.Code}).QueryCode()
 }
 
 type CodeModels []*CodeModel

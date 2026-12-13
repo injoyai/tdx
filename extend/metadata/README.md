@@ -9,11 +9,11 @@ import "github.com/injoyai/tdx/v2/extend/metadata"
 
 index, err := metadata.NewCodes(codeSnapshot.Rows)
 if err != nil { return err }
-name := index.GetName("sh600000")
+name := index.GetName("sh.600000")
 
 equity, err := metadata.NewGbbq(eventSnapshot.Rows)
 if err != nil { return err }
-turnover, available := equity.Turnover("sh600000", at, volumeInShares)
+turnover, available := equity.Turnover("sh.600000", at, volumeInShares)
 
 calendar, err := metadata.NewWorkday(calendarSnapshot)
 if err != nil { return err }

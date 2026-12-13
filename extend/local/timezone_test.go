@@ -14,7 +14,7 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	time.Local = time.UTC
 	defer func() { time.Local = old }()
 	at := time.Date(2026, 10, 20, 9, 31, 0, 0, protocol.Location())
-	data, err := WriteMinute5("sz000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 1, Amount: 1000}})
+	data, err := WriteMinute5("sz.000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 1, Amount: 1000}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	local, err := ReadMinute5(dir, "sz000001")
+	local, err := ReadMinute5(dir, "sz.000001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	day, err := WriteDay("sz000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 1}})
+	day, err := WriteDay("sz.000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	if err := os.WriteFile(dayfile, day, 0600); err != nil {
 		t.Fatal(err)
 	}
-	daily, err := ReadDay(dir, "sz000001")
+	daily, err := ReadDay(dir, "sz.000001")
 	if err != nil {
 		t.Fatal(err)
 	}

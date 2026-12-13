@@ -45,7 +45,7 @@ type Quote struct {
 }
 
 func (q *Quote) String() string {
-	return fmt.Sprintf(`%s%s
+	return fmt.Sprintf(`%s.%s
 %s
 现量：%s,  内盘：%s, 外盘：%s
 %s%s

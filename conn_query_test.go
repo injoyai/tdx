@@ -97,9 +97,9 @@ func TestCodeListsAndReports(t *testing.T) {
 		get  func() ([]string, error)
 		want []string
 	}{
-		{"stocks", c.GetStockCodeAll, []string{"sh600000", "sz000001", "bj920001"}},
-		{"etfs", c.GetETFCodeAll, []string{"sh510300", "sz159001"}},
-		{"indexes", c.GetIndexCodeAll, []string{"bj899050", "bj899601", "sh000001", "sh880001", "sz399001"}},
+		{"stocks", c.GetStockCodeAll, []string{"sh.600000", "sz.000001", "bj.920001"}},
+		{"etfs", c.GetETFCodeAll, []string{"sh.510300", "sz.159001"}},
+		{"indexes", c.GetIndexCodeAll, []string{"bj.899050", "bj.899601", "sh.000001", "sh.880001", "sz.399001"}},
 	} {
 		got, err := tc.get()
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
@@ -148,7 +148,7 @@ func TestCodeListsAndReports(t *testing.T) {
 
 func TestProtocolClientQueries(t *testing.T) {
 	for _, extended := range []bool{false, true} {
-		name, code, wrong := "standard", "sz000001", "00700.31"
+		name, code, wrong := "standard", "sz.000001", "hk/stock.00700"
 		if extended {
 			name, code, wrong = "extended", wrong, code
 		}
@@ -220,7 +220,7 @@ func TestProtocolClientQueries(t *testing.T) {
 				}
 			}
 			if extended {
-				if _, err := api.GetFinanceInfo("sz000001"); err == nil {
+				if _, err := api.GetFinanceInfo("sz.000001"); err == nil {
 					t.Fatal("extended client accepted finance")
 				}
 				if _, err := api.GetReportFile("a"); err == nil {
@@ -485,7 +485,7 @@ func TestBlockDownloadIntegrity(t *testing.T) {
 
 func TestClientUnifiedQueries(t *testing.T) {
 	for _, extended := range []bool{false, true} {
-		name, code, wrong := "standard", "sz000001", "00700.31"
+		name, code, wrong := "standard", "sz.000001", "hk/stock.00700"
 		if extended {
 			name, code, wrong = "extended", wrong, code
 		}

@@ -19,47 +19,42 @@ func TestMarketPrefixForms(t *testing.T) {
 		market protocol.MarketID
 		code   string
 	}{
-		{[]string{"sh600000", "sh.600000", "SH.600000"}, protocol.MarketSH, "sh600000"},
-		{[]string{"sz000001", "Sz.000001"}, protocol.MarketSZ, "sz000001"},
-		{[]string{"000001.SZ", "000001.sz"}, protocol.MarketSZ, "sz000001"},
-		{[]string{"上海600000", "600000.SH"}, protocol.MarketSH, "sh600000"},
-		{[]string{"bj920001", "BJ.920001"}, protocol.MarketBJ, "bj920001"},
-		{[]string{"sh000001", "SH.000001"}, protocol.MarketSH, "sh000001"},
-		{[]string{"sz399001", "sz.399001"}, protocol.MarketSZ, "sz399001"},
-		{[]string{"bj899050", "bj.899050"}, protocol.MarketBJ, "bj899050"},
-		{[]string{"sh510300", "sh.510300"}, protocol.MarketSH, "sh510300"},
-		{[]string{"sh110075", "sh.110075"}, protocol.MarketSH, "sh110075"},
-		{[]string{"sz123126", "sz.123126"}, protocol.MarketSZ, "sz123126"},
-		{[]string{"sh019001"}, protocol.MarketSH, "sh019001"},
-		{[]string{"sh880001", "sh.880001"}, protocol.MarketSH, "sh880001"},
-		{[]string{"hk00700", "HK00700", "hk.00700", "HK.00700"}, protocol.MarketHK, "00700"},
-		{[]string{"hk02800", "02800", "02800.HK", "hk/fund.02800"}, protocol.MarketHKFund, "02800"},
+		{[]string{"sh.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
+		{[]string{"sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
+		{[]string{"bj.920001", "bj/stock.920001"}, protocol.MarketBJ, "bj920001"},
+		{[]string{"sh.000001", "sh/index.000001"}, protocol.MarketSH, "sh000001"},
+		{[]string{"sz.399001", "sz/index.399001"}, protocol.MarketSZ, "sz399001"},
+		{[]string{"bj.899050", "bj/index.899050"}, protocol.MarketBJ, "bj899050"},
+		{[]string{"sh.510300", "sh/fund.510300"}, protocol.MarketSH, "sh510300"},
+		{[]string{"sh.110075", "sh/bond.110075"}, protocol.MarketSH, "sh110075"},
+		{[]string{"sz.123126", "sz/bond.123126"}, protocol.MarketSZ, "sz123126"},
+		{[]string{"sh.019001"}, protocol.MarketSH, "sh019001"},
+		{[]string{"sh.880001", "sh/block.880001"}, protocol.MarketSH, "sh880001"},
+		{[]string{"hk.00700", "hk/stock.00700"}, protocol.MarketHK, "00700"},
+		{[]string{"hk.02800", "hk/fund.02800"}, protocol.MarketHKFund, "02800"},
 		{[]string{"hk.00823", "hk/fund.00823"}, protocol.MarketHKFund, "00823"},
-		{[]string{"hkHSI", "hk.HSI", "HK.HSI", "Hk.hsi", " hk.HSI "}, protocol.MarketHKIndex, "HSI"},
-		{[]string{"hkCES120", "HK.CES120"}, protocol.MarketHKIndex, "CES120"},
-		{[]string{"hk.HZ5021", "hkHZ5021"}, protocol.MarketHKIndex, "HZ5021"},
-		{[]string{"us.AAPL", "US.AAPL", "Us.aapl"}, protocol.MarketUS, "AAPL"},
-		{[]string{"WIX.US", "us.WIX"}, protocol.MarketUS, "WIX"},
-		{[]string{"USB.Us", "us.USB"}, protocol.MarketUS, "USB"},
-		{[]string{"us.BRK.B", "US.BRK.B", "brk.b.US"}, protocol.MarketUS, "BRK.B"},
-		{[]string{"us/stock.AAC+", "aac+.US"}, protocol.MarketUS, "AAC+"},
+		{[]string{"hk.HSI", "hk/index.HSI", "hk.hsi", " hk.HSI "}, protocol.MarketHKIndex, "HSI"},
+		{[]string{"hk.CES120"}, protocol.MarketHKIndex, "CES120"},
+		{[]string{"hk.HZ5021"}, protocol.MarketHKIndex, "HZ5021"},
+		{[]string{"us.AAPL", "us/stock.AAPL", "us.aapl"}, protocol.MarketUS, "AAPL"},
+		{[]string{"us.WIX"}, protocol.MarketUS, "WIX"},
+		{[]string{"us.USB"}, protocol.MarketUS, "USB"},
+		{[]string{"us.BRK.B", "us.brk.b"}, protocol.MarketUS, "BRK.B"},
+		{[]string{"us/stock.AAC+", "us.aac+"}, protocol.MarketUS, "AAC+"},
 		{[]string{"us/stock.DCOM-", "us.dcom-"}, protocol.MarketUS, "DCOM-"},
-		{[]string{"us.ABC1", "US.abc1"}, protocol.MarketUS, "ABC1"},
-		{[]string{"cff.IF2609", "CFF.IF2609", "IF2609.CFF"}, protocol.MarketCFF, "IF2609"},
-		{[]string{"czc.SR2609", "CZC.SR2609"}, protocol.MarketCZC, "SR2609"},
-		{[]string{"dce.A2609", "DCE.A2609"}, protocol.MarketDCE, "A2609"},
-		{[]string{"shf.cu2609", "SHF.cu2609"}, protocol.MarketSHF, "cu2609"},
-		{[]string{"gfe.LC2609", "GFE.LC2609"}, protocol.MarketGFE, "LC2609"},
-		{[]string{"qhz.T001", "QHZ.T001"}, protocol.MarketQHZ, "T001"},
-		{[]string{"qhz.IMCI", "IMCI.QHZ"}, protocol.MarketQHZ, "IMCI"},
-		{[]string{"csi.000300", "000300.CsI", "000300.62"}, protocol.MarketCSI, "000300"},
-		{[]string{"csi.H30533", "h30533.CSI"}, protocol.MarketCSI, "H30533"},
-		{[]string{"csi.932000CN", "932000cn.62"}, protocol.MarketCSI, "932000CN"},
+		{[]string{"us.ABC1"}, protocol.MarketUS, "ABC1"},
+		{[]string{"cff.IF2609"}, protocol.MarketCFF, "IF2609"},
+		{[]string{"czc.SR2609"}, protocol.MarketCZC, "SR2609"},
+		{[]string{"dce.A2609"}, protocol.MarketDCE, "A2609"},
+		{[]string{"shf.cu2609"}, protocol.MarketSHF, "cu2609"},
+		{[]string{"gfe.LC2609"}, protocol.MarketGFE, "LC2609"},
+		{[]string{"qhz.T001"}, protocol.MarketQHZ, "T001"},
+		{[]string{"qhz.IMCI"}, protocol.MarketQHZ, "IMCI"},
+		{[]string{"csi.000300"}, protocol.MarketCSI, "000300"},
+		{[]string{"csi.H30533"}, protocol.MarketCSI, "H30533"},
+		{[]string{"csi.932000CN"}, protocol.MarketCSI, "932000CN"},
 		{[]string{"wi.A_IXIC", "global/index.a_ixic"}, protocol.MarketInternationalIndex, "A_IXIC"},
-		{[]string{"HK/STOCK.00700"}, protocol.MarketHK, "00700"},
-		{[]string{"HK/INDEX.HSI"}, protocol.MarketHKIndex, "HSI"},
-		{[]string{"US/STOCK.AAPL"}, protocol.MarketUS, "AAPL"},
-		{[]string{"TeSt.one"}, "test", "one"},
+		{[]string{"test.one"}, "test", "one"},
 	} {
 		for _, input := range tt.inputs {
 			t.Run(input, func(t *testing.T) {
@@ -74,7 +69,7 @@ func TestMarketPrefixForms(t *testing.T) {
 }
 
 func TestBuiltinParsersAgree(t *testing.T) {
-	for _, s := range []string{"000001.SZ", "BRK.B.US", "hkHSI", "上海600000", "sh.600000", "us.BRK.B", "cff.IF2609", "899050", "hk.CES120"} {
+	for _, s := range []string{"sz/stock.000001", "us/stock.BRK.B", "hk/index.HSI", "sh/stock.600000", "sh.600000", "us.BRK.B", "cff.IF2609", "bj.899050", "hk.CES120"} {
 		i, err := protocol.ParseInstrument(s)
 		if err != nil {
 			t.Fatal(s, err)
@@ -100,6 +95,8 @@ func TestBuiltinParsersAgree(t *testing.T) {
 func TestParseCodeRequiresMarketDot(t *testing.T) {
 	registerMockOnce.Do(func() { Register(&mockUnit{name: "test"}) })
 	for _, input := range []string{
+		"sh600000", "SH.600000", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "HK/INDEX.HSI", "Aa12.TESTEX", "TEST.one",
+		"sh/index.600000", "sh/stock.000001", "sz/block.880001", "bj/fund.920001", "sh/other.019001",
 		"ANT", "SHOP", "BRK.B", "usANT", "usBRK.B", "us/stockAAPL",
 		"cffIF2609", "cff/IF2609", "CSI000300", "WIA_IXIC", "hk/indexHSI", "TESTone", "test/one",
 	} {
@@ -150,11 +147,12 @@ func TestMarketRegistryIsCaseInsensitive(t *testing.T) {
 	if got, ok := Get(strings.ToLower(name)); !ok || got != u {
 		t.Fatal("市场查找区分了大小写")
 	}
-	for _, input := range []string{"casemarket.one", "CASEMARKET.one"} {
-		got, err := ParseCode(input)
-		if err != nil || got.Market != protocol.MarketID(name) || got.Code != "one" {
-			t.Fatal("自定义市场未保留注册名称", got, err)
-		}
+	if _, err := ParseCode("CASEMARKET.one"); err == nil {
+		t.Fatal("accepted upper-case market in query")
+	}
+	got, err := ParseCode("casemarket.one")
+	if err != nil || got.Market != protocol.MarketID(name) || got.Code != "one" || got.Key() != "casemarket.one" {
+		t.Fatal("自定义市场未保留注册名称", got, err)
 	}
 	defer func() {
 		if recover() == nil {
@@ -185,7 +183,7 @@ func TestLongerBuiltinMarketPrefixWins(t *testing.T) {
 		delete(registry.units, u.name)
 		registry.Unlock()
 	})
-	got, err := ParseCode("SH.600000")
+	got, err := ParseCode("sh.600000")
 	if err != nil || got.Market != protocol.MarketSH || got.Code != "sh600000" {
 		t.Fatal("built-in market lost to a shorter custom prefix", got, err)
 	}
@@ -198,8 +196,8 @@ func TestMarketPrefixWithUSAndHongKongSymbols(t *testing.T) {
 			t.Fatal("误拆美股代码", input, code, err)
 		}
 	}
-	if code, err := ParseCode("HKL"); err != nil || code.Market != protocol.MarketHKIndex || code.Code != "HKL" {
-		t.Fatal("误拆裸港股指数", code, err)
+	if code, err := ParseCode("hk.HKL"); err != nil || code.Market != protocol.MarketHKIndex || code.Code != "HKL" {
+		t.Fatal("误拆港股指数", code, err)
 	}
 	for _, input := range []string{"hk.", "us.", "sh.", "sh.HSI", "hk..HSI", "hk.0070", "us..AAPL", "cff.", "hk/index."} {
 		if _, err := ParseCode(input); err == nil {
@@ -221,7 +219,7 @@ func TestBuiltinCodesUseProtocolValidation(t *testing.T) {
 			}
 		})
 	}
-	got, err := ParseCode("SH.600000")
+	got, err := ParseCode("sh.600000")
 	if err != nil || got.Market != protocol.MarketSH {
 		t.Fatal("market code was not normalized", got, err)
 	}
@@ -275,11 +273,47 @@ func TestSharedHongKongCodeRequiresMarketEvidence(t *testing.T) {
 	if c, err := ParseCodeWithSnapshot("hk.00823", duplicated); err == nil || !strings.Contains(err.Error(), "31 和 49") {
 		t.Fatal(c, err)
 	}
-	explicit, err := ParseCode("02800.31")
+	explicit, err := ParseCode("hk/stock.02800")
 	if err != nil || explicit.Market != protocol.MarketHK {
 		t.Fatal(explicit, err)
 	}
 	if _, err := explicit.Instrument(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestKindKeysShareWireAndStorage(t *testing.T) {
+	for _, tc := range []struct {
+		full, short string
+		ex          protocol.Exchange
+	}{
+		{"sh/stock.600000", "sh.600000", protocol.ExchangeSH},
+		{"sh/index.000001", "sh.000001", protocol.ExchangeSH},
+		{"sh/fund.510300", "sh.510300", protocol.ExchangeSH},
+		{"sh/bond.113052", "sh.113052", protocol.ExchangeSH},
+		{"sh/block.880741", "sh.880741", protocol.ExchangeSH},
+		{"sz/stock.000001", "sz.000001", protocol.ExchangeSZ},
+		{"bj/index.899050", "bj.899050", protocol.ExchangeBJ},
+	} {
+		key, body, _ := strings.Cut(tc.full, ".")
+		id := protocol.MarketID(key)
+		if ex, ok := id.Exchange(); !ok || ex != tc.ex {
+			t.Fatal(key, ex)
+		}
+		if _, ok := Get(key); ok {
+			t.Fatalf("%s created a second pull unit", key)
+		}
+		i, err := id.ParseInstrument(body)
+		if err != nil || i.QueryCode() != tc.short || i.CodeKey() != tc.full {
+			t.Fatal(key, i, err)
+		}
+		full, err := ParseCode(tc.full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		short, err := ParseCode(tc.short)
+		if err != nil || full != short || full.Code != i.StorageCode() {
+			t.Fatal(full, short, err)
+		}
 	}
 }

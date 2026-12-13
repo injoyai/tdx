@@ -18,24 +18,24 @@
 
 ```sh
 # 跨市场查询与批量报价
-go run ./examples/GetKline -code hk00700 -count 5
+go run ./examples/GetKline -code hk.00700 -count 5
 go run ./examples/GetKline -code us.AAPL -count 5
-go run ./examples/GetQuote sz000001 sh600000
+go run ./examples/GetQuote sz.000001 sh.600000
 
 # 北交所完整代码；沪深北股票代码
 go run ./examples/GetCodeAll -exchange 2 -all
 go run ./examples/GetCodeAll -stocks
 
 # 指数日线；最近 20 根 1 分钟线；向前查询到指定日期
-go run ./examples/GetKline -code sh000001
+go run ./examples/GetKline -code sh.000001
 go run ./examples/GetKline -type 7 -count 20
 go run ./examples/GetKline -until 20261001
 
 # 标准股票复权
-go run ./examples/GetQFQKline -code sh600519
+go run ./examples/GetQFQKline -code sh.600519
 
 # 指定证券，只拉日线并写入 ./output/pull/
-go run ./examples/pull -minute=false sz000001 sh000001
+go run ./examples/pull -minute=false sz.000001 sh.000001
 
 # 查看参数，不连接服务器
 go run ./examples/GetKline -h

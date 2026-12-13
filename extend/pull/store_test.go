@@ -20,7 +20,7 @@ func testService(t *testing.T) *Service {
 	registerMockOnce.Do(func() { Register(&mockUnit{name: "test"}) })
 	s, err := New(&Config{
 		Store:      testStore(dir),
-		Codes:      []string{"test.sh600000"},
+		Codes:      []string{"test.sh.600000"},
 		RetryDelay: time.Millisecond,
 	})
 	if err != nil {
@@ -54,34 +54,19 @@ func TestParseCode(t *testing.T) {
 		market protocol.MarketID
 		code   string
 	}{
-		// 沪深：带前缀
-		{"sh600000", protocol.MarketSH, "sh600000"},
-		{"sz000001", protocol.MarketSZ, "sz000001"},
-		{"sz300750", protocol.MarketSZ, "sz300750"},
-		{"bj920001", protocol.MarketBJ, "bj920001"},
-		{"SH600000", protocol.MarketSH, "sh600000"}, // 大小写归一
-		// 沪深：6 位裸数字（自动补前缀）
-		{"600000", protocol.MarketSH, "sh600000"},
-		{"000001", protocol.MarketSZ, "sz000001"},
-		{"300750", protocol.MarketSZ, "sz300750"},
-		{"920001", protocol.MarketBJ, "bj920001"},
-		// ETF/LOF
-		{"sh510300", protocol.MarketSH, "sh510300"},
-		{"sz159915", protocol.MarketSZ, "sz159915"},
-		{"510300", protocol.MarketSH, "sh510300"},
-		// 指数/板块
-		{"sh000001", protocol.MarketSH, "sh000001"},
-		{"sz399001", protocol.MarketSZ, "sz399001"},
-		{"399001", protocol.MarketSZ, "sz399001"},
-		{"sh880001", protocol.MarketSH, "sh880001"},
-		{"880001", protocol.MarketSH, "sh880001"},
-		{"899050", protocol.MarketBJ, "bj899050"}, // 北交所指数，补不上交易所前缀，特判
-		// 港股
-		{"HK00700", protocol.MarketHK, "00700"},
-		{"00700", protocol.MarketHK, "00700"},
-		// 港股指数（白名单）
-		{"HSI", protocol.MarketHKIndex, "HSI"},
-		{"VHSI", protocol.MarketHKIndex, "VHSI"},
+		{"sh.600000", protocol.MarketSH, "sh600000"},
+		{"sz.000001", protocol.MarketSZ, "sz000001"},
+		{"sz/stock.300750", protocol.MarketSZ, "sz300750"},
+		{"bj/stock.920001", protocol.MarketBJ, "bj920001"},
+		{"sh/fund.510300", protocol.MarketSH, "sh510300"},
+		{"sz/fund.159915", protocol.MarketSZ, "sz159915"},
+		{"sh/index.000001", protocol.MarketSH, "sh000001"},
+		{"sz/index.399001", protocol.MarketSZ, "sz399001"},
+		{"sh/block.880001", protocol.MarketSH, "sh880001"},
+		{"bj/index.899050", protocol.MarketBJ, "bj899050"},
+		{"hk.00700", protocol.MarketHK, "00700"},
+		{"hk.HSI", protocol.MarketHKIndex, "HSI"},
+		{"hk.VHSI", protocol.MarketHKIndex, "VHSI"},
 		// 美股
 		{"us.AAPL", protocol.MarketUS, "AAPL"},
 		// 期货
@@ -89,7 +74,7 @@ func TestParseCode(t *testing.T) {
 		{"shf.cu2609", protocol.MarketSHF, "cu2609"},
 		// 完整键
 		{"hk/stock.00700", protocol.MarketHK, "00700"},
-		{"US.AAPL", protocol.MarketUS, "AAPL"},
+		{"us/stock.AAPL", protocol.MarketUS, "AAPL"},
 		{"hk/index.HSI", protocol.MarketHKIndex, "HSI"},
 		{"hk/index.CES120", protocol.MarketHKIndex, "CES120"},
 	}

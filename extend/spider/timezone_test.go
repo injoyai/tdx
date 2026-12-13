@@ -32,7 +32,7 @@ func TestTHSUsesExchangeTimezone(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(valid)), Header: make(http.Header)}, nil
 	})}
 	raw := &protocol.Kline{Time: time.Date(2026, 1, 5, 0, 0, 0, 0, protocol.Location()), Close: 10.03, Amount: 987654.321}
-	full, err := GetTHSDayKlineFull("sz000001", &timezoneDailyClient{k: raw})
+	full, err := GetTHSDayKlineFull("sz.000001", &timezoneDailyClient{k: raw})
 	if err != nil {
 		t.Fatal(err)
 	}

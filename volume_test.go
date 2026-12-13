@@ -47,20 +47,20 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 		}
 		return data
 	})
-	for _, code := range []string{"sz000001", "sh000001", "hk00700", "us.AAPL", "cff.IF2609"} {
+	for _, code := range []string{"sz.000001", "sh.000001", "hk.00700", "us.AAPL", "cff.IF2609"} {
 		quotes, err := c.GetQuote(code)
 		if err != nil {
 			t.Fatal(code, err)
 		}
 		q := quotes[0]
 		scale := int64(1)
-		if code == "sz000001" || code == "sh000001" {
+		if code == "sz.000001" || code == "sh.000001" {
 			scale = 100
 		}
 		if q.Volume != 2*scale {
 			t.Fatal(code, q)
 		}
-		if code == "sh000001" || code == "us.AAPL" {
+		if code == "sh.000001" || code == "us.AAPL" {
 			if q.Bid != ([5]float64{}) || q.Ask != ([5]float64{}) ||
 				q.BidVolume != ([5]int64{}) || q.AskVolume != ([5]int64{}) {
 				t.Fatal("无五档品种返回了盘口", code, q)
@@ -213,7 +213,7 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 }
 
 func TestDomesticDefaultVolume(t *testing.T) {
-	for _, code := range []string{"sh019001", "sz131810", "sh000001"} {
+	for _, code := range []string{"sh.019001", "sz.131810", "sh.000001"} {
 		i, info, err := instrumentInfo(code)
 		if err != nil {
 			t.Fatal(err)
@@ -258,7 +258,7 @@ func TestConvertibleBondUnits(t *testing.T) {
 		}
 		return testStandardBar(false)
 	}, nil)
-	for _, code := range []string{"sh113052", "sz123243"} {
+	for _, code := range []string{"sh.113052", "sz.123243"} {
 		q, err := c.GetQuote(code)
 		if err != nil || len(q) != 1 || q[0].Price != 0.1 || q[0].Volume != 20 || q[0].BidVolume[0] != 30 || q[0].AskVolume[0] != 40 {
 			t.Fatal(code, q, err)
@@ -299,12 +299,12 @@ func TestIndexKlineVolumeScaleByPeriod(t *testing.T) {
 		day      int64
 		intraday int64
 	}{
-		{"sh000001", 100, 0},
-		{"sh000012", 100, 0},
-		{"sz399001", 100, 0},
-		{"bj899050", 100, 0},
-		{"sh880001", 1, 1},
-		{"sh881001", 1, 1},
+		{"sh.000001", 100, 0},
+		{"sh.000012", 100, 0},
+		{"sz.399001", 100, 0},
+		{"bj.899050", 100, 0},
+		{"sh.880001", 1, 1},
+		{"sh.881001", 1, 1},
 		{"hk.HSI", 0, 0},
 		{"hk.CES120", 0, 0},
 	} {
@@ -342,7 +342,7 @@ func TestStandardIndexTickAmount(t *testing.T) {
 		}
 		return testStandardBar(true)
 	}, nil)
-	for _, code := range []string{"sh000001", "sz399001", "bj899050"} {
+	for _, code := range []string{"sh.000001", "sz.399001", "bj.899050"} {
 		for _, historical := range []bool{false, true} {
 			var minute *MinuteResp
 			var trade *TradeResp
@@ -391,7 +391,7 @@ func TestCapturedStandardIndexDayVolume(t *testing.T) {
 		}
 		return data
 	}, nil)
-	r, err := c.GetKlineDay("sz399001", 0, 3)
+	r, err := c.GetKlineDay("sz.399001", 0, 3)
 	if err != nil || r.Count != 3 {
 		t.Fatal(r, err)
 	}
@@ -417,10 +417,10 @@ func TestStandardIndexIntradayVolumeUnavailable(t *testing.T) {
 		code string
 		want int64
 	}{
-		{"sh000001", 0},
-		{"sz399001", 0},
-		{"bj899050", 0},
-		{"sh880001", 100},
+		{"sh.000001", 0},
+		{"sz.399001", 0},
+		{"bj.899050", 0},
+		{"sh.880001", 100},
 	} {
 		for _, category := range []uint8{protocol.TypeKlineMinute, protocol.TypeKlineMinute2,
 			protocol.TypeKline5Minute, protocol.TypeKline15Minute, protocol.TypeKline30Minute, protocol.TypeKline60Minute} {
@@ -453,7 +453,7 @@ func TestDomesticDefaultKlines(t *testing.T) {
 	for _, tc := range []struct {
 		code                    string
 		minuteVolume, minuteRaw int64
-	}{{"sh019001", 100, 1}, {"sz131810", 100, 1}} {
+	}{{"sh.019001", 100, 1}, {"sz.131810", 100, 1}} {
 		code := tc.code
 		day, err := c.GetKlineDay(code, 0, 1)
 		if err != nil || day.Count != 1 || day.List[0].Volume != 10000 || day.List[0].Standard.Volume != 100 {

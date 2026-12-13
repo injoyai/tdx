@@ -153,7 +153,7 @@ func (s *Service) FetchGbbq(ctx context.Context, inputs []string) (model.GbbqSna
 func (s *Service) FetchWorkdays(ctx context.Context) (model.WorkdaySnapshot, error) {
 	out := model.WorkdaySnapshot{Market: protocol.MarketSH, Source: "tdx:sh000001", FetchedAt: time.Now().UTC()}
 	var response *tdx.KlineResp
-	err := s.metadataCall(ctx, func(c tdx.Client) error { var err error; response, err = c.GetKlineDayAll("sh000001"); return err })
+	err := s.metadataCall(ctx, func(c tdx.Client) error { var err error; response, err = c.GetKlineDayAll("sh.000001"); return err })
 	if err != nil {
 		return model.WorkdaySnapshot{}, err
 	}

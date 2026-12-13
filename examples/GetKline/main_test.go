@@ -19,7 +19,7 @@ type fakeClient struct {
 
 func (c *fakeClient) check(method string, category uint8, code string) {
 	c.t.Helper()
-	if method != c.method || category != protocol.TypeKlineYear || code != "sh000001" {
+	if method != c.method || category != protocol.TypeKlineYear || code != "sh.000001" {
 		c.t.Fatalf("错误调用: %s %d %s", method, category, code)
 	}
 }
@@ -52,7 +52,7 @@ func TestQuery(t *testing.T) {
 			if method == "until" {
 				c.before = time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local)
 			}
-			_, err := query(c, protocol.TypeKlineYear, "sh000001", 7, 20, method == "all", c.before)
+			_, err := query(c, protocol.TypeKlineYear, "sh.000001", 7, 20, method == "all", c.before)
 			if !errors.Is(err, want) {
 				t.Fatalf("源错误丢失: %v", err)
 			}

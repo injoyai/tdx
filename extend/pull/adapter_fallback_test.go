@@ -122,7 +122,7 @@ func TestTradesToMinutesTimeAndValues(t *testing.T) {
 
 func TestTradesToMinutesMatchesEncodedDailyVolume(t *testing.T) {
 	const actualLots = int64(38_800_681)
-	code := "sh510300"
+	code := "sh.510300"
 	wire := protocol.Bytes(uint16(1))
 	wire = append(wire, protocol.Bytes(uint32(20251204))...)
 	wire = append(wire, 0, 0, 0, 0)
@@ -183,7 +183,7 @@ func TestTradesToMinutesMatchesEncodedDailyVolume(t *testing.T) {
 }
 
 func TestMinuteFallbackDoesNotCountAfterCloseSharesAsIntraday(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20251209", Codes: []string{"sh600519"}})
+	s := minuteTestService(t, Config{StartAt: "20251209", Codes: []string{"sh.600519"}})
 	code := model.Code{Market: protocol.MarketSH, Code: "sh600519"}
 	day := s.Start()
 	fallback := &minuteFallback{
@@ -210,7 +210,7 @@ func TestMinuteFallbackDoesNotCountAfterCloseSharesAsIntraday(t *testing.T) {
 }
 
 func TestMinuteFallbackRejectsMismatchedMergedDay(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz000001"}, TradeFallback: true})
+	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, TradeFallback: true})
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	now := time.Date(2026, 1, 6, 16, 0, 0, 0, protocol.Location())
@@ -280,7 +280,7 @@ func TestMinuteFallbackRechecksLegacyCoverage(t *testing.T) {
 
 func testMinuteFallbackRechecksLegacyCoverage(t *testing.T, old *model.MinuteCoverage) {
 	t.Helper()
-	s := minuteTestService(t, Config{StartAt: "20251209", Codes: []string{"sz000001"}, TradeFallback: true})
+	s := minuteTestService(t, Config{StartAt: "20251209", Codes: []string{"sz.000001"}, TradeFallback: true})
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	incomplete := protocol.Trades{{Time: day.Add(10 * time.Hour), Price: 10, Volume: 8}}
@@ -367,7 +367,7 @@ func testMinuteFallbackRechecksLegacyCoverage(t *testing.T, old *model.MinuteCov
 }
 
 func TestMinuteFallbackResumesWithWholeDayVolumeCheck(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh600519"}, TradeFallback: true})
+	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh.600519"}, TradeFallback: true})
 	code := model.Code{Market: protocol.MarketSH, Code: "sh600519"}
 	day := s.Start()
 	bars, err := tradesToMinutes(day, fallbackTrades(day), 1000, protocol.StandardRules(protocol.SecurityStock))
@@ -438,7 +438,7 @@ func TestMinuteFallbackResumesWithWholeDayVolumeCheck(t *testing.T) {
 }
 
 func TestMinuteFallbackCompletesPartialNativeBoundary(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh600519"}, TradeFallback: true})
+	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh.600519"}, TradeFallback: true})
 	code := model.Code{Market: protocol.MarketSH, Code: "sh600519"}
 	day := s.Start()
 	native := &model.KlineMinute{Time: "2026-01-05 13:01", Close: 13, Volume: 400}
@@ -483,7 +483,7 @@ func TestMinuteFallbackCompletesPartialNativeBoundary(t *testing.T) {
 }
 
 func TestMinuteFallbackRevalidatesNativeVolumeChanges(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh600519"}, TradeFallback: true})
+	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh.600519"}, TradeFallback: true})
 	code := model.Code{Market: protocol.MarketSH, Code: "sh600519"}
 	day := s.Start()
 	dailyVolume := int64(1000)
@@ -535,7 +535,7 @@ func TestMinuteFallbackRevalidatesNativeVolumeChanges(t *testing.T) {
 }
 
 func TestMinuteFallbackRecoveryAndCoverage(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz000001"}})
+	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}})
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	day2 := day.AddDate(0, 0, 1)
@@ -617,7 +617,7 @@ func TestMinuteFallbackRecoveryAndCoverage(t *testing.T) {
 }
 
 func TestMinuteFallbackEmptyAndNativeFailure(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sz000001"}})
+	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sz.000001"}})
 	c := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	now := s.Start().AddDate(0, 0, 2).Add(16 * time.Hour)
 	calls := 0
@@ -658,7 +658,7 @@ func TestMinuteFallbackEmptyAndNativeFailure(t *testing.T) {
 }
 
 func TestMinuteFallbackYearRollover(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20251230", Codes: []string{"sz000001"}})
+	s := minuteTestService(t, Config{StartAt: "20251230", Codes: []string{"sz.000001"}})
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	now := day.AddDate(0, 0, 4).Add(16 * time.Hour)
@@ -702,7 +702,7 @@ func TestMinuteFallbackYearRollover(t *testing.T) {
 }
 
 func TestMinuteFallbackReusesCheckedDays(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20251230", Codes: []string{"sh600519"}})
+	s := minuteTestService(t, Config{StartAt: "20251230", Codes: []string{"sh.600519"}})
 	code := model.Code{Market: protocol.MarketSH, Code: "sh600519"}
 	day := s.Start()
 	next := day.AddDate(0, 0, 1)
@@ -752,7 +752,7 @@ func TestMinuteFallbackReusesCheckedDays(t *testing.T) {
 }
 
 func TestMinuteFallbackDisabledAfterPartialYear(t *testing.T) {
-	cfg := &Config{Store: minuteTestStore(t), StartAt: "20251230", Codes: []string{"sz000001"}, TradeFallback: true}
+	cfg := &Config{Store: minuteTestStore(t), StartAt: "20251230", Codes: []string{"sz.000001"}, TradeFallback: true}
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -760,8 +760,8 @@ func TestMinuteFallbackDisabledAfterPartialYear(t *testing.T) {
 	defer s.Close()
 	// Service 必须使用构造时的配置快照。
 	cfg.TradeFallback = false
-	cfg.Codes[0] = "sh000001"
-	if got := s.Config(); !got.TradeFallback || got.Codes[0] != "sz000001" {
+	cfg.Codes[0] = "sh.000001"
+	if got := s.Config(); !got.TradeFallback || got.Codes[0] != "sz.000001" {
 		t.Fatal("Service 配置被调用方修改", got)
 	}
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
@@ -790,7 +790,7 @@ func TestMinuteFallbackDisabledAfterPartialYear(t *testing.T) {
 }
 
 func TestMinuteFallbackIgnoresEmptyNativeScanCache(t *testing.T) {
-	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz000001"}, TradeFallback: true})
+	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, TradeFallback: true})
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	now := time.Date(2026, 1, 6, 16, 0, 0, 0, protocol.Location())

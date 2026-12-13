@@ -17,7 +17,7 @@ func TestWriteDayFloatPrices(t *testing.T) {
 		Time: time.Date(2026, 7, 8, 0, 0, 0, 0, protocol.Location()),
 		Open: 0.29, High: 10.056, Low: 0.01, Close: 10.05, Amount: 123.125, Volume: 2,
 	}
-	b, err := WriteDay("sz000001", protocol.Klines{k})
+	b, err := WriteDay("sz.000001", protocol.Klines{k})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,14 +35,14 @@ func TestWritersRejectUnrepresentablePrices(t *testing.T) {
 	for _, write := range []func(string, protocol.Klines) ([]byte, error){WriteDay, WriteMinute1, WriteMinute5} {
 		for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), math.MaxFloat64} {
 			for _, k := range (protocol.Klines{{Close: bad}, {Amount: bad}}) {
-				if b, err := write("sz000001", protocol.Klines{k}); err == nil || b != nil {
+				if b, err := write("sz.000001", protocol.Klines{k}); err == nil || b != nil {
 					t.Fatal("accepted invalid float", bad, err)
 				}
 			}
 		}
 	}
 	for _, bad := range []float64{-1, float64(math.MaxUint32)/100 + 0.01} {
-		if _, err := WriteDay("sz000001", protocol.Klines{{Close: bad}}); err == nil {
+		if _, err := WriteDay("sz.000001", protocol.Klines{{Close: bad}}); err == nil {
 			t.Fatal("accepted out-of-range integer price", bad)
 		}
 	}
@@ -50,7 +50,11 @@ func TestWritersRejectUnrepresentablePrices(t *testing.T) {
 
 func writeLocalFixture(t *testing.T, dir, code, sub, ext string, data []byte) {
 	t.Helper()
-	filename := filepath.Join(dir, "vipdoc", code[:2], sub, code+ext)
+	i, err := protocol.ParseInstrument(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(dir, "vipdoc", i.Exchange.String(), sub, i.StorageCode()+ext)
 	if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +64,7 @@ func writeLocalFixture(t *testing.T, dir, code, sub, ext string, data []byte) {
 }
 
 func TestReadDay(t *testing.T) {
-	for _, code := range []string{"sz000001", "bj920000", "sh000001"} {
+	for _, code := range []string{"sz.000001", "bj.920000", "sh.000001"} {
 		t.Run(code, func(t *testing.T) {
 			dir := t.TempDir()
 			data := make([]byte, 32)
@@ -70,7 +74,7 @@ func TestReadDay(t *testing.T) {
 			}
 			binary.LittleEndian.PutUint32(data[20:24], math.Float32bits(216000))
 			volume := uint32(20000)
-			if code == "sh000001" {
+			if code == "sh.000001" {
 				volume = 200
 			}
 			binary.LittleEndian.PutUint32(data[24:28], volume)
@@ -93,7 +97,7 @@ func TestReadDay(t *testing.T) {
 }
 
 func TestReadMinute(t *testing.T) {
-	for _, code := range []string{"sz000001", "sh000001"} {
+	for _, code := range []string{"sz.000001", "sh.000001"} {
 		for _, period := range []int{1, 5} {
 			t.Run(code+"/"+strconv.Itoa(period), func(t *testing.T) {
 				dir := t.TempDir()
@@ -109,7 +113,7 @@ func TestReadMinute(t *testing.T) {
 				}
 				binary.LittleEndian.PutUint32(data[20:24], math.Float32bits(216000))
 				volume := uint32(20000)
-				if code == "sh000001" {
+				if code == "sh.000001" {
 					volume = 200
 				}
 				binary.LittleEndian.PutUint32(data[24:28], volume)
@@ -158,7 +162,7 @@ func TestWriteMinutePlaceholder(t *testing.T) {
 	}
 
 	// .lc1: 每个交易日补 1 条占位,共 2 个交易日 → 6 条记录(4数据+2占位)
-	bs1, err := WriteMinute1("sz000001", ks)
+	bs1, err := WriteMinute1("sz.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +186,7 @@ func TestWriteMinutePlaceholder(t *testing.T) {
 	}
 
 	// .lc5: 不补占位,共 4 条记录
-	bs5, err := WriteMinute5("sz000001", ks)
+	bs5, err := WriteMinute5("sz.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +210,7 @@ func TestWriteMinutePlaceholderDedup(t *testing.T) {
 		mk(14, 59, 0, 0), // 已含占位
 		mk(15, 0, 86100, 9990000),
 	}
-	bs1, err := WriteMinute1("sz000001", ks)
+	bs1, err := WriteMinute1("sz.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +226,7 @@ func TestWriteMinutePartialDay(t *testing.T) {
 		&protocol.Kline{Time: day.Add(9*time.Hour + 31*time.Minute), Close: 10, Volume: 1, Amount: 10},
 		&protocol.Kline{Time: day.Add(9*time.Hour + 32*time.Minute), Close: 10, Volume: 1, Amount: 10},
 	}
-	bs, err := WriteMinute1("sz000001", ks)
+	bs, err := WriteMinute1("sz.000001", ks)
 	if err != nil || len(bs) != 64 {
 		t.Fatal("partial day gained a tail placeholder", len(bs), err)
 	}
@@ -241,7 +245,7 @@ func TestWriteDayVolume(t *testing.T) {
 	}
 	ks := protocol.Klines{k}
 	// 股票
-	bs, err := WriteDay("sz000001", ks)
+	bs, err := WriteDay("sz.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +256,7 @@ func TestWriteDayVolume(t *testing.T) {
 		t.Fatalf("股票成交量 = %d, want 1380800(手×100)", v)
 	}
 	// 指数: 原样写手
-	bs2, err := WriteDay("sh000001", ks)
+	bs2, err := WriteDay("sh.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}

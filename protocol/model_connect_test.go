@@ -10,7 +10,7 @@ import (
 0c02000000011a001a003e05050000000000000002000030303030303101363030303038
 */
 func TestNewSecurityQuotes(t *testing.T) {
-	f, err := MQuote.Frame("sz000001", "sh600008")
+	f, err := MQuote.Frame("sz.000001", "sh.600008")
 	if err != nil {
 		t.Error(err)
 		return

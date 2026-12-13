@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -205,25 +206,41 @@ func (s *Metadata) ReplaceCodes(ctx context.Context, snapshot model.CodeSnapshot
 	})
 }
 
+// 股本事件及刷新时间沿用原库的沪深北紧凑键，外部快照与查询使用点分隔代码。
+func eventStorageCode(code string) string {
+	switch prefix, body, _ := strings.Cut(code, "."); prefix {
+	case "sh", "sz", "bj":
+		return prefix + body
+	}
+	return code
+}
+
 func (s *Metadata) LoadGbbq(ctx context.Context, codes []string) (model.GbbqSnapshot, error) {
 	out := model.GbbqSnapshot{Codes: append([]string(nil), codes...)}
 	if err := (model.GbbqSnapshot{Codes: codes, FetchedAt: time.Now()}).Validate(); err != nil {
 		return out, err
 	}
 	err := transactionContext(ctx, s.db, func(tx *xorm.Session) error {
+		display := make(map[string]string, len(codes))
+		stored := make([]string, len(codes))
+		for n, code := range codes {
+			stored[n] = eventStorageCode(code)
+			display[stored[n]] = code
+		}
 		// Limit IN lists as well as insert batches for older SQLite builds.
 		var keys []string
 		for start := 0; start < len(codes); start += 500 {
 			var rows []*model.Gbbq
-			if err := tx.Table("gbbq").In(s.column("Code"), codes[start:min(start+500, len(codes))]).Asc(s.column("Time")).Find(&rows); err != nil {
+			if err := tx.Table("gbbq").In(s.column("Code"), stored[start:min(start+500, len(stored))]).Asc(s.column("Time")).Find(&rows); err != nil {
 				return err
 			}
 			for _, row := range rows {
+				row.Code = display[row.Code]
 				row.Time = row.Time.In(protocol.Location())
 			}
 			out.Rows = append(out.Rows, rows...)
 		}
-		for _, code := range codes {
+		for _, code := range stored {
 			keys = append(keys, "gbbq:"+code)
 		}
 		var err error
@@ -243,11 +260,15 @@ func (s *Metadata) ReplaceGbbq(ctx context.Context, snapshot model.GbbqSnapshot)
 	if err := snapshot.Validate(); err != nil {
 		return err
 	}
+	codes := make([]string, len(snapshot.Codes))
+	for n, code := range snapshot.Codes {
+		codes[n] = eventStorageCode(code)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return transactionContext(ctx, s.db, func(tx *xorm.Session) error {
-		for start := 0; start < len(snapshot.Codes); start += 500 {
-			if _, err := tx.In(s.column("Code"), snapshot.Codes[start:min(start+500, len(snapshot.Codes))]).Delete(new(gbbqRecord)); err != nil {
+		for start := 0; start < len(codes); start += 500 {
+			if _, err := tx.In(s.column("Code"), codes[start:min(start+500, len(codes))]).Delete(new(gbbqRecord)); err != nil {
 				return err
 			}
 		}
@@ -255,16 +276,17 @@ func (s *Metadata) ReplaceGbbq(ctx context.Context, snapshot model.GbbqSnapshot)
 			var batch []*gbbqRecord
 			for _, row := range snapshot.Rows[start:min(start+100, len(snapshot.Rows))] {
 				copy := gbbqRecord(*row)
+				copy.Code = eventStorageCode(row.Code)
 				batch = append(batch, &copy)
 			}
 			if _, err := tx.Insert(batch); err != nil {
 				return err
 			}
 		}
-		for start := 0; start < len(snapshot.Codes); start += 100 {
+		for start := 0; start < len(codes); start += 100 {
 			var keys []string
 			var states []*metadataState
-			for _, code := range snapshot.Codes[start:min(start+100, len(snapshot.Codes))] {
+			for _, code := range codes[start:min(start+100, len(codes))] {
 				key := "gbbq:" + code
 				keys = append(keys, key)
 				states = append(states, &metadataState{Key: key, FetchedAt: snapshot.FetchedAt.UnixNano()})

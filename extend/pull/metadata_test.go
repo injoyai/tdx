@@ -49,7 +49,7 @@ func (c *metadataClient) GetGbbq(code string) (*protocol.GbbqResp, error) {
 	c.calls++
 	at := time.Date(2026, 1, 5, 15, 0, 0, 0, protocol.Location())
 	if c.badEvents {
-		code = "sz000001"
+		code = "sz.000001"
 	}
 	return &protocol.GbbqResp{Count: 2, List: []*protocol.Gbbq{{Code: code, Time: at, Category: 5, C3: 100, C4: 200}, {Code: code, Time: at.AddDate(0, 0, 1), Category: 5, C3: 300, C4: 400}}}, nil
 }
@@ -100,7 +100,7 @@ func TestMetadataFetchingAndExplicitPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if index.GetName("sh600000") != "fixture" {
+	if index.GetName("sh.600000") != "fixture" {
 		t.Fatal(snapshot)
 	}
 	before, err := backend.LoadCodes(ctx, snapshot.Exchanges)
@@ -123,7 +123,7 @@ func TestMetadataFetchingAndExplicitPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	index, err = metadata.NewCodes(refreshed.Rows)
-	if err != nil || index.GetName("sh600000") != "new name" {
+	if err != nil || index.GetName("sh.600000") != "new name" {
 		t.Fatal("refresh failed", refreshed, err)
 	}
 	unchanged, err := backend.LoadCodes(ctx, snapshot.Exchanges)
@@ -139,7 +139,7 @@ func TestMetadataFetchingAndExplicitPersistence(t *testing.T) {
 		t.Fatal("partial response changed snapshot/state", after, err)
 	}
 	client.fail = false
-	events, err := s.FetchGbbq(ctx, []string{"SH.600000", "sh600000"})
+	events, err := s.FetchGbbq(ctx, []string{"sh/stock.600000", "sh.600000"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,14 +157,14 @@ func TestMetadataFetchingAndExplicitPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 1, 5, 0, 0, 0, 0, protocol.Location())
-	if equity := query.GetEquity("sh600000", at); equity == nil || equity.Float != 100 {
+	if equity := query.GetEquity("sh.600000", at); equity == nil || equity.Float != 100 {
 		t.Fatal(equity)
 	}
-	if equity := query.GetEquity("sh600000", at.AddDate(0, 0, -1)); equity != nil {
+	if equity := query.GetEquity("sh.600000", at.AddDate(0, 0, -1)); equity != nil {
 		t.Fatal("future equity leaked into history")
 	}
 	client.badEvents = true
-	if partial, err := s.FetchGbbq(ctx, []string{"sh600000"}); err == nil || !reflect.DeepEqual(partial, model.GbbqSnapshot{}) {
+	if partial, err := s.FetchGbbq(ctx, []string{"sh.600000"}); err == nil || !reflect.DeepEqual(partial, model.GbbqSnapshot{}) {
 		t.Fatal("wrong-security events were exposed", partial, err)
 	}
 	stored, err := backend.LoadGbbq(ctx, events.Codes)

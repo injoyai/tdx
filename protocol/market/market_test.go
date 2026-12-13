@@ -75,7 +75,7 @@ func TestMarketQueryCapabilities(t *testing.T) {
 	}{
 		{"sh.000001", true, true, true, true},
 		{"sh.600000", true, true, true, true},
-		{"00823.49", true, true, true, true},
+		{"hk/fund.00823", true, true, true, true},
 		{"hk.HSI", false, true, false, false},
 		{"wi.A_IXIC", false, false, false, false},
 		{"cff.IF2609", true, false, true, true},

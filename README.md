@@ -52,15 +52,15 @@
 
 跨市场行情可只创建一个业务对象，自动路由标准和扩展连接：
 
-证券代码使用 `市场.代码`，例如 `us.ANT`。只有 `bj`、`sz`、`sh`、`hk` 也支持直接拼接，例如 `sh000001`。
+证券代码使用小写市场简称或完整市场键，如 `sh.600000`、`sh/stock.600000`、`hk/index.HSI`、`us.BRK.B`。指定品种时会校验分类。见[迁移指南](docs/v2-migration.md#证券代码格式)。
 
 ```go
 c := tdx.NewClient(tdx.WithRedial(false)) // 首次查询才联网
 defer c.Close()
 
-a, err := c.GetKlineDay("sz000001", 0, 100)
+a, err := c.GetKlineDay("sz.000001", 0, 100)
 if err != nil { panic(err) }
-h, err := c.GetKlineDay("hk00700", 0, 100)
+h, err := c.GetKlineDay("hk.00700", 0, 100)
 if err != nil { panic(err) }
 f, err := c.GetKlineDay("cff.IF2609", 0, 100)
 if err != nil { panic(err) }
@@ -97,7 +97,7 @@ func main() {
 	}
 
 	// 获取行情
-	resp, err := c.GetQuote("sz000001", "sh600008")
+	resp, err := c.GetQuote("sz.000001", "sh.600008")
 	if err != nil {
 		panic(err)
 	}
@@ -160,19 +160,19 @@ if b := protocol.SpBlockByName(sp, "中证2000"); b != nil {
 
 ```go
 // backend、ctx、c 由应用创建；事件经 pull.FetchGbbq 获取后由应用显式保存。
-snapshot, err := backend.LoadGbbq(ctx, []string{"sh600519"})
+snapshot, err := backend.LoadGbbq(ctx, []string{"sh.600519"})
 if err != nil { return err }
 gb, err := metadata.NewGbbq(snapshot.Rows)
 if err != nil { return err }
-resp, err := c.GetKlineDayAll("sh600519")
+resp, err := c.GetKlineDayAll("sh.600519")
 if err != nil { return err }
 ks, err := resp.Klines() // 将统一股数转换为指标／本地文件使用的整数手
 if err != nil { return err }
-qfq := gb.QFQ("sh600519", ks)
-hfq := gb.HFQ("sh600519", ks)
+qfq := gb.QFQ("sh.600519", ks)
+hfq := gb.HFQ("sh.600519", ks)
 _ = qfq
 _ = hfq
-fs := gb.GetFactors("sh600519", ks)
+fs := gb.GetFactors("sh.600519", ks)
 for _, f := range fs {
     _ = f.QFQPrice(100)
 }
@@ -189,7 +189,7 @@ for _, f := range fs {
 c, _ := tdx.DialDefault()
 defer c.Close()
 
-code := "sh600000"
+code := "sh.600000"
 // 财务/基本面: 流通股本/总股本/上市日期/股东户数/净利润等
 if fi, err := c.GetFinanceInfo(code); err == nil {
     fmt.Println(fi.LiuTongGuBen, fi.ZongGuBen, fi.GuDongRenShu, fi.JingLiRun)
@@ -267,10 +267,10 @@ defer ex.Close()
 markets, _ := ex.GetMarkets()                       // 市场代码表
 n, _ := ex.GetCount(protocol.ExchangeHK)                               // 指定市场品种数量
 insts, _ := ex.GetCode(protocol.ExchangeHK, 0, 100)               // 指定市场代码分页
-q, _ := ex.GetQuote("hk00700")                   // 单品种五档行情
-bars, _ := ex.GetKline(protocol.TypeKlineDay, "hk00700", 0, 20) // K线
-ticks, _ := ex.GetTrade("hk00700", 0, 30)        // 分笔成交
-rangeBars, _ := ex.GetKlineRange("hk00700", "20261009", "20261009") // 一分钟区间
+q, _ := ex.GetQuote("hk.00700")                   // 单品种五档行情
+bars, _ := ex.GetKline(protocol.TypeKlineDay, "hk.00700", 0, 20) // K线
+ticks, _ := ex.GetTrade("hk.00700", 0, 30)        // 分笔成交
+rangeBars, _ := ex.GetKlineRange("hk.00700", "20261009", "20261009") // 一分钟区间
 _ = markets; _ = n; _ = insts; _ = q; _ = bars; _ = ticks; _ = rangeBars
 ```
 

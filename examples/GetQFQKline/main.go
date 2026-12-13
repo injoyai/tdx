@@ -23,7 +23,7 @@ func main() {
 }
 
 func run() error {
-	code := flag.String("code", "sh600519", "标准股票代码")
+	code := flag.String("code", "sh.600519", "标准股票代码")
 	flag.Parse()
 	pool, err := tdx.NewPool(func() (tdx.Client, error) { return tdx.DialDefault(tdx.WithRedial(false)) }, 1)
 	if err != nil {

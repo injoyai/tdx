@@ -52,8 +52,8 @@ func TestReadersRejectCorruptRecordsWithoutPartialData(t *testing.T) {
 					sub, ext, read = "fzline", ".lc5", ReadMinute5
 				}
 				dir := t.TempDir()
-				writeLocalFixture(t, dir, "sz000001", sub, ext, append(good, broken...))
-				got, err := read(dir, "sz000001")
+				writeLocalFixture(t, dir, "sz.000001", sub, ext, append(good, broken...))
+				got, err := read(dir, "sz.000001")
 				if err == nil || got != nil {
 					t.Fatal("accepted corrupt data or returned partial records", got, err)
 				}
@@ -70,8 +70,8 @@ func TestReadDayKeepsIndexLotsWithoutDivisibilityCheck(t *testing.T) {
 	data := make([]byte, 32)
 	binary.LittleEndian.PutUint32(data, 20260202)
 	binary.LittleEndian.PutUint32(data[24:], 101)
-	writeLocalFixture(t, dir, "sh000001", "lday", ".day", data)
-	got, err := ReadDay(dir, "sh000001")
+	writeLocalFixture(t, dir, "sh.000001", "lday", ".day", data)
+	got, err := ReadDay(dir, "sh/index.000001")
 	if err != nil || len(got) != 1 || got[0].Volume != 101 {
 		t.Fatal("index volume was treated as shares", got, err)
 	}
@@ -89,9 +89,9 @@ func TestWritersRejectUnrepresentableRecords(t *testing.T) {
 				code   string
 				volume int64
 			}{
-				{"sz000001", -1}, {"sh000001", -1},
-				{"sz000001", math.MaxUint32/protocol.SharesPerLot + 1},
-				{"sh000001", math.MaxUint32 + 1},
+				{"sz.000001", -1}, {"sh.000001", -1},
+				{"sz.000001", math.MaxUint32/protocol.SharesPerLot + 1},
+				{"sh.000001", math.MaxUint32 + 1},
 			} {
 				row := &protocol.Kline{Time: time.Date(2026, 1, 5, 9, 31, 0, 0, protocol.Location()), Volume: tc.volume}
 				if got, err := writer.fn(tc.code, protocol.Klines{row}); err == nil || got != nil {
@@ -104,7 +104,7 @@ func TestWritersRejectUnrepresentableRecords(t *testing.T) {
 			}
 			for _, year := range years {
 				row := &protocol.Kline{Time: time.Date(year, 1, 5, 9, 31, 0, 0, protocol.Location())}
-				if got, err := writer.fn("sz000001", protocol.Klines{row}); err == nil || got != nil {
+				if got, err := writer.fn("sz.000001", protocol.Klines{row}); err == nil || got != nil {
 					t.Errorf("year %d: wrote %d bytes, err=%v", year, len(got), err)
 				}
 			}
@@ -116,12 +116,12 @@ func TestMinute1PreservesZeroVolumeClosingBar(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Date(2026, 9, 2, 15, 0, 0, 0, protocol.Location())
 	k := &protocol.Kline{Time: at, Open: 10, High: 10, Low: 10, Close: 10}
-	data, err := WriteMinute1("sz000001", protocol.Klines{k})
+	data, err := WriteMinute1("sz.000001", protocol.Klines{k})
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeLocalFixture(t, dir, "sz000001", "minline", ".lc1", data)
-	got, err := ReadMinute1(dir, "sz000001")
+	writeLocalFixture(t, dir, "sz.000001", "minline", ".lc1", data)
+	got, err := ReadMinute1(dir, "sz.000001")
 	if len(data) != 64 || err != nil || len(got) != 1 || !got[0].Time.Equal(at) || got[0].Close != k.Close {
 		t.Fatalf("closing bar round trip: %d bytes, %+v, %v", len(data), got, err)
 	}

@@ -22,6 +22,9 @@ func (c Code) Instrument() (protocol.Instrument, error) {
 	}
 	body := c.Code
 	info, _ := ex.Route()
+	if info.ID != c.Market {
+		return protocol.Instrument{}, fmt.Errorf("存储市场应为 %s", info.ID)
+	}
 	if info.Protocol == protocol.ProtocolStandard {
 		body = strings.TrimPrefix(body, ex.String())
 	}
@@ -40,5 +43,5 @@ func (c Code) Key() string {
 	if i, err := c.Instrument(); err == nil {
 		return i.String()
 	}
-	return c.Market.String() + "." + c.Code
+	return strings.ToLower(c.Market.String()) + "." + c.Code
 }

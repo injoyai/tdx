@@ -9,15 +9,15 @@ c := tdx.NewClient(tdx.WithRedial(false))
 defer c.Close()
 c.SetTimeout(10 * time.Second)
 
-a, err := c.GetKlineDay("sz000001", 0, 100)
+a, err := c.GetKlineDay("sz.000001", 0, 100)
 if err != nil { return err }
-h, err := c.GetKlineDay("hk00700", 0, 100)
+h, err := c.GetKlineDay("hk.00700", 0, 100)
 if err != nil { return err }
 f, err := c.GetKlineDay("cff.IF2609", 0, 100)
 if err != nil { return err }
 _ = a; _ = h; _ = f
 
-quotes, err := c.GetQuote("sz000001", "hk00700", "us.AAPL")
+quotes, err := c.GetQuote("sz.000001", "hk.00700", "us.AAPL")
 if err != nil { return err }
 for _, q := range quotes {
     fmt.Println(q.Instrument.String(), q.Price)
@@ -31,7 +31,7 @@ for _, q := range quotes {
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 defer cancel()
-bars, err := tdx.WithContext(ctx, c).GetKlineDayAll("sz000001")
+bars, err := tdx.WithContext(ctx, c).GetKlineDayAll("sz.000001")
 ```
 
 `WithContext` 共享原客户端的连接，不修改原对象的 context、请求超时或重连生命周期。`Pool.DoContext` 自动为回调提供这种视图，归还池中的仍是原连接；回调不得关闭视图。取消会停止等待和后续分页，不返回部分快照。等待响应时取消会清理该请求并忽略迟到响应；发送中断可能留下半帧，会关闭当次传输以避免协议污染。自定义 Client 可实现 `WithContext(context.Context) tdx.Client`，未实现时仍由其单次请求超时控制。只需要单页 K 线的消费者可以依赖 `tdx.KlineReader`；原 `Client` 方法集不变。
@@ -81,7 +81,7 @@ standard, err := tdx.DialDefault(tdx.WithRedial(false))
 if err != nil { return err }
 var c tdx.Client = standard
 defer c.Close()
-quotes, err := c.GetQuote("sz000001")
+quotes, err := c.GetQuote("sz.000001")
 _ = quotes; _ = err
 ```
 
@@ -89,37 +89,39 @@ _ = quotes; _ = err
 
 标准客户端不支持扩展证券和行情分页列表；扩展客户端不支持标准证券及财务、F10、除权、板块、报表等标准专用接口，均在发送前报错。实现同一接口不代表服务器的数据能力相同。
 
-财务和 F10 使用统一证券代码，如 `GetFinanceInfo("sh600000")`、`GetCompanyCategory("sh600000")` 和 `GetCompanyContent("sh600000", filename, start, length)`。`GetTdxHy()` 读取全市场行业归属，无需传入证券代码。
+财务和 F10 使用统一证券代码，如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。`GetTdxHy()` 读取全市场行业归属，无需传入证券代码。
 
 ## 代码与市场
 
 | 输入示例 | 协议市场 |
 |---|---|
-| `sz000001`、`sh.600000`、`600000.SH` | 标准沪深 |
-| `bj920001`、`bj899050` | 标准北交所 |
-| `sh110075`、`sz123126` | 沪市、深市可转债 |
-| `sh019001`、`sz131810` | 沪市、深市的其他标准品种 |
-| `hk00700`、`HK.00700`、`00700` | 扩展港股 31 |
-| `hk.02800`、`hk02800`、`02800.HK`、`hk.00823` | 扩展香港基金 49（内置归属） |
-| `hk.HSI`、`hkCES120`、`hk.HZ5021` | 扩展港股指数 27 |
-| `us.ANT`、`us.BRK.B`、`SHOP.US` | 扩展美股 74 |
-| `csi.000300`、`000300.CSI`、`000300.62` | 扩展中证指数 62，使用独立市场键 `csi`。支持目录中的字母数字代码，例如 `csi.H30533` 和 `csi.932000CN` |
-| `wi.A_IXIC`、`wi.A_NDX`、`B_SDAX.K.WI` | 扩展国际指数 12，保留协议代码中的下划线和点 |
-| `cff.IF2609`、`IF2609.CFF` | 扩展中金 47 |
+| `sz.000001`、`sh.600000`、`sh/stock.600000` | 标准沪深股票 |
+| `bj.920001`、`bj/index.899050` | 标准北交所 |
+| `sh/index.000001`、`sz/index.399001`、`sh/block.880741` | 指数、板块 |
+| `sh/fund.510300`、`sz/fund.159915` | 沪深 ETF |
+| `sh/bond.110075`、`sz/bond.123126` | 沪深可转债 |
+| `sh.019001`、`sz.131810` | 其他标准品种 |
+| `hk.00700`、`hk/stock.00700` | 扩展港股 31 |
+| `hk.02800`、`hk/fund.02800`、`hk.00823` | 扩展香港基金 49（内置归属） |
+| `hk.HSI`、`hk/index.CES120`、`hk.HZ5021` | 扩展港股指数 27 |
+| `us.ANT`、`us.BRK.B`、`us/stock.SHOP` | 扩展美股 74 |
+| `csi.000300`、`csi.H30533`、`csi.932000CN` | 扩展中证指数 62 |
+| `wi.A_IXIC`、`wi.A_NDX`、`global/index.B_SDAX.K` | 扩展国际指数 12 |
+| `cff.IF2609` | 扩展中金 47 |
 | `czc.SR2609`、`dce.A2609`、`shf.cu2609`、`gfe.SI2609` | 扩展 28、29、30、66 |
 | `qhz.IMCI`、`qhz.T001` | 扩展期货类指数 42，支持纯字母和字母数字代码 |
 
-使用 `市场.代码` 或 `代码.市场` 显式指定市场。只有 `bj`、`sz`、`sh`、`hk` 可直接拼接，如 `sh000001`、`hk00700`。完整市场键同样用点分隔，例如 `hk/fund.02800` 与 `02800.hk/fund` 均显式选择基金路由 49，`hk.02800`、`hk02800` 和 `02800.hk` 则由港股归属规则选择路由。完整市场键仅接受已注册的键，市场部分不区分大小写。
+证券代码使用小写市场简称或完整市场键，按第一个点分隔，`us.BRK.B` 保留代码主体的点。裸代码、直接拼接、中文名称、数字市场号、大小写别名和市场后缀均无效。标准代码为 6 位数字，扩展代码最多 9 个 ASCII 字节。
 
-前缀不区分大小写，港美股和国际指数主体统一大写，期货和期货类指数主体保留大小写。港股股票、基金和指数统一使用简称 `hk`。扩展连接对已导入或内置归属的代码直接发请求。对于归属未知的五位数字港股，连接按市场定义提供的候选编号 31、49 依次请求报价，核对响应的市场号和代码，并将其余字段全零的报价视为缺少归属证据。只有唯一候选返回有效报价时才继续请求。两边都无有效报价、两边都有有效报价或任一请求失败时返回错误。整个过程不加载连接级品种快照。已掌握协议编号的调用方可沿用数字市场后缀。
+沪深北简称按代码分类。上海可指定 `stock`、`index`、`fund`、`bond`、`block`，深圳支持前四类，北京支持 `stock`、`index`。品种键与分类必须一致，例如 `sh/index.600000` 报错。分类为 `other` 的代码用简称。品种键共享协议编号、调度与存储，例如 `sh/index.000001` 和 `sh.000001` 都使用市场 1，存入 `sh`。
 
-沪深北六位数字、港股五位数字及已声明的港股指数（`HSI`、`HKL`、`VHSI`、`CES100`、`GEM`）支持裸代码。裸美股代码如 `ANT`、`SHOP`、`BRK.B` 和裸合约如 `IF2609` 会报错。标准代码须为 6 位数字，扩展主体最多 9 个 ASCII 字节，超长或非法输入在发送前拒绝，避免底层定长字段截断。
+港美股和国际指数主体统一大写，期货和期货类指数主体保留大小写。港股股票、基金和指数统一使用简称 `hk`。扩展连接对已导入或内置归属的代码直接发请求。对于归属未知的五位数字港股，连接按市场定义提供的候选编号 31、49 依次请求报价，核对响应的市场号和代码，并将其余字段全零的报价视为缺少归属证据。只有唯一候选返回有效报价时才继续请求。两边都无有效报价、两边都有有效报价或任一请求失败时返回错误。整个过程不加载连接级品种快照。已知路由时直接指定 `hk/stock`、`hk/fund` 或 `hk/index`。显式路由按该市场校验代码格式，不查询品种表来验证证券是否存在。
 
-`protocol.ParseInstrument` 做离线格式解析并返回 `{Exchange, Code}`。数字港股缺少协议编号时返回需要品种快照的错误，并列出候选编号。`protocol.ResolveInstrument(code, nil)` 可以使用已导入或内置的归属完成离线解析。pull 处理配置和存储归属时也接受调用方提供的品种快照。已知编号可直接解析 `00823.49`。`Exchange.String()` 返回证券代码前缀，`Instrument.String()` 返回点分隔代码，例如港股股票 `hk.00700`、香港基金 `hk.02800`、港股指数 `hk.HSI`。按协议市场查询时，股票、基金、指数分别使用 `31`、`49`、`27`。仅传入简称 `hk` 查询市场列表时解析为主板 `31`。
+`protocol.ParseInstrument` 做离线格式解析并返回 `{Exchange, Code}`。数字港股缺少协议编号时返回需要品种快照的错误，并列出候选编号。`protocol.ResolveInstrument(code, nil)` 可以使用已导入或内置的归属完成离线解析。pull 处理配置和存储归属时也接受调用方提供的品种快照。已知编号可直接使用完整键，如 `hk/fund.00823`。单独传入 `hk` 查询市场列表时解析为主板 31。
 
-解析依次识别完整市场键、显式市场前缀、显式市场后缀，再识别沪深北港约定的紧凑写法和裸代码。`WIX.US` 和 `us.WIX` 等价，`us.BRK.B` 中的点保留在代码主体。数字市场编号须在协议的 0..255 范围内。
+`Instrument.String()` 返回简称形式。`QueryCode()` 在多路由市场保留完整路由。`CodeKey()` 返回完整市场键形式，已声明品种键时带品种。`StorageCode()` 用于持久化，不能直接传给行情查询。
 
-美股市场 74 保留通达信品种名录中的特殊符号。除原有的点、连字符分隔形式外，还支持字母主体后接 `+`、`=`、`^`、`-`、`^-`、`+-` 或 `+` 加一个字母，如 `us.AAC+`、`AAC=.US`、`us.AIIA^` 和 `us.NE+A`。代码主体含后缀最多 9 字节。通过 HTTP 查询参数传递时，字面量 `+` 要编码为 `%2B`。
+美股市场 74 保留通达信品种名录中的特殊符号。除原有的点、连字符分隔形式外，还支持字母主体后接 `+`、`=`、`^`、`-`、`^-`、`+-` 或 `+` 加一个字母，如 `us.AAC+`、`us.AAC=`、`us.AIIA^` 和 `us.NE+A`。代码主体含后缀最多 9 字节。通过 HTTP 查询参数传递时，字面量 `+` 要编码为 `%2B`。
 
 统一门面覆盖上表市场；期权、外汇、新三板、其他扩展市场和 `pull` 自定义市场不因存在市场枚举而自动获得支持。复用现有协议格式的市场可以注册市场对象。见 [注册行情市场](#注册行情市场)。未接入统一路由的市场可使用既有 `SendFrame` 配合 `protocol.MEx.Frame*` 请求，并按响应类型取原始结构；不再有公开的 `Ex*` Client 行情业务方法。
 
@@ -155,7 +157,7 @@ _ = quotes; _ = err
 
 `MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由和调度资料。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供供调度使用的 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空，拉取任务由调用方配置更新边界。
 
-内置和应用市场通过同一条注册和校验路径接入。市场对象实现 `Info`、`Resolve`、`Rules` 三个方法。`Info` 返回路由、裸代码标识和快照参与范围等数据，`Resolve` 和 `Rules` 提供实际行为；`Rules` 返回的协议类型以路由声明为准，市场无需重复声明。持久化证券归属属于可选能力，只有需要它的市场（当前为港股）实现内部导入方法，其他市场无状态且不参与导入。通用解析层根据 `Resolve` 返回的快照候选加载数据，复用解析后的协议市场。`Trade.Nature` 声明分笔方向的编码类型。
+内置和应用市场通过同一条注册和校验路径接入。市场对象实现 `Info`、`Resolve`、`Rules` 三个方法。`Info` 返回路由、支持的品种键和快照参与范围等数据，`Resolve` 和 `Rules` 提供实际行为；`Rules` 返回的协议类型以路由声明为准，市场无需重复声明。持久化证券归属属于可选能力，只有需要它的市场（当前为港股）实现内部导入方法，其他市场无状态且不参与导入。通用解析层根据 `Resolve` 返回的快照候选加载数据，复用解析后的协议市场。`Trade.Nature` 声明分笔方向的编码类型。
 
 
 | 市场 | `TimeZone` | `CloseTime` |
@@ -189,7 +191,7 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 
 `GetMarkets` 的 `Exchange` 包含协议市场编号 `Market`、名称、简称和 `Protocol`；扩展原始分类等字段保留在 `Extended`。标准单连接返回内置沪深北，扩展单连接返回服务器市场表；跨市场入口合并两者，只需建立扩展连接，发现失败不返回部分结果。发现市场不意味着对应行情路由已接入。旧扩展全局计数和全局列表分页可使用 `SendFrame` 与 `protocol.MEx.FrameCount/FrameInstrument`，历史 HTTP 接口及 pull 共用快照保持原语义。
 
-`GetIndexCodeAll` 获取沪深指数代码，并附加北交所预置指数 `bj899050`（北证50）和 `bj899601`（北证专精特新）。`GetCodeAll(ExchangeBJ)` 使用同一份预置指数列表，按代码将报表缺少的指数追加到末尾，保留报表现有名称和顺序。补入的记录只提供代码和名称。合并前会检查北交所报表的数据行，遇到缺字段、错误市场或无效代码会返回含文件名与行号的错误。单独读取文本的 `protocol.ParseTdxBjMore` 仍为宽松解析，不能用它判断全量快照是否完整。`GetCount`、`GetCode` 分页和 `pull.Service.FetchCodes` 使用合并后的列表，原始报表解析结果不变。北交所预置代码依据交易所公告。[北证50](https://www.bse.cn/bse_indices_news/200013831.html?flag=bse_bz50) · [北证专精特新](https://www.bse.cn/important_news/200026188.html)
+`GetIndexCodeAll` 获取沪深指数代码，并附加北交所预置指数 `bj.899050`（北证50）和 `bj.899601`（北证专精特新）。`GetCodeAll(ExchangeBJ)` 使用同一份预置指数列表，按代码将报表缺少的指数追加到末尾，保留报表现有名称和顺序。补入的记录只提供代码和名称。合并前会检查北交所报表的数据行，遇到缺字段、错误市场或无效代码会返回含文件名与行号的错误。单独读取文本的 `protocol.ParseTdxBjMore` 仍为宽松解析，不能用它判断全量快照是否完整。`GetCount`、`GetCode` 分页和 `pull.Service.FetchCodes` 使用合并后的列表，原始报表解析结果不变。北交所预置代码依据交易所公告。[北证50](https://www.bse.cn/bse_indices_news/200013831.html?flag=bse_bz50) · [北证专精特新](https://www.bse.cn/important_news/200026188.html)
 
 `GetKlineRange` 固定查询一分钟区间，日期包含两端。扩展使用原固定周期 7 的区间协议（普通扩展分钟周期为 8），结果原字段保留在 `RangeExtended`。港美股返回原币种成交额，期货的统一金额为 nil。标准行情读到空页或整页早于起始日期时结束。页内同时有起始日之前和区间内的记录时继续翻页，以纳入与边界页交叠的记录。仍需翻页且所需偏移超过上限时返回错误。
 
@@ -223,7 +225,7 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 
 普通 7727 市场可用 `protocol.NewMarket(protocol.MarketDef{...})` 构造，配置可由应用从文件读入。这种定义支持分页日线（4）和 1 分钟线（8）。`Key` 同时是代码前缀和存储键，例如 `demoex` 的查询输入为 `demoex.Aa12`。它以小写英文字母开头，后续可包含小写英文字母、数字、下划线和短横线。`CodePattern` 匹配完整代码并保留大小写，证券代码最多 9 字节。`DayVolumeScale`、`MinuteVolumeScale`、`DayAmountScale`、`MinuteAmountScale` 分别声明量额倍率。通用的 `AmountScale` 可同时指定两个周期的成交额倍率。倍率为 0 表示字段缺失。
 
-多路由或需要其他现有行情接口时，可直接实现 `protocol.Market`。
+`MarketDef.Security` 指定具体品种时也可用对应完整键，例如 `SecurityStock` 支持 `demoex/stock.Aa12`。同一协议编号有多个品种时，实现 `protocol.Market`，在一条 `RouteInfo` 上声明 `Kinds: []protocol.SecurityKind{protocol.SecurityStock, protocol.SecurityIndex}`，由 `Rules` 返回实际品种。不同协议编号各自声明路由，多路由的 ID 必须与共享简称不同。
 
 - `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据。同一市场简称、完整路由键或路由名称不能指向不同的协议市场。名称冲突检查和代码解析采用相同的 Unicode 小写转换，数字名称保留给协议市场编号。注册失败时注册表保持原状。
 - `Resolve(MarketCode, InstrumentSnapshot)` 验证并规范化证券代码。共享前缀传入首条路由，应用可选择同市场的其他路由。显式指定路由时 `MarketCode.Explicit()` 返回 true，返回值须保持指定编号。需要时可用 `InstrumentSnapshot.Resolve` 按候选市场查询。
@@ -260,7 +262,7 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 `KlineResp.StandardResponse()` 保留原始记录及其单位，适用于需要协议原始字段的复权等处理；标准指数的日内原始量字段保留协议值。`VWAP()` 与 `.day/.lc1/.lc5` 编码器需要整数手，应改用 `KlineResp.Klines()`；CSV 导出直接使用统一 Client 的 List（股数）：
 
 ```go
-r, err := c.GetKlineDay("sh000001", 0, 100)
+r, err := c.GetKlineDay("sh.000001", 0, 100)
 if err != nil { return err }
 ks, err := r.Klines()
 if err != nil { return err }

@@ -1,5 +1,20 @@
 # v2 迁移指南
 
+## 证券代码格式
+
+SDK、HTTP、元数据查询和拉取配置统一使用小写市场键，按第一个点切分。同步修改调用方和配置文件。
+
+| 旧输入 | 新输入 |
+|---|---|
+| `sh600000`、`SH.600000`、`600000.sh`、`600000.1`、`上海600000` | `sh.600000` 或 `sh/stock.600000` |
+| `000001` | 平安银行用 `sz.000001`，上证指数用 `sh/index.000001` |
+| `00700.31`、`02800.49`、`HSI` | `hk/stock.00700`、`hk/fund.02800`、`hk/index.HSI` |
+| `BRK.B.US`、`IF2609.CFF` | `us.BRK.B`、`cff.IF2609` |
+
+- 标准证券列表、`CodeModel.FullCode()`、`model.StandardCode` 和股本事件使用点分隔的查询代码。股本快照以规范查询代码为键。SQLite 内部沪深北股本事件键、行情文件和调度分区保持原样。构造持久化证券时使用 `pull.ParseCode`。
+- `Instrument.CodeKey()` 返回完整市场键形式，例如 `sh/stock.600000`。`QueryCode()` 可用于再次查询，保留已确定的港股路由。`AddPrefix` 仅供主动转换裸数字，返回点分隔代码。独立的交易所参数仍按 `ParseExchange` 解析。
+- 外部市场在单条路由上用 `RouteInfo.Kinds` 声明共用编号的品种。多路由注册须为每个编号提供独立 ID，避免共享简称覆盖首条路由。若需更改已落库的自定义路由 ID，先备份并为新定义准备独立数据集。`BareSymbols` 和 `PreferBareSymbol` 仅保留原有存储指纹，不再启用裸代码。
+
 ## 分钟数据与复权修正
 
 - 关闭分笔补线后，历史重扫保留原生响应缺少的本地分钟。已有合成数据且原生响应未覆盖全部旧时间点的交易日整日保留，该年继续接受复查。开启补线时，复核失败的旧日保留原记录。SQLite 查询覆盖时会返回文件系统读取错误。存储接口和表结构不变。
@@ -199,7 +214,7 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 ```go
 var c tdx.Client = tdx.NewClient(tdx.WithRedial(false))
 defer c.Close()
-quotes, err := c.GetQuote("sz000001", "hk00700")
+quotes, err := c.GetQuote("sz.000001", "hk.00700")
 _ = quotes; _ = err
 
 pool, err := tdx.NewPool(func() (tdx.Client, error) {
@@ -208,7 +223,7 @@ pool, err := tdx.NewPool(func() (tdx.Client, error) {
 if err != nil { panic(err) }
 defer pool.Close()
 err = pool.Do(func(c tdx.Client) error {
-    _, err := c.GetKlineDay("sz000001", 0, 100)
+    _, err := c.GetKlineDay("sz.000001", 0, 100)
     return err
 })
 ```
@@ -217,7 +232,7 @@ Go 函数返回类型不支持协变，不能把 `DialDefault` 直接当作 `fun
 
 `Client.Close()` 保持关闭已有及晚到连接、停止重连的语义，可重复调用；传输层不再提供 `CloseAll` 兼容入口。财务、F10、集合竞价、除权、板块、报表和标准分类代码列表由 `StConn` 实现；`ExConn` 对这些接口明确报错。门面自动取得标准连接，标准接口的返回类型和单位保持不变。
 
-财务和 F10 的 Go 调用将原 `(exchange, code)` 合并为证券代码字符串，例如 `GetFinanceInfo("sh600000")`、`GetCompanyCategory("sh600000")` 和 `GetCompanyContent("sh600000", filename, start, length)`。实现 `Client` 的调用方也需同步更新这三个方法的签名。
+财务和 F10 的 Go 调用将原 `(exchange, code)` 合并为证券代码字符串，例如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。实现 `Client` 的调用方也需同步更新这三个方法的签名。
 
 ## 跨市场统一查询
 
@@ -246,14 +261,14 @@ Go 函数返回类型不支持协变，不能把 `DialDefault` 直接当作 `fun
 
 | 已移除入口 | 统一调用 |
 |---|---|
-| `ExQuote(market, code)` | `GetQuote("hk00700")`，返回列表，单品种取 `[0]` |
-| `ExBars(category, market, code, start, count)` | `GetKline(category, "hk00700", start, count)`，记录位于 `List` |
-| `ExMinute(market, code)` | `GetMinute("hk00700")` |
-| `ExHistMinute(market, code, date)` | `GetHistoryMinute("20261009", "hk00700")` |
-| `ExTrade(market, code, start, count)` | `GetTrade("hk00700", start, count)` |
-| `ExHistTrade(market, code, date, start, count)` | `GetHistoryTrade("20261009", "hk00700", start, count)` |
+| `ExQuote(market, code)` | `GetQuote("hk.00700")`，返回列表，单品种取 `[0]` |
+| `ExBars(category, market, code, start, count)` | `GetKline(category, "hk.00700", start, count)`，记录位于 `List` |
+| `ExMinute(market, code)` | `GetMinute("hk.00700")` |
+| `ExHistMinute(market, code, date)` | `GetHistoryMinute("20261009", "hk.00700")` |
+| `ExTrade(market, code, start, count)` | `GetTrade("hk.00700", start, count)` |
+| `ExHistTrade(market, code, date, start, count)` | `GetHistoryTrade("20261009", "hk.00700", start, count)` |
 | `ExQuoteList(...)` | `GetQuoteList(...)`，市场分页语义和参数不变 |
-| `ExBarsRange(market, code, date, date2)` | `GetKlineRange("hk00700", "20261009", "20261009")`，一分钟区间，原扩展字段在 `RangeExtended` |
+| `ExBarsRange(market, code, date, date2)` | `GetKlineRange("hk.00700", "20261009", "20261009")`，一分钟区间，原扩展字段在 `RangeExtended` |
 | `GetIndex/GetIndexUntil/GetIndexAll` 及指数周期便捷方法 | 对应 `GetKline/GetKlineUntil/GetKlineAll/GetKlineDay…`，自动选择指数解码；`GetIndexCodeAll` 是代码列表入口，仍保留 |
 | `ExMarkets()` | `GetMarkets()`，返回 `[]Exchange`，原分类字段在 `Extended.Category` |
 | `ExCount()` | `GetCount(exchange)`，返回指定市场的 `int` 数量，语义不再是全局总数 |
@@ -274,7 +289,7 @@ Go 函数返回类型不支持协变，不能把 `DialDefault` 直接当作 `fun
 复权和协议数据处理可使用 `resp.StandardResponse()` 获取原 `protocol.KlineResp/MinuteResp/TradeResp`。它只提取保留的标准解码结构，价格和成交额已为浮点元值，不将扩展字段冒充标准数据；扩展结果和超过 uint16 数量上限的结果会报错。它保留标准指数的解码量；VWAP 或本地文件写入器使用新增的 `KlineResp.Klines()`：
 
 ```go
-r, err := c.GetKlineDayAll("sz000001")
+r, err := c.GetKlineDayAll("sz.000001")
 if err != nil { return err }
 ks, err := r.Klines()
 if err != nil { return err }
@@ -465,8 +480,8 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 
 ### 重复逻辑收敛后的兼容边界
 
-- `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，港股指数前缀、点分隔前缀、交易所后缀和美股点代码使用同一规则。未接入统一 Client 的原始协议市场仍保留旧解析能力，不代表统一 Client 已支持该市场。
-- pull 的内置代码解析也复用这套规则，`000001.SZ` 归深市，`us.BRK.B` 归美股。只有 `bj`、`sz`、`sh`、`hk` 支持直接拼接前缀。`ParseCode` 不再将任意 `unknown.code` 静默当成市场；行情市场调用 `protocol.Register` 接入，专有拉取流程注册 Unit。`SplitKey` 已移除，统一使用有错误返回的 `ParseCode`。
+- `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，原始协议市场也使用小写简称和点分隔的代码。
+- pull 内置代码解析复用这套规则。`sz.000001` 归深市，`us.BRK.B` 归美股。`ParseCode` 不再将任意 `unknown.code` 静默当成市场；行情市场调用 `protocol.Register` 接入，专有拉取流程注册 Unit。`SplitKey` 已移除，统一使用有错误返回的 `ParseCode`。
 - 标准分笔解码的钟面值现带固定东八区标签，修正原有 UTC 标签；日期与时分保持不变，Unix 值会相差八小时。`Trades.Klines` 保留输入交易日的时区，不再借用主机时区恢复日期。本地日线保持 00:00，协议日线/同花顺日线保持 15:00；同花顺金额按交易日期关联。
 - `pull.Trade` 的 5/15/30/60 分钟 CSV 使用 `Merge241`：09:30 竞价单独保留，后续按连续交易分钟聚合，保留 11:30/13:01 午休边界。记录数和总量额不变，首根及各周期终点修正。已有 CSV 如需统一口径，应另行重新导出。
 - HTTP 基础行情直接返回统一结果；`StandardResponse()` 仅用于确实需要原始协议记录的复权、指标和存储适配。交易所参数支持混合大小写。
@@ -537,7 +552,7 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 
 当前 v2 仍在开发，不保留旧接口兼容层：
 
-- `pull` 的市场类型、常量与 `ToShares/FromShares` 直接使用 `protocol`；解析统一为 `pull.ParseCode`。完整市场键和简称输入都规范化为同一代码与文件名，例如 `sh.600000` 与 `sh600000` 均使用 `sh600000.db`，不自动搬迁旧文件。
+- `pull` 的市场类型、常量与 `ToShares/FromShares` 直接使用 `protocol`；解析统一为 `pull.ParseCode`。完整市场键和简称输入都规范化为同一代码与文件名，例如 `sh.600000` 与 `sh/stock.600000` 均使用 `sh600000.db`，不自动搬迁旧文件。
 - 港股股票、基金和指数的 `Exchange.String()` 均返回 `hk`，`model.Code.Key()` 返回 `hk.00700`、`hk.02800`、`hk.HSI` 等点分隔代码。协议市场编号分别为 `31`、`49`、`27`。旧别名 `hi` 已删除。
 - `codes.NewSQLite/workday.NewSQLite` 已移除，使用 storage 后端读取快照，再通过 metadata.NewCodes/NewWorkday 构造查询；`DefaultCodes` 已移除。定时任务统一使用返回停止函数的 `update.StartTimer`。
 - `MQuote.Decode` 和 `ParseBlockFile` 直接返回解码错误，不保留忽略错误的包装或 `Checked` 双入口。

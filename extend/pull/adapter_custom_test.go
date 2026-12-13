@@ -25,7 +25,7 @@ func TestRegisteredMarketPull(t *testing.T) {
 	const id protocol.MarketID = "testex"
 	if _, known := id.Exchange(); !known {
 		m, err := protocol.NewMarket(protocol.MarketDef{
-			Key: id, Exchange: 252, CodePattern: "[A-Z][a-z][0-9]{2}",
+			Key: id, Exchange: 252, Security: protocol.SecurityStock, CodePattern: "[A-Z][a-z][0-9]{2}",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -51,7 +51,7 @@ func TestRegisteredMarketPull(t *testing.T) {
 				cfg.Schedules = map[protocol.MarketID]Schedule{id: {TimeZone: "UTC", CloseTime: "15:00"}}
 			}
 			if mode == "explicit" || mode == "missing schedule" {
-				cfg.Codes = []string{"Aa12.TESTEX"}
+				cfg.Codes = []string{"testex/stock.Aa12"}
 			}
 			s, err := New(cfg)
 			if mode == "missing schedule" {
@@ -131,7 +131,7 @@ func TestProtocolUnitNameConflict(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("visible units with name %s: %d", id, count)
 	}
-	if c, err := ParseCode("OccupiedUnit.X1"); err != nil || c.Market != id || c.Code != "X1" {
+	if c, err := ParseCode("occupiedunit.X1"); err != nil || c.Market != id || c.Code != "X1" {
 		t.Fatal(c, err)
 	}
 	defer func() {

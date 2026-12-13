@@ -24,11 +24,11 @@ func TestQuoteProtocolUsesRoute(t *testing.T) {
 		code string
 		want MarketProtocol
 	}{
-		{"000001", ProtocolStandard},
+		{"sz/stock.000001", ProtocolStandard},
 		{"us.AAPL", ProtocolExtended},
-		{"00700.31", ProtocolExtended},
+		{"hk/stock.00700", ProtocolExtended},
 		// 港股共享代码的候选路由协议一致，选择扩展市场后由快照消歧。
-		{"02800", ProtocolExtended},
+		{"hk.02800", ProtocolExtended},
 	} {
 		got, err := QuoteProtocol(tc.code)
 		if err != nil || got != tc.want {

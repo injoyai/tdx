@@ -119,16 +119,20 @@ func TestEventScopeAndBatchRollback(t *testing.T) {
 	}
 	ctx := context.Background()
 	at := time.Date(2026, 1, 5, 15, 0, 0, 0, protocol.Location())
-	seed := model.GbbqSnapshot{Codes: []string{"sh600000", "sz000001"}, FetchedAt: at, Rows: []*model.Gbbq{{Code: "sh600000", Time: at, Category: 5, C3: 100, C4: 200}, {Code: "sz000001", Time: at, Category: 5, C3: 300, C4: 400}}}
+	seed := model.GbbqSnapshot{Codes: []string{"sh.600000", "sz.000001"}, FetchedAt: at, Rows: []*model.Gbbq{{Code: "sh.600000", Time: at, Category: 5, C3: 100, C4: 200}, {Code: "sz.000001", Time: at, Category: 5, C3: 300, C4: 400}}}
 	if err := s.ReplaceGbbq(ctx, seed); err != nil {
 		t.Fatal(err)
+	}
+	var stored gbbqRecord
+	if ok, err := db.Where("Code = ?", "sh600000").Get(&stored); err != nil || !ok || seed.Rows[0].Code != "sh.600000" {
+		t.Fatal("event storage key changed or input modified", stored, err)
 	}
 	if _, err := db.Exec("CREATE TRIGGER reject_event BEFORE INSERT ON gbbq WHEN NEW.C1=101 BEGIN SELECT RAISE(ABORT,'reject'); END"); err != nil {
 		t.Fatal(err)
 	}
-	fresh := model.GbbqSnapshot{Codes: []string{"sh600000"}, FetchedAt: at.Add(time.Hour)}
+	fresh := model.GbbqSnapshot{Codes: []string{"sh.600000"}, FetchedAt: at.Add(time.Hour)}
 	for i := 0; i < 125; i++ {
-		fresh.Rows = append(fresh.Rows, &model.Gbbq{Code: "sh600000", Time: at, Category: 5, C1: float64(i)})
+		fresh.Rows = append(fresh.Rows, &model.Gbbq{Code: "sh.600000", Time: at, Category: 5, C1: float64(i)})
 	}
 	if err := s.ReplaceGbbq(ctx, fresh); err == nil {
 		t.Fatal("partial event batch committed")
@@ -143,7 +147,7 @@ func TestEventScopeAndBatchRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = s.LoadGbbq(ctx, seed.Codes)
-	if err != nil || len(got.Rows) != 1 || got.Rows[0].Code != "sz000001" {
+	if err != nil || len(got.Rows) != 1 || got.Rows[0].Code != "sz.000001" {
 		t.Fatal("unrelated event history lost", got, err)
 	}
 }

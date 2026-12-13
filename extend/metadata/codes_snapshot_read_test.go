@@ -15,11 +15,11 @@ func TestCodesSnapshotIsCompleteAndIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := c.Snapshot()
-	if len(got) != 2 || got[0].FullCode() != "sh113001" || got[1].FullCode() != "sh019001" {
+	if len(got) != 2 || got[0].FullCode() != "sh.113001" || got[1].FullCode() != "sh.019001" {
 		t.Fatal("snapshot dropped non-stock securities", got)
 	}
 	got[0].Name, rows[1].Name = "changed", "changed"
-	if c.GetName("sh113001") != "bond" || c.GetName("sh019001") != "other" {
+	if c.GetName("sh.113001") != "bond" || c.GetName("sh.019001") != "other" {
 		t.Fatal("snapshot shares mutable records")
 	}
 }

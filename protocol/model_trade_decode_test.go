@@ -6,7 +6,7 @@ import (
 )
 
 func TestTradeDecodeBounds(t *testing.T) {
-	cache := TradeCache{Date: "20250102", Code: "sz000001"}
+	cache := TradeCache{Date: "20250102", Code: "sz.000001"}
 	for _, historical := range []bool{false, true} {
 		name := "current"
 		if historical {

@@ -116,7 +116,7 @@ func TestStandardLive(t *testing.T) {
 		t.Fatal("GetCount", count, err)
 	}
 	t.Logf("SZ codes=%d", count)
-	day, err := c.GetKlineDay("sz000001", 0, 5)
+	day, err := c.GetKlineDay("sz.000001", 0, 5)
 	if err != nil || len(day.List) == 0 {
 		t.Fatal("GetKlineDay", day, err)
 	}
@@ -124,7 +124,7 @@ func TestStandardLive(t *testing.T) {
 	t.Logf("day count=%d latest=%s close=%.3f", day.Count, date, day.List[len(day.List)-1].Close)
 	// 最新交易日的历史分笔可能尚未归档，使用本次日线样本中较早的交易日。
 	historyDate := day.List[0].Standard.Time.Format("20060102")
-	hour, err := c.GetKline60Minute("sz000001", 0, 5)
+	hour, err := c.GetKline60Minute("sz.000001", 0, 5)
 	if err != nil || len(hour.List) == 0 {
 		t.Fatal("GetKline60Minute", hour, err)
 	}
@@ -132,9 +132,9 @@ func TestStandardLive(t *testing.T) {
 	for _, historical := range []bool{false, true} {
 		var trades *TradeResp
 		if historical {
-			trades, err = c.GetHistoryTrade(historyDate, "sz000001", 0, 5)
+			trades, err = c.GetHistoryTrade(historyDate, "sz.000001", 0, 5)
 		} else {
-			trades, err = c.GetTrade("sz000001", 0, 5)
+			trades, err = c.GetTrade("sz.000001", 0, 5)
 		}
 		if err != nil || trades.Count == 0 || int(trades.Count) != len(trades.List) {
 			t.Fatalf("trade historical=%v: %v %v", historical, trades, err)
@@ -214,7 +214,7 @@ func TestExLive(t *testing.T) {
 		t.Logf("instr cat=%d mkt=%d %s %s", x.Category, x.Market, x.Code, x.Name)
 	}
 
-	quotesResp, err := cli.GetQuote("00700.31") // 港股腾讯
+	quotesResp, err := cli.GetQuote("hk/stock.00700") // 港股腾讯
 	if err != nil || len(quotesResp) != 1 {
 		t.Fatalf("GetQuote: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestExLive(t *testing.T) {
 		t.Errorf("HK quote price invalid: %.2f", q.Price)
 	}
 
-	bars, err := cli.GetKline(protocol.TypeKlineDay, "00700.31", 0, 5) // 港股日K，Trade 为百股
+	bars, err := cli.GetKline(protocol.TypeKlineDay, "hk/stock.00700", 0, 5) // 港股日K，Trade 为百股
 	if err != nil || len(bars.List) == 0 {
 		t.Fatalf("GetKline: n=%d err=%v", len(bars.List), err)
 	}
@@ -242,22 +242,22 @@ func TestExLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	date, _ := strconv.ParseUint(latest.Format("20060102"), 10, 32)
-	minute, err := cli.GetMinute("00700.31")
+	minute, err := cli.GetMinute("hk/stock.00700")
 	if err != nil {
 		t.Fatal("GetMinute", err)
 	}
 	t.Logf("GetMinute=%d", len(minute.List))
-	historyMinute, err := cli.GetHistoryMinute(latest.Format("20060102"), "00700.31")
+	historyMinute, err := cli.GetHistoryMinute(latest.Format("20060102"), "hk/stock.00700")
 	if err != nil {
 		t.Fatal("GetHistoryMinute", err)
 	}
 	t.Logf("GetHistoryMinute date=%d count=%d", date, len(historyMinute.List))
-	trades, err := cli.GetTrade("00700.31", 0, 5)
+	trades, err := cli.GetTrade("hk/stock.00700", 0, 5)
 	if err != nil {
 		t.Fatal("GetTrade", err)
 	}
 	t.Logf("GetTrade=%d", len(trades.List))
-	historyTrades, err := cli.GetHistoryTrade(latest.Format("20060102"), "00700.31", 0, 5)
+	historyTrades, err := cli.GetHistoryTrade(latest.Format("20060102"), "hk/stock.00700", 0, 5)
 	if err != nil {
 		t.Fatal("GetHistoryTrade", err)
 	}
@@ -267,7 +267,7 @@ func TestExLive(t *testing.T) {
 		t.Fatal("GetQuoteList", len(quotes), err)
 	}
 	t.Logf("GetQuoteList=%d first=%s price=%.3f", len(quotes), quotes[0].Code, quotes[0].Price)
-	ranges, err := cli.GetKlineRange("00700.31", latest.Format("20060102"), latest.Format("20060102"))
+	ranges, err := cli.GetKlineRange("hk/stock.00700", latest.Format("20060102"), latest.Format("20060102"))
 	if err != nil {
 		t.Fatal("GetKlineRange", err)
 	}
@@ -281,7 +281,7 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 	}
 	samples := map[string]any{"captured_at": time.Now().Format(time.RFC3339)}
 	std := liveTestClient(t, false, false)
-	day, err := std.GetKlineDay("sz000001", 0, 5)
+	day, err := std.GetKlineDay("sz.000001", 0, 5)
 	if err != nil || len(day.List) != 5 {
 		t.Fatal("standard daily sample", day, err)
 	}
@@ -290,7 +290,7 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	samples["sz_day"] = rawDay.List
-	hour, err := std.GetKline60Minute("sz000001", 0, 5)
+	hour, err := std.GetKline60Minute("sz.000001", 0, 5)
 	if err != nil || len(hour.List) != 5 {
 		t.Fatal("standard hourly sample", hour, err)
 	}
@@ -303,7 +303,7 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	ex := liveTestClient(t, true, false)
-	bars, err := ex.GetKline(protocol.TypeKlineDay, "00700.31", 0, 5)
+	bars, err := ex.GetKline(protocol.TypeKlineDay, "hk/stock.00700", 0, 5)
 	if err != nil || len(bars.List) != 5 {
 		t.Fatal("extended daily sample", bars, err)
 	}
@@ -312,7 +312,7 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 		rawBars = append(rawBars, *k.Extended)
 	}
 	samples["hk_day"] = rawBars
-	quote, err := ex.GetQuote("00700.31")
+	quote, err := ex.GetQuote("hk/stock.00700")
 	if err != nil || len(quote) != 1 || quote[0].Price <= 0 {
 		t.Fatal("extended quote sample", quote, err)
 	}
@@ -322,7 +322,7 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	date, _ := strconv.ParseUint(latest.Format("20060102"), 10, 32)
-	minute, err := ex.GetHistoryMinute(latest.Format("20060102"), "00700.31")
+	minute, err := ex.GetHistoryMinute(latest.Format("20060102"), "hk/stock.00700")
 	if err != nil || len(minute.List) == 0 {
 		t.Fatal("extended historical minute sample", err)
 	}
@@ -332,7 +332,7 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 		rawMinute = append(rawMinute, *k.Extended)
 	}
 	samples["hk_minute"] = rawMinute
-	rangeResult, err := ex.GetKlineRange("00700.31", latest.Format("20060102"), latest.Format("20060102"))
+	rangeResult, err := ex.GetKlineRange("hk/stock.00700", latest.Format("20060102"), latest.Format("20060102"))
 	ranges := []protocol.ExRangeKline{}
 	if err == nil {
 		for _, k := range rangeResult.List {

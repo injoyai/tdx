@@ -53,49 +53,42 @@ func isStockSymbol(s string) bool {
 	return true
 }
 
-// IsStock 是否是股票,示例sz000001。
-// 已注册市场先解析再按路由的标准协议与品种分类判断；公开支持的旧格式保留兜底。
-func IsStock(code string) bool {
-	if len(code) != 8 && !strings.ContainsAny(code, "./") {
-		return false
+// standardKind classifies standard-protocol symbols only.
+func standardKind(code string) (Exchange, SecurityKind) {
+	i, err := ParseInstrument(code)
+	if err != nil {
+		return 0, SecurityOther
 	}
-	if i, err := ParseInstrument(code); err == nil {
-		if route, ok := i.Exchange.Route(); ok && route.Protocol == ProtocolStandard {
-			if rules, ok := i.Rules(); ok {
-				return rules.Security == SecurityStock
-			}
-		}
+	rules, ok := i.Rules()
+	if !ok || rules.Protocol != ProtocolStandard {
+		return 0, SecurityOther
 	}
-	return IsSZStock(code) || IsSHStock(code) || IsBJStock(code)
+	return i.Exchange, rules.Security
 }
 
-// IsConvertibleBond reports whether code belongs to a current convertible-bond code range.
+func IsStock(code string) bool {
+	_, kind := standardKind(code)
+	return kind == SecurityStock
+}
+
 func IsConvertibleBond(code string) bool {
-	if len(code) != 8 {
-		return false
-	}
-	code = strings.ToLower(code)
-	number := code[2:]
-	switch code[:2] {
-	case ExchangeSH.String():
-		return isSHBond(number)
-	case ExchangeSZ.String():
-		return isSZBond(number)
-	default:
-		return false
-	}
+	ex, kind := standardKind(code)
+	return (ex == ExchangeSH || ex == ExchangeSZ) && kind == SecurityBond
 }
 
 func IsSZStock(code string) bool {
-	return len(code) == 8 && strings.ToLower(code[0:2]) == ExchangeSZ.String() && isSZStock(code[2:])
+	ex, kind := standardKind(code)
+	return ex == ExchangeSZ && kind == SecurityStock
 }
 
 func IsSHStock(code string) bool {
-	return len(code) == 8 && strings.ToLower(code[0:2]) == ExchangeSH.String() && isSHStock(code[2:])
+	ex, kind := standardKind(code)
+	return ex == ExchangeSH && kind == SecurityStock
 }
 
 func IsBJStock(code string) bool {
-	return len(code) == 8 && strings.ToLower(code[0:2]) == ExchangeBJ.String() && isBJStock(code[2:])
+	ex, kind := standardKind(code)
+	return ex == ExchangeBJ && kind == SecurityStock
 }
 
 func isSHStock(code string) bool {
@@ -119,34 +112,9 @@ func isBJStock(code string) bool {
 	return code[:2] == "92"
 }
 
-// IsETF 是否是基金,示例sz159558。
-// 解析后仍按既有的 ETF/LOF 号段判断，避免把所有基金一概视为 ETF。
 func IsETF(code string) bool {
-	if len(code) != 8 && !strings.ContainsAny(code, "./") {
-		return false
-	}
-	if i, err := ParseInstrument(code); err == nil {
-		switch i.Exchange {
-		case ExchangeSH:
-			return isSHETF(i.Code)
-		case ExchangeSZ:
-			return isSZETF(i.Code)
-		case ExchangeBJ:
-			return isBJETF(i.Code)
-		}
-		return false
-	}
-	if len(code) != 8 {
-		return false
-	}
-	code = strings.ToLower(code)
-	switch {
-	case code[0:2] == ExchangeSH.String() && isSHETF(code[2:]):
-		return true
-	case code[0:2] == ExchangeSZ.String() && isSZETF(code[2:]):
-		return true
-	}
-	return false
+	ex, kind := standardKind(code)
+	return (ex == ExchangeSH || ex == ExchangeSZ) && kind == SecurityFund
 }
 
 func isSHETF(code string) bool {
@@ -168,51 +136,10 @@ func isSZETF(code string) bool {
 	return code[:2] == "15" || code[:2] == "16"
 }
 
-func isBJETF(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return false
-}
-
-// IsIndex 是否是指数,sh000001,sz399001,bj899100。
-// 板块指数(880xxx 行业/概念, 881xxx 地域)归属上海交易所(ExchangeSH), 也视为指数。
-// 带市场标识的标准代码（前缀、点后缀或完整市场键）统一解析后再分类；扩展市场不在公开支持范围内。
+// IsIndex includes block indices for the standard protocol and local files.
 func IsIndex(code string) bool {
-	if len(code) != 8 && !strings.ContainsAny(code, "./") {
-		return false
-	}
-	if i, err := ParseInstrument(code); err == nil {
-		switch i.Exchange {
-		case ExchangeSH:
-			return isSHIndex(i.Code) || isBlock(i.Code)
-		case ExchangeSZ:
-			return isSZIndex(i.Code)
-		case ExchangeBJ:
-			return isBJIndex(i.Code)
-		}
-		if route, ok := i.Exchange.Route(); ok && route.Protocol == ProtocolStandard {
-			if rules, ok := i.Rules(); ok {
-				return rules.Security == SecurityIndex
-			}
-		}
-		return false
-	}
-	if len(code) != 8 {
-		return false
-	}
-	code = strings.ToLower(code)
-	switch {
-	case code[0:2] == ExchangeSH.String() && isSHIndex(code[2:]):
-		return true
-	case code[0:2] == ExchangeSZ.String() && isSZIndex(code[2:]):
-		return true
-	case code[0:2] == ExchangeBJ.String() && isBJIndex(code[2:]):
-		return true
-	case code[0:2] == ExchangeSH.String() && isBlock(code[2:]):
-		return true
-	}
-	return false
+	_, kind := standardKind(code)
+	return kind == SecurityIndex || kind == SecurityBlock
 }
 
 // isBlock 板块指数: 880xxx(概念/风格/地区) 881xxx(行业), 归属上海交易所。
@@ -244,41 +171,18 @@ func isBJIndex(code string) bool {
 	return code[:3] == "899"
 }
 
-// AddPrefix 添加股票/基金/指数/可转债代码前缀,针对股票/基金/指数/可转债生效,例如000001,会增加前缀sz000001(平安银行),而不是sh000001(上证指数)
-// 板块指数(880xxx/881xxx)增加前缀 sh,例如 880741 -> sh880741(归属上海交易所)。
-// 可转债: 沪市(110/111/113/118)增加前缀 sh, 深市(123/125/126/127/128)增加前缀 sz。
+// AddPrefix is an explicit conversion helper. Query parsers never infer a market.
 func AddPrefix(code string) string {
-	if len(code) == 6 {
-		switch {
-		case isSHStock(code):
-			return ExchangeSH.String() + code
-		case isSZStock(code):
-			return ExchangeSZ.String() + code
-		case isBJStock(code):
-			return ExchangeBJ.String() + code
-
-		case isSHETF(code):
-			return ExchangeSH.String() + code
-		case isSZETF(code):
-			return ExchangeSZ.String() + code
-		case isBJETF(code):
-			return ExchangeBJ.String() + code
-
-		case isSHIndex(code):
-			return ExchangeSH.String() + code
-		case isSZIndex(code):
-			return ExchangeSZ.String() + code
-		case isBJIndex(code):
-			return ExchangeBJ.String() + code
-
-		case isBlock(code):
-			return ExchangeSH.String() + code
-
-		case isSHBond(code):
-			return ExchangeSH.String() + code
-		case isSZBond(code):
-			return ExchangeSZ.String() + code
-		}
+	if len(code) != 6 || !isDigits(code) {
+		return code
+	}
+	switch {
+	case isSZStock(code), isSZETF(code), isSZIndex(code), isSZBond(code):
+		return "sz." + code
+	case isSHStock(code), isSHETF(code), isSHIndex(code), isBlock(code), isSHBond(code):
+		return "sh." + code
+	case isBJStock(code), isBJIndex(code):
+		return "bj." + code
 	}
 	return code
 }

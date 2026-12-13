@@ -18,14 +18,14 @@ func TestMarketInfoRouting(t *testing.T) {
 		day, min           uint8
 		dayScale, minScale int64
 	}{
-		{"sh110075", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, 1000, 10},
-		{"sh019001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, 100, 100},
-		{"sz000001", protocol.MarketSZ, protocol.ProtocolStandard, protocol.KindStock, 9, 7, protocol.SharesPerLot, protocol.SharesPerLot},
-		{"sh510300", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, protocol.SharesPerLot, protocol.SharesPerLot},
-		{"sh000001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindIndex, 9, 7, protocol.SharesPerLot, 0},
-		{"sh880001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindIndex, 9, 7, 1, 1},
-		{"hk00700", protocol.MarketHK, protocol.ProtocolExtended, "", 4, 8, protocol.SharesPerLot, protocol.SharesPerLot},
-		{"hk02800", protocol.MarketHKFund, protocol.ProtocolExtended, "", 4, 8, protocol.SharesPerLot, protocol.SharesPerLot},
+		{"sh.110075", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, 1000, 10},
+		{"sh.019001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, 100, 100},
+		{"sz.000001", protocol.MarketSZ, protocol.ProtocolStandard, protocol.KindStock, 9, 7, protocol.SharesPerLot, protocol.SharesPerLot},
+		{"sh.510300", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, protocol.SharesPerLot, protocol.SharesPerLot},
+		{"sh.000001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindIndex, 9, 7, protocol.SharesPerLot, 0},
+		{"sh.880001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindIndex, 9, 7, 1, 1},
+		{"hk.00700", protocol.MarketHK, protocol.ProtocolExtended, "", 4, 8, protocol.SharesPerLot, protocol.SharesPerLot},
+		{"hk.02800", protocol.MarketHKFund, protocol.ProtocolExtended, "", 4, 8, protocol.SharesPerLot, protocol.SharesPerLot},
 		{"cff.IF2609", protocol.MarketCFF, protocol.ProtocolExtended, "", 4, 8, 1, 1},
 		{"hk.HSI", protocol.MarketHKIndex, protocol.ProtocolExtended, "", 4, 8, 0, 0},
 		{"us.AAPL", protocol.MarketUS, protocol.ProtocolExtended, "", 4, 8, 1, 1},
@@ -69,7 +69,7 @@ func TestMarketInfoRouting(t *testing.T) {
 }
 
 func TestStandardIndexDayAndMinuteVolume(t *testing.T) {
-	i, err := protocol.ParseInstrument("sh000001")
+	i, err := protocol.ParseInstrument("sh.000001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestHKDailyCapturedVolume(t *testing.T) {
 	const single = "1f30303730300000000004000100000000000100912835010180cf4367e6d4436766cf436766d443064e0050c11d0300d07c0f4a"
 	const five = "1f303037303000000000040001000000000005008d2835010100d243cdccd3433433d0430180d3436c925a4f3654010020ba4f4a8e2835013433d5439a99d643cdccd4439a19d643f1797f4fcd870100f006064a8f283501cdccd4430100d5439a99d143cd4cd24389289c4fcee50100f014254a902835010100d343cd4cd4439a99cd4334b3cd43771b3b50cd9b04000086a14a912835010180cf4367e6d4436766cf436766d443064e0050c11d0300d07c0f4a"
 	// 腾讯独立源的不复权日线（2026-10-05 至 10-09），来自：
-	// https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=hk00700,day,2026-10-05,2026-10-09,5,
+	// https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=hk.00700,day,2026-10-05,2026-10-09,5,
 	shares := []int64{8709438, 10030081, 12436640, 30202875, 20422500}
 	info, _ := (protocol.Instrument{Exchange: protocol.ExchangeHK, Code: "00700"}).Rules()
 	var latest protocol.ExKline
