@@ -14,10 +14,10 @@ const (
 
 // CompanyCategory F10 一个分类条目（指向资讯文件的某段）。
 type CompanyCategory struct {
-	Name     string `json:"name"`     // 分类名（公司概况/财务分析/分红扩股…）
-	Filename string `json:"filename"` // 资讯文件名
-	Start    uint32 `json:"start"`    // 文件内偏移
-	Length   uint32 `json:"length"`   // 内容长度
+	Name     string // 分类名（公司概况/财务分析/分红扩股…）
+	Filename string // 资讯文件名
+	Start    uint32 // 文件内偏移
+	Length   uint32 // 内容长度
 }
 
 type companyCat struct{}

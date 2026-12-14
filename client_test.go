@@ -787,11 +787,66 @@ func interfaceFinanceResponse(b []byte) []byte {
 	r[2] = b[2]
 	copy(r[3:9], b[3:9])
 	binary.LittleEndian.PutUint32(r[9:], math.Float32bits(2))
+	binary.LittleEndian.PutUint16(r[15:], 1)
 	binary.LittleEndian.PutUint32(r[25:], math.Float32bits(3))
-	binary.LittleEndian.PutUint32(r[25+7*4:], math.Float32bits(4.5))
-	binary.LittleEndian.PutUint32(r[25+11*4:], math.Float32bits(6))
-	binary.LittleEndian.PutUint32(r[25+26*4:], math.Float32bits(7.5))
+	binary.LittleEndian.PutUint32(r[29:], math.Float32bits(1966))
+	binary.LittleEndian.PutUint32(r[33:], math.Float32bits(-1.5))
+	binary.LittleEndian.PutUint32(r[37:], math.Float32bits(12.5))
+	binary.LittleEndian.PutUint32(r[49:], math.Float32bits(0.25))
+	binary.LittleEndian.PutUint32(r[53:], math.Float32bits(4.5))
+	binary.LittleEndian.PutUint32(r[69:], math.Float32bits(6))
+	binary.LittleEndian.PutUint32(r[77:], math.Float32bits(-0.5))
+	binary.LittleEndian.PutUint32(r[85:], math.Float32bits(96))
+	binary.LittleEndian.PutUint32(r[89:], math.Float32bits(18))
+	binary.LittleEndian.PutUint32(r[93:], math.Float32bits(8.75))
+	binary.LittleEndian.PutUint32(r[109:], math.Float32bits(4))
+	binary.LittleEndian.PutUint32(r[113:], math.Float32bits(-2.5))
+	binary.LittleEndian.PutUint32(r[125:], math.Float32bits(8))
+	binary.LittleEndian.PutUint32(r[129:], math.Float32bits(7.5))
+	binary.LittleEndian.PutUint32(r[137:], math.Float32bits(3.125))
+	binary.LittleEndian.PutUint32(r[141:], math.Float32bits(9))
 	return r
+}
+
+func TestFinanceRejectsMismatchedResponse(t *testing.T) {
+	for _, tc := range []struct {
+		market uint8
+		code   string
+	}{
+		{protocol.ExchangeSH.Uint8(), "600000"},
+		{protocol.ExchangeSZ.Uint8(), "600519"},
+	} {
+		c := respondingTestClient(t, false, func(_, b []byte) []byte {
+			r := interfaceFinanceResponse(b)
+			r[2] = tc.market
+			copy(r[3:9], tc.code)
+			return r
+		})
+		if got, err := c.GetFinanceInfo("sh/stock.600519"); err == nil || got != nil {
+			t.Errorf("accepted finance response %d.%s: %v, %v", tc.market, tc.code, got, err)
+		}
+	}
+}
+
+func TestFinanceRejectsWrongResponseType(t *testing.T) {
+	c := respondingTestClient(t, false, func(h, _ []byte) []byte {
+		binary.LittleEndian.PutUint16(h[10:12], protocol.TypeCount)
+		return []byte{1, 0}
+	})
+	if got, err := c.GetFinanceInfo("sh.600519"); err == nil || got != nil {
+		t.Fatal(got, err)
+	}
+}
+
+func TestFinanceRejectsBondBeforeWrite(t *testing.T) {
+	var requests atomic.Int32
+	c := respondingTestClient(t, false, func(_, b []byte) []byte {
+		requests.Add(1)
+		return interfaceFinanceResponse(b)
+	})
+	if got, err := c.GetFinanceInfo("sz127045"); err == nil || got != nil || requests.Load() != 0 {
+		t.Fatal(got, err, requests.Load())
+	}
 }
 
 func TestClientInterfaceRoutesStandardCapabilities(t *testing.T) {
@@ -875,6 +930,12 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 	}
 	f, err := api.GetFinanceInfo(code)
 	if err != nil || f.LiuTongGuBen != 20_000 || f.ZongGuBen != 30_000 ||
+		f.Industry != 1 || f.CSRCIndustryCode != 1966 ||
+		f.TongQiJingLiRun != -1_500 || f.TongQiYingYeShouRu != 12_500 ||
+		f.MeiGuShouYi != 0.25 || f.ShaoShuGuDongQuanYi != -500 || f.JingZiChan != 96_000 ||
+		f.ZhuYingShouRu != 18_000 || f.YingYeChengBen != 8_750 ||
+		f.JingYingXianJinLiu != 4_000 || f.ZongXianJinLiu != -2_500 || f.ShuiHouLiRun != 8_000 ||
+		f.MeiGuJingZiChan != 3.125 || f.BaoLiu2 != 9 ||
 		f.ZongZiChan != 4_500 || f.GuDongRenShu != 6 || f.JingLiRun != 7_500 {
 		t.Fatal(f, err)
 	}
@@ -952,6 +1013,9 @@ func TestClientInterfaceRejectsUnsupportedCapabilities(t *testing.T) {
 	m.dial[0] = func(_ context.Context) (protocolClient, error) { dials.Add(1); return nil, io.ErrClosedPipe }
 	if _, err := unified.GetFinanceInfo("hk.00700"); err == nil {
 		t.Fatal("HK finance accepted")
+	}
+	if _, err := unified.GetFinanceInfo("sh/bond.113052"); err == nil {
+		t.Fatal("convertible bond finance accepted")
 	}
 	if _, err := unified.GetCompanyContent("sz.too-long", "a", 0, 1); err == nil {
 		t.Fatal("invalid code accepted")

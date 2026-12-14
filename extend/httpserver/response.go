@@ -16,8 +16,13 @@ type Response struct {
 
 // respondOK 成功响应
 func respondOK(w http.ResponseWriter, data any) {
+	body, err := json.Marshal(Response{Code: 0, Msg: "ok", Data: data})
+	if err != nil {
+		respondErr(w, http.StatusInternalServerError, "响应数据无法编码为 JSON")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(Response{Code: 0, Msg: "ok", Data: data})
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // respondErr 错误响应

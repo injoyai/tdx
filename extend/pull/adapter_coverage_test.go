@@ -43,7 +43,7 @@ func coverageTestService(t *testing.T, start string) (*Service, model.Code) {
 
 func coverageTestMinutes(t *testing.T, day time.Time) []*model.KlineMinute {
 	t.Helper()
-	rows, err := tradesToMinutes(day, fallbackTrades(day), 1000, protocol.StandardRules(protocol.SecurityStock))
+	rows, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StandardRules(protocol.SecurityStock))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestMinuteCoverageRetriesIncompleteYearEnd(t *testing.T) {
 		},
 		trades: func(day time.Time) (protocol.Trades, error) {
 			tradeDays = append(tradeDays, day.Format(time.DateOnly))
-			return fallbackTrades(day), tradeErr
+			return fallbackTrades(), tradeErr
 		},
 	}
 	check := func(wantThrough string, wantRows int, wantVolume int64, wantComplete bool) {
@@ -202,7 +202,7 @@ func TestMinuteCoverageTruncatesAfterUnverifiedRewrite(t *testing.T) {
 		},
 		trades: func(day time.Time) (protocol.Trades, error) {
 			tradeDays = append(tradeDays, day.Format(time.DateOnly))
-			return fallbackTrades(day), nil
+			return fallbackTrades(), nil
 		},
 	}
 	if err := pullMinutes(s, code, last.AddDate(0, 0, 4), func(string) ([]*model.KlineMinute, error) {
@@ -267,9 +267,9 @@ func TestMinuteCoverageRejectsOffGridMinutes(t *testing.T) {
 			date := day.Format(time.DateOnly)
 			now := day.AddDate(1, 0, 0)
 			trades := protocol.Trades{
-				{Time: day.Add(9*time.Hour + 25*time.Minute), Volume: 1, Price: 10},
-				{Time: day.Add(9*time.Hour + 30*time.Minute), Volume: 5, Price: 10},
-				{Time: day.Add(11*time.Hour + 29*time.Minute), Volume: 4, Price: 10},
+				{Time: "09:25", Volume: 1, Price: 10},
+				{Time: "09:30", Volume: 5, Price: 10},
+				{Time: "11:29", Volume: 4, Price: 10},
 			}
 			f := &minuteFallback{
 				days: func(time.Time) ([]tdx.Kline, error) {
@@ -552,7 +552,7 @@ func TestMinuteFetchPreservesConcurrentCorrection(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: day.Format(time.DateOnly), Volume: 1000}}, nil
 		},
-		trades: func(day time.Time) (protocol.Trades, error) { return fallbackTrades(day), nil },
+		trades: func(day time.Time) (protocol.Trades, error) { return fallbackTrades(), nil },
 	}
 	pullErr := pullMinutes(s, code, day.AddDate(0, 0, 1), func(string) ([]*model.KlineMinute, error) {
 		// Simulate a newer writer committing after the source snapshot was fixed but before fetch returns it.
@@ -589,7 +589,7 @@ func TestNativeHistoryPreservesIncompleteDays(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: day.Format(time.DateOnly), Volume: 1000}}, nil
 		},
-		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(d), nil },
+		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil },
 	}
 	empty := func(string) ([]*model.KlineMinute, error) { return nil, nil }
 	if err := pullMinutes(s, code, day.Add(40*time.Hour), empty, f); err != nil {
@@ -726,7 +726,7 @@ func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: "2025-12-30", Volume: 1000}, {Time: "2025-12-31", Volume: 1000}}, nil
 		},
-		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(d), nil },
+		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil },
 	}
 	fetch := func(string) ([]*model.KlineMinute, error) { return []*model.KlineMinute{bad}, nil }
 	for _, fail := range []bool{false, true} {
@@ -735,7 +735,7 @@ func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
 				if d.Equal(day) {
 					return nil, network
 				}
-				return fallbackTrades(d), nil
+				return fallbackTrades(), nil
 			}
 		}
 		err := pullMinutes(s, code, now, fetch, f)
@@ -751,12 +751,99 @@ func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
 		}
 	}
 	bad.Volume = 400
-	f.trades = func(d time.Time) (protocol.Trades, error) { return fallbackTrades(d), nil }
+	f.trades = func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil }
 	if err := pullMinutes(s, code, now, fetch, f); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.QueryMinute(code, bad.Time, bad.Time)
 	if err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], bad) {
 		t.Fatal(rows, err)
+	}
+}
+
+func TestFuturesMinuteSnapshot(t *testing.T) {
+	code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+	for _, tc := range []struct {
+		name       string
+		now        time.Time
+		historical bool
+	}{
+		{"current", time.Date(2026, 1, 2, 15, 0, 0, 0, protocol.Location()), false},
+		{"next source year", time.Date(2025, 12, 31, 21, 0, 0, 0, protocol.Location()), false},
+		{"historical", time.Date(2027, 1, 2, 15, 0, 0, 0, protocol.Location()), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := minuteTestService(t, Config{StartAt: "20251231", Codes: []string{code.Key()}})
+			const night = "2026-01-02 23:59"
+			early := &model.KlineMinute{Time: "2026-01-02 00:00", Close: 2}
+			old := &model.KlineMinute{Time: night, Close: 1}
+			corrected := &model.KlineMinute{Time: night, Close: 4}
+			if err := s.SaveMinute(code, 2026, "", []*model.KlineMinute{early, old}); err != nil {
+				t.Fatal(err)
+			}
+			result, err := pullMinutesResult(s, code, tc.now, func(string) ([]*model.KlineMinute, error) {
+				// 远端请求尚未返回时，另一写入方更正夜盘。
+				return []*model.KlineMinute{old}, s.SaveMinute(code, 2026, night, []*model.KlineMinute{corrected})
+			}, nil)
+			if !errors.Is(err, storage.ErrMinuteRangeChanged) || result.Saved != 0 {
+				t.Fatalf("快照冲突时不应提交 %+v, %v", result, err)
+			}
+			if cov, err := s.QueryMinuteCoverage(code, 2026); err != nil || cov != nil {
+				t.Fatal("冲突后错误标记完成", cov, err)
+			}
+			day := &model.KlineMinute{Time: "2026-01-02 09:01", Close: 3}
+			if err := pullMinutes(s, code, tc.now, func(string) ([]*model.KlineMinute, error) {
+				return []*model.KlineMinute{day}, nil
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.QueryMinute(code, "", "")
+			if err != nil || !reflect.DeepEqual(rows, []*model.KlineMinute{early, day, corrected}) {
+				t.Fatalf("重试未保留凌晨、日盘和更正后的夜盘 %+v, %v", rows, err)
+			}
+			if done, err := s.MinuteYearComplete(code, 2026, "2026-01-01 00:00"); err != nil || done != tc.historical {
+				t.Fatal("历史扫描标记错误", done, err)
+			}
+		})
+	}
+}
+
+type appendBeforeReplaceStore struct {
+	storage.BarStore
+	ranges storage.MinuteRangeStore
+	tail   *model.KlineMinute
+}
+
+func (s *appendBeforeReplaceStore) ReplaceMinuteRange(code model.Code, year int, batch storage.MinuteRange) error {
+	if err := s.SaveMinute(code, year, s.tail.Time, []*model.KlineMinute{s.tail}, nil); err != nil {
+		return err
+	}
+	return s.ranges.ReplaceMinuteRange(code, year, batch)
+}
+
+func TestFuturesMinuteConcurrentAppend(t *testing.T) {
+	db := minuteTestStore(t)
+	tail := &model.KlineMinute{Time: "2026-12-14 21:01", Close: 3}
+	store := &appendBeforeReplaceStore{BarStore: db, ranges: db, tail: tail}
+	code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+	s, err := New(&Config{Store: store, StartAt: "20261201", Codes: []string{code.Key()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	night := &model.KlineMinute{Time: "2026-12-11 23:59", Close: 1}
+	if err := s.SaveMinute(code, 2026, "", []*model.KlineMinute{night}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 14, 15, 30, 0, 0, protocol.Location())
+	err = pullMinutes(s, code, now, func(string) ([]*model.KlineMinute, error) {
+		return []*model.KlineMinute{{Time: "2026-12-11 00:00", Close: 2}}, nil
+	}, nil)
+	if !errors.Is(err, storage.ErrMinuteRangeChanged) {
+		t.Fatalf("并发追加应阻止旧快照写入，得到 %v", err)
+	}
+	rows, err := db.QueryMinute(code, "", "")
+	if err != nil || !reflect.DeepEqual(rows, []*model.KlineMinute{night, tail}) {
+		t.Fatalf("并发追加被覆盖 %+v, %v", rows, err)
 	}
 }

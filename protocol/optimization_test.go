@@ -3,7 +3,6 @@ package protocol
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -135,7 +134,10 @@ func TestMergeRetainsFieldsAndHandlesLargePeriod(t *testing.T) {
 		}
 	}
 	for _, n := range []int{5, math.MaxInt} {
-		got := ks.Merge241(n)
+		got, err := ks.Merge241(n)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got[1].Last != 9 || got[1].Order != 7 || got[1].UpCount != 6 || got[1].DownCount != 7 {
 			t.Fatalf("Merge241(%d) lost fields: %+v", n, got[1])
 		}
@@ -145,28 +147,27 @@ func TestMergeRetainsFieldsAndHandlesLargePeriod(t *testing.T) {
 	}
 }
 
-func TestEmptyDecoderJSONCompatibility(t *testing.T) {
+func TestEmptyDecoderResults(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		decode func() (any, error)
-		want   string
+		want   any
 	}{
-		{"code", func() (any, error) { return MCode.Decode([]byte{0, 0}) }, `{"Count":0,"List":null}`},
-		{"kline", func() (any, error) { return MKline.Decode([]byte{0, 0}, KlineCache{}) }, `{"Count":0,"List":null}`},
-		{"trade", func() (any, error) { return MTrade.Decode([]byte{0, 0}, TradeCache{}) }, `{"Count":0,"List":null}`},
-		{"history trade", func() (any, error) { return MHistoryTrade.Decode(make([]byte, 6), TradeCache{}) }, `{"Count":0,"List":null}`},
-		{"minute", func() (any, error) { return MMinute.Decode(make([]byte, 6)) }, `{"Count":0,"List":null}`},
-		{"history minute", func() (any, error) { return MHistoryMinute.Decode(make([]byte, 6)) }, `{"Count":0,"List":null}`},
-		{"quote", func() (any, error) { return MQuote.Decode(make([]byte, 4)) }, `[]`},
+		{"code", func() (any, error) { return MCode.Decode([]byte{0, 0}) }, &CodeResp{}},
+		{"kline", func() (any, error) { return MKline.Decode([]byte{0, 0}, KlineCache{}) }, &KlineResp{}},
+		{"trade", func() (any, error) { return MTrade.Decode([]byte{0, 0}, TradeCache{}) }, &TradeResp{}},
+		{"history trade", func() (any, error) { return MHistoryTrade.Decode(make([]byte, 6), TradeCache{}) }, &TradeResp{}},
+		{"minute", func() (any, error) { return MMinute.Decode(make([]byte, 6)) }, &MinuteResp{}},
+		{"history minute", func() (any, error) { return MHistoryMinute.Decode(make([]byte, 6)) }, &MinuteResp{}},
+		{"quote", func() (any, error) { return MQuote.Decode(make([]byte, 4)) }, QuotesResp{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, e := tc.decode()
 			if e != nil {
 				t.Fatal(e)
 			}
-			got, e := json.Marshal(r)
-			if e != nil || string(got) != tc.want {
-				t.Fatalf("empty JSON=%s %v", got, e)
+			if !reflect.DeepEqual(r, tc.want) {
+				t.Fatalf("empty decode = %#v, want %#v", r, tc.want)
 			}
 		})
 	}
@@ -176,20 +177,22 @@ func TestTradeClockAndDateValidation(t *testing.T) {
 	for _, clock := range []uint16{0, 570, 690, 781, 1439, 1440, 65535} {
 		data := []byte{1, 0, 0, 0, 10, 1, 2, 0, 0}
 		binary.LittleEndian.PutUint16(data[2:], clock)
-		r, err := MTrade.Decode(data, TradeCache{Date: "20250102", Code: "sz.000001"})
+		r, err := MTrade.Decode(data, TradeCache{Code: "sz.000001"})
 		if clock >= 1440 {
 			if err == nil || r != nil {
 				t.Fatal("accepted invalid clock", clock)
 			}
 			continue
 		}
-		want := time.Date(2025, 1, 2, int(clock)/60, int(clock)%60, 0, 0, Location())
+		want := (time.Time{}).Add(time.Duration(clock) * time.Minute).Format("15:04")
 		if err != nil || r.List[0].Time != want {
 			t.Fatal("clock changed", clock, r, err)
 		}
 	}
-	if _, err := MTrade.Decode([]byte{1, 0, 0, 0, 10, 1, 2, 0, 0}, TradeCache{Date: "20250230"}); err == nil {
-		t.Fatal("accepted invalid date")
+	for _, date := range []string{"", "20250230", "00000101"} {
+		if _, err := MHistoryTrade.Frame(date, "sz.000001", 0, 1); err == nil {
+			t.Fatal("accepted invalid history date", date)
+		}
 	}
 }
 

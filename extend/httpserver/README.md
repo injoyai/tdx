@@ -90,6 +90,10 @@ func main() {
 }
 ```
 
+查询过程中 SDK 返回错误时，HTTP 状态为 200，响应体中 `code=1`。成功结果无法编码为 JSON 时，服务返回 HTTP 500 和上述错误结构。
+
+F10 分类和扩展行情原始记录使用 Go 字段名，例如 `Filename`、`AvgPrice` 和 `SettlementPrice`。标准报价和实时分笔的时间输出规则见各自接口说明。
+
 ## API 路由
 
 ### 健康检查
@@ -115,13 +119,23 @@ func main() {
 | 路径 | 参数 | 说明 |
 | --- | --- | --- |
 | `GET /quote` | `codes` | 获取实时行情报价(支持多个代码) |
-| `GET /call_auction` | `code` | 获取集合竞价数据 |
+| `GET /call_auction` | `code` | 获取集合竞价快照，时间仅含时分秒 |
 | `GET /gbbq` | `code` | 获取除权除息(股本变更)数据 |
 | `GET /finance` | `code` | 获取财务信息 |
 | `GET /company/category` | `code` | 获取公司信息(F10)文件目录 |
 | `GET /company/content` | `code`, `filename`, `start`, `length` | 获取公司信息(F10)文件内容 |
 
+`GET /quote` 返回的标准报价省略 `data[i].Standard.Kline.Time`。`data[i].Standard.ServerTime` 保留报文原值的十进制字符串，不能用作报价时间戳。带时间的 K 线接口不受影响。
+
+`GET /call_auction?code=sh.600000` 返回的 `data.List[i].Time` 为 `HH:MM:SS` 字符串，例如 `"09:15:02"`。快照可能跨日保留，无法据此确定交易日。接口不支持按日期查询，传入 `date`（包括空值）返回 HTTP 400。
+
 财务和 F10 通过 `code` 指定证券，例如 `GET /finance?code=sh.600000`。
+
+`GET /finance` 不支持可转债，此类请求返回 HTTP 400。财务响应的市场或代码不匹配、浮点字段含 NaN 或无穷值时，SDK 返回查询错误。
+
+`GET /finance` 的 `data` 使用 `protocol.FinanceInfo` 的字段名。金额单位为元，股本单位为股，每股收益和每股净资产单位为元/股。`BaoLiu1` 已更名为 `MeiGuJingZiChan`，数值不变。`BaoLiu2` 保持原样。升级时请同步更新 JSON 解析，详见[财务字段迁移](../../docs/v2-migration.md#财务字段迁移)。
+
+股票财务数据的 `CSRCIndustryCode` 为行业分类数字码，例如 `1966` 对应 J66。原字段 `GuoJiaGu` 已移除，`Industry` 保持原值。
 
 ### 分时/成交
 
@@ -129,10 +143,18 @@ func main() {
 | --- | --- | --- |
 | `GET /minute` | `code` | 获取当日分时数据 |
 | `GET /minute/history` | `date`, `code` | 获取历史分时数据 |
-| `GET /trade` | `code`, `start`, `count` | 获取当日分笔成交明细(分页) |
-| `GET /trade/all` | `code` | 获取当日全部分笔成交明细 |
+| `GET /trade` | `code`, `start`, `count` | 获取一页实时分笔成交明细 |
+| `GET /trade/all` | `code` | 获取全部可用实时分笔成交明细 |
 | `GET /trade/history` | `date`, `code`, `start`, `count` | 获取历史分笔成交明细(分页) |
 | `GET /trade/history/day` | `date`, `code` | 获取指定日期全部分笔成交明细 |
+
+`/minute` 传入 `date`（包括空值）返回 HTTP 400。按日期查询请用 `/minute/history?code=sh.510300&date=20261211`。实时分时的 `data.Date` 为空，历史分时返回请求日期。沪深 ETF/LOF 的 `data.List[i].Price` 单位为元/份，`Standard.Price` 保留原始解码值。
+
+标准实时和历史分笔的 `data.List[i].Standard.Time` 都是 `HH:MM`，例如 `"09:30"`。统一字段 `data.List[i].Time` 为 `HH:MM:SS`，例如 `"09:30:00"`。标准报文只精确到分钟，秒补零。
+
+实时分笔的 `data.Date` 和 `data.List[i].Date` 为空。休市时可能仍返回之前的成交，不能根据查询时间推断交易日。
+
+`/trade` 和 `/trade/all` 传入 `date`（包括空值）返回 HTTP 400。按日期查询请用 `/trade/history` 或 `/trade/history/day`，请求日期保留在 `data.Date` 和 `data.List[i].Date`（`YYYYMMDD`）。
 
 ### K线（股票、指数与扩展品种）
 

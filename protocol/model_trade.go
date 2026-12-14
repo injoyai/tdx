@@ -6,7 +6,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/injoyai/base/types"
 	"github.com/injoyai/conv"
 )
 
@@ -15,13 +14,13 @@ type TradeResp struct {
 	List  Trades
 }
 
-// Trade 分时成交, 时间没有到秒，客户端上也没有,东方客户端能显示秒
+// Trade 标准分笔成交。实时与历史报文都只提供日内分钟数。
 type Trade struct {
-	Time   time.Time //时间, 09:30
-	Price  float64   // 成交价，元（指数为点）
-	Volume int       // 原始量槽位，股票每手百股、可转债每手十张，标准指数为百元
-	Status int       //0是买，1是卖，2中性/汇总 中途也可能出现2,例20241115(sz.000001)的14:56
-	Number int       //单数,历史数据该字段无效
+	Time   string  // HH:MM，不含交易日期和时区
+	Price  float64 // 成交价，元（指数为点）
+	Volume int     // 原始量槽位，股票每手百股、可转债每手十张，标准指数为百元
+	Status int     //0是买，1是卖，2中性/汇总 中途也可能出现2,例20241115(sz.000001)的14:56
+	Number int     //单数,历史数据该字段无效
 }
 
 func (t *Trade) String() string {
@@ -104,10 +103,6 @@ func decodeTrades(bs []byte, count uint16, c TradeCache, historical bool) (*Trad
 	if count == 0 {
 		return resp, nil
 	}
-	date, err := time.ParseInLocation("20060102", c.Date, Location())
-	if err != nil {
-		return nil, err
-	}
 	resp.List = make(Trades, 0, count)
 	divisor := standardMarketInfo(c.Code).Trade.PriceDivisor
 	var lastPrice int64
@@ -119,10 +114,9 @@ func decodeTrades(bs []byte, count uint16, c TradeCache, historical bool) (*Trad
 		if clock >= 24*60 {
 			return nil, fmt.Errorf("成交记录 %d: 无效时间 %d", i, clock)
 		}
-		t := time.Date(date.Year(), date.Month(), date.Day(), clock/60, clock%60, 0, 0, Location())
-		mt := &Trade{Time: t}
 		bs = bs[2:]
 		var values [5]int
+		var err error
 		for field := 0; field < fields; field++ {
 			bs, values[field], err = cutIntChecked(bs)
 			if err != nil {
@@ -130,9 +124,12 @@ func decodeTrades(bs []byte, count uint16, c TradeCache, historical bool) (*Trad
 			}
 		}
 		lastPrice += int64(values[0]) // 先累计线上整数分，再换算为元。
-		mt.Price = float64(lastPrice) / 100 / divisor
-		mt.Volume = values[1]
-		mt.Status = values[2]
+		mt := &Trade{
+			Time:   fmt.Sprintf("%02d:%02d", clock/60, clock%60),
+			Price:  float64(lastPrice) / 100 / divisor,
+			Volume: values[1],
+			Status: values[2],
+		}
 		if !historical {
 			mt.Number = values[2]
 			mt.Status = values[3]
@@ -156,37 +153,6 @@ func (ts Trades) SideVolumes() (sell int64, buy int64) {
 		}
 	}
 	return
-}
-
-// Klines 按分笔自带的交易日期与时区合并为沪深 241 根盘中分钟线，保留 09:30 竞价，按每手百股计算成交额。
-// 当日首笔有效成交前没有已知价格，空分钟四价为零。之后的空分钟沿用上根收盘。
-func (ts Trades) Klines() Klines {
-	//按天分割
-	m := make(types.SortMap[int64, Trades])
-	for _, v := range ts {
-		// 盘后成交保留在分笔中，不能算入 15:00 的收盘分钟。
-		if minutes(v.Time) > 15*60 {
-			continue
-		}
-		//获取当天零点的时间戳
-		unix := time.Date(v.Time.Year(), v.Time.Month(), v.Time.Day(), 0, 0, 0, 0, v.Time.Location()).Unix()
-		m[unix] = append(m[unix], v)
-	}
-
-	//按天排序
-	mKline := types.SortMap[int64, Klines]{}
-	for date, v := range m {
-		//生成一分钟k线
-		t := time.Unix(date, 0).In(v[0].Time.Location())
-		mKline[date] = v.klinesForDay(t)
-	}
-	//按时间排序
-	lss := mKline.Sort()
-	ls := Klines{}
-	for _, v := range lss {
-		ls = append(ls, v...)
-	}
-	return ls
 }
 
 // Kline 合并分时成交为一根 K 线；last 与分笔价格同单位（元/指数点），成交额为元。
@@ -223,40 +189,47 @@ func (ts Trades) Kline(t time.Time, last float64) *Kline {
 	return k
 }
 
-// kline1 生成一分钟k线,一天
-func (ts Trades) klinesForDay(date time.Time) Klines {
-	_929 := 569  //9:29 的分钟
-	_1130 := 690 //11:30 的分钟
-	_1300 := 780 //13:00 的分钟
-	_1500 := 900 //15:00 的分钟
-	m := map[int]Trades{}
-	//分组,按
-	for _, v := range ts {
-		ms := minutes(v.Time)
-		t := conv.Select(ms < _929, _929, ms)
-		t++
-		t = conv.Select(t > _1130 && t <= _1300, _1130, t)
-		t = conv.Select(t > _1500, _1500, t)
-		m[t] = append(m[t], v)
+// Klines 将同一交易日的分笔合成沪深 241 根分钟线，date 为 YYYYMMDD。
+// 同分钟按输入顺序计算开收盘。盘后成交不参与合成，无盘中记录时返回空切片。
+// 首笔有效成交前空分钟四价为零，之后沿用上根收盘。成交额按每手百股计算。
+func (ts Trades) Klines(date string) (Klines, error) {
+	day, err := parseTradeDay(date)
+	if err != nil {
+		return nil, err
 	}
-	//合并
-	ls := make(Klines, 0, len(minutes241))
+	groups := make(map[int]Trades)
+	for i, v := range ts {
+		if v == nil {
+			return nil, fmt.Errorf("第 %d 条分笔为空", i+1)
+		}
+		at, err := time.Parse("15:04", v.Time)
+		if err != nil || len(v.Time) != len("15:04") {
+			return nil, fmt.Errorf("第 %d 条分笔时间无效 %q", i+1, v.Time)
+		}
+		m := minutes(at)
+		if m > 15*60 {
+			continue
+		}
+		// 竞价归入 09:30，连续交易归入下一分钟，午休和收盘边界不向后跨。
+		end := min(max(m+1, 9*60+30), 15*60)
+		if end > 11*60+30 && end <= 13*60 {
+			end = 11*60 + 30
+		}
+		groups[end] = append(groups[end], v)
+	}
+	if len(groups) == 0 {
+		return Klines{}, nil
+	}
+	out := make(Klines, 0, len(minutes241))
 	var last float64
-	for _, v := range minutes241 {
-		k := m[v].Kline(time.Date(date.Year(), date.Month(), date.Day(), v/60, v%60, 0, 0, date.Location()), last)
+	for _, m := range minutes241 {
+		k := groups[m].Kline(day.Add(time.Duration(m)*time.Minute), last)
 		last = k.Close
-		ls = append(ls, k)
+		out = append(out, k)
 	}
-	return ls
+	return out, nil
 }
 
-/*
-
-
-
- */
-
 type TradeCache struct {
-	Date string //日期
-	Code string //计算倍数
+	Code string // 用于确定价格倍率
 }

@@ -105,16 +105,19 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 			return false
 		}
 
-		tss = append(tss, resp.List...)
-
 		// 竞价／午休合成继续复用标准算法，CSV 使用统一业务字段。
-		raw, rawErr := resp.StandardResponse()
-		if rawErr != nil {
-			err = rawErr
+		trades, tradeErr := standardDayTrades(resp, date)
+		if tradeErr != nil {
+			err = tradeErr
 			return false
 		}
-		ks := raw.List.Klines()
+		ks, mergeErr := trades.Klines(date)
+		if mergeErr != nil {
+			err = mergeErr
+			return false
+		}
 
+		tss = append(tss, resp.List...)
 		kss1 = append(kss1, ks...)
 
 		return true
@@ -123,10 +126,22 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 	if err != nil {
 		return
 	}
+
+	// 先完成各周期合并，避免日历重复等输入错误导致只更新部分 CSV。
+	periods := []int{1, 5, 15, 30, 60}
+	bars := map[int]protocol.Klines{1: kss1}
+	for _, period := range periods[1:] {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		bars[period], err = kss1.Merge241(period)
+		if err != nil {
+			return fmt.Errorf("pull: %s %d 年合并 %d 分钟线: %w", code, year, period, err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
 	filename := instrument.StorageCode() + "-" + conv.String(year) + ".csv"
 	if err := export.TradesToCSVForCode(filepath.Join(p.Dir, "分时成交", filename), code, tss); err != nil {
 		return err
@@ -135,14 +150,11 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 	if p.CodeName != nil {
 		name = p.CodeName(code)
 	}
-	for _, period := range []int{1, 5, 15, 30, 60} {
+	for _, period := range periods {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ks := kss1
-		if period > 1 {
-			ks = kss1.Merge241(period)
-		}
+		ks := bars[period]
 		rows := make([]tdx.Kline, 0, len(ks))
 		for _, k := range ks {
 			volume, amount := tradeBarValues(k, info.Trade)
@@ -154,6 +166,23 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		}
 	}
 	return nil
+}
+
+// 标准报文只有时分，提取原始记录前要在统一结果中确认每条记录属于请求日。
+func standardDayTrades(resp *tdx.TradeResp, date string) (protocol.Trades, error) {
+	if resp == nil || resp.Date != date || date == "" {
+		return nil, fmt.Errorf("历史分笔响应与请求交易日 %s 不符", date)
+	}
+	for i, row := range resp.List {
+		if row.Date != date {
+			return nil, fmt.Errorf("第 %d 条历史分笔交易日 %q 与请求日 %s 不符", i+1, row.Date, date)
+		}
+	}
+	raw, err := resp.StandardResponse()
+	if err != nil {
+		return nil, err
+	}
+	return raw.List, nil
 }
 
 // Trades.Klines 保留原始分笔量，金额按每手百股计算。补线和 CSV 按同一分笔规则转换。

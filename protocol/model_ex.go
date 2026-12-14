@@ -32,108 +32,108 @@ const exPrefix byte = 0x01
 
 // ExMarket 扩展市场。
 type ExMarket struct {
-	Market    uint16 `json:"market"`
-	Category  uint8  `json:"category"`
-	Name      string `json:"name"`
-	ShortName string `json:"shortName"`
+	Market    uint16
+	Category  uint8
+	Name      string
+	ShortName string
 }
 
 // ExInstrument 扩展品种(代码表项)。
 type ExInstrument struct {
-	Category uint8  `json:"category"`
-	Market   uint8  `json:"market"`
-	Code     string `json:"code"`
-	Name     string `json:"name"`
-	Desc     string `json:"desc"`
+	Category uint8
+	Market   uint8
+	Code     string
+	Name     string
+	Desc     string
 }
 
 // ExQuote 扩展单品种五档行情。
 type ExQuote struct {
-	Market    uint8      `json:"market"`
-	Code      string     `json:"code"`
-	PreClose  float64    `json:"preClose"`  // 昨收/昨结，原始浮点值，原币种/报价单位
-	Open      float64    `json:"open"`      // 开盘价，原始浮点值，原币种/报价单位
-	High      float64    `json:"high"`      // 最高价，原始浮点值，原币种/报价单位
-	Low       float64    `json:"low"`       // 最低价，原始浮点值，原币种/报价单位
-	Price     float64    `json:"price"`     // 最新价，原币种/报价单位
-	KaiCang   uint32     `json:"kaiCang"`   // 开仓
-	ZongLiang uint32     `json:"zongLiang"` // 总量
-	XianLiang uint32     `json:"xianLiang"` // 现量
-	NeiPan    uint32     `json:"neiPan"`    // 内盘
-	WaiPan    uint32     `json:"waiPan"`    // 外盘
-	ChiCang   uint32     `json:"chiCang"`   // 持仓
-	Bid       [5]float64 `json:"bid"`       // 买一至买五价格，原币种/报价单位
-	BidVol    [5]uint32  `json:"bidVol"`
-	Ask       [5]float64 `json:"ask"` // 卖一至卖五价格，原币种/报价单位
-	AskVol    [5]uint32  `json:"askVol"`
+	Market    uint8
+	Code      string
+	PreClose  float64    // 昨收/昨结，原始浮点值，原币种/报价单位
+	Open      float64    // 开盘价，原始浮点值，原币种/报价单位
+	High      float64    // 最高价，原始浮点值，原币种/报价单位
+	Low       float64    // 最低价，原始浮点值，原币种/报价单位
+	Price     float64    // 最新价，原币种/报价单位
+	KaiCang   uint32     // 开仓
+	ZongLiang uint32     // 总量
+	XianLiang uint32     // 现量
+	NeiPan    uint32     // 内盘
+	WaiPan    uint32     // 外盘
+	ChiCang   uint32     // 持仓
+	Bid       [5]float64 // 买一至买五价格，原币种/报价单位
+	BidVol    [5]uint32
+	Ask       [5]float64 // 卖一至卖五价格，原币种/报价单位
+	AskVol    [5]uint32
 }
 
 // ExKline 扩展K线一根。
 type ExKline struct {
-	Datetime string  `json:"datetime"`
-	Open     float64 `json:"open"`     // 开盘价，原始浮点值，原币种/报价单位
-	High     float64 `json:"high"`     // 最高价，原始浮点值，原币种/报价单位
-	Low      float64 `json:"low"`      // 最低价，原始浮点值，原币种/报价单位
-	Close    float64 `json:"close"`    // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
-	Position uint32  `json:"position"` // 原始整数值，期货为持仓
-	Trade    uint32  `json:"trade"`    // 成交量
-	Price    float64 `json:"price"`    // 结算价，原币种/报价单位
-	Amount   float64 `json:"amount"`   // Position 字节按 float32 重解释，港美股周期 4 日线及分钟线为原币种成交额
+	Datetime string
+	Open     float64 // 开盘价，原始浮点值，原币种/报价单位
+	High     float64 // 最高价，原始浮点值，原币种/报价单位
+	Low      float64 // 最低价，原始浮点值，原币种/报价单位
+	Close    float64 // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
+	Position uint32  // 原始整数值，期货为持仓
+	Trade    uint32  // 成交量
+	Price    float64 // 结算价，原币种/报价单位
+	Amount   float64 // Position 字节按 float32 重解释，港美股周期 4 日线及分钟线为原币种成交额
 }
 
 // ExMinuteTick 扩展分时一笔。
 type ExMinuteTick struct {
-	Hour         int     `json:"hour"`
-	Minute       int     `json:"minute"`
-	Price        float64 `json:"price"`    // 分时价格，原币种/报价单位
-	AvgPrice     float64 `json:"avgPrice"` // 分时均价，原币种/报价单位
-	Volume       uint32  `json:"volume"`
-	OpenInterest uint32  `json:"openInterest"`
+	Hour         int
+	Minute       int
+	Price        float64 // 分时价格，原币种/报价单位
+	AvgPrice     float64 // 分时均价，原币种/报价单位
+	Volume       uint32
+	OpenInterest uint32
 }
 
 // ExTradeTick 扩展分笔成交一笔。
 type ExTradeTick struct {
-	Hour       int    `json:"hour"`
-	Minute     int    `json:"minute"`
-	Second     int    `json:"second"`
-	Price      uint32 `json:"price"` // 原始整数价格，尺度未确认；不可直接当作元值或自行除以100/1000
-	Volume     uint32 `json:"volume"`
-	ZengCang   int32  `json:"zengCang"` // 增仓
-	Nature     uint16 `json:"nature"`
-	NatureName string `json:"natureName"`
-	Direction  int    `json:"direction"` // 1买 -1卖 0中性
+	Hour       int
+	Minute     int
+	Second     int
+	Price      uint32 // 原始整数价格，尺度未确认；不可直接当作元值或自行除以100/1000
+	Volume     uint32
+	ZengCang   int32 // 增仓
+	Nature     uint16
+	NatureName string
+	Direction  int // 1买 -1卖 0中性
 }
 
 // ExRangeKline 扩展历史K线区间一根。
 type ExRangeKline struct {
-	Datetime        string  `json:"datetime"`
-	Open            float64 `json:"open"`     // 开盘价，原始浮点值，原币种/报价单位
-	High            float64 `json:"high"`     // 最高价，原始浮点值，原币种/报价单位
-	Low             float64 `json:"low"`      // 最低价，原始浮点值，原币种/报价单位
-	Close           float64 `json:"close"`    // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
-	Position        uint32  `json:"position"` // 原始字节，港美股按 float32 解释为成交额，期货为持仓
-	Trade           uint32  `json:"trade"`
-	SettlementPrice float64 `json:"settlementPrice"` // 结算价，原币种/报价单位
+	Datetime        string
+	Open            float64 // 开盘价，原始浮点值，原币种/报价单位
+	High            float64 // 最高价，原始浮点值，原币种/报价单位
+	Low             float64 // 最低价，原始浮点值，原币种/报价单位
+	Close           float64 // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
+	Position        uint32  // 原始字节，港美股按 float32 解释为成交额，期货为持仓
+	Trade           uint32
+	SettlementPrice float64 // 结算价，原币种/报价单位
 }
 
 // QuoteListItem 批量行情列表项(期货 category=3 / 港股 category=2)。
 type QuoteListItem struct {
-	Market    uint8      `json:"market"`
-	Code      string     `json:"code"`
-	PreClose  float64    `json:"preClose"`  // 昨收/昨结，原始浮点值，原币种/报价单位
-	Open      float64    `json:"open"`      // 开盘价，原始浮点值，原币种/报价单位
-	High      float64    `json:"high"`      // 最高价，原始浮点值，原币种/报价单位
-	Low       float64    `json:"low"`       // 最低价，原始浮点值，原币种/报价单位
-	Price     float64    `json:"price"`     // 现价/卖出价，原币种/报价单位
-	ZongLiang uint32     `json:"zongLiang"` // 总量
-	Amount    float64    `json:"amount"`    // 原始总金额字段，单位/统计口径待确认
-	Inner     uint32     `json:"inner"`     // 内盘
-	Outer     uint32     `json:"outer"`     // 外盘
-	ChiCang   uint32     `json:"chiCang"`   // 持仓(期货)
-	Bid       [5]float64 `json:"bid"`       // 买一至买五价格，原币种/报价单位
-	BidVol    [5]uint32  `json:"bidVol"`
-	Ask       [5]float64 `json:"ask"` // 卖一至卖五价格，原币种/报价单位
-	AskVol    [5]uint32  `json:"askVol"`
+	Market    uint8
+	Code      string
+	PreClose  float64    // 昨收/昨结，原始浮点值，原币种/报价单位
+	Open      float64    // 开盘价，原始浮点值，原币种/报价单位
+	High      float64    // 最高价，原始浮点值，原币种/报价单位
+	Low       float64    // 最低价，原始浮点值，原币种/报价单位
+	Price     float64    // 现价/卖出价，原币种/报价单位
+	ZongLiang uint32     // 总量
+	Amount    float64    // 原始总金额字段，单位/统计口径待确认
+	Inner     uint32     // 内盘
+	Outer     uint32     // 外盘
+	ChiCang   uint32     // 持仓(期货)
+	Bid       [5]float64 // 买一至买五价格，原币种/报价单位
+	BidVol    [5]uint32
+	Ask       [5]float64 // 卖一至卖五价格，原币种/报价单位
+	AskVol    [5]uint32
 }
 
 // ---- 协议单例 ----

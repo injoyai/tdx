@@ -40,7 +40,7 @@ type Client interface {
 	GetBlockDataWithIndex(file string) ([]*protocol.Block, error)
 	// GetBlockFileRaw 下载标准板块或行业配置文件的原始字节。
 	GetBlockFileRaw(file string) ([]byte, error)
-	// GetCallAuction 获取标准证券的集合竞价数据。
+	// GetCallAuction 获取标准证券的集合竞价快照。Time 仅含报文时分秒 HH:MM:SS，无法据此确定交易日。
 	GetCallAuction(code string) (*protocol.CallAuctionResp, error)
 	// GetCode 按指定市场内的偏移分页；start 从 0 开始，count 为 1..1000。
 	// 扩展市场先扫描全局品种列表，再过滤和分页；沪深 start 不得超过 65535。
@@ -59,7 +59,7 @@ type Client interface {
 	GetCount(exchange protocol.Exchange) (int, error)
 	// GetETFCodeAll 获取沪深 ETF/LOF 代码，返回值带市场前缀。
 	GetETFCodeAll() ([]string, error)
-	// GetFinanceInfo 获取标准证券财务信息，字段单位沿用 protocol.FinanceInfo。
+	// GetFinanceInfo 获取标准证券财务信息，不支持可转债。字段单位见 protocol.FinanceInfo。
 	GetFinanceInfo(code string) (*protocol.FinanceInfo, error)
 	// GetGbbq 获取标准证券的股本、除权除息记录。
 	GetGbbq(code string) (*protocol.GbbqResp, error)
@@ -158,6 +158,7 @@ type Client interface {
 	// GetMinute 获取当日分时数据；时间保留源数据，不推断夜盘所属日期。
 	GetMinute(code string) (*MinuteResp, error)
 	// GetQuote 获取行情摘要及可用五档，保持输入顺序及重复代码；任一请求失败不返回部分结果。
+	// 标准报价的 Standard.Kline.Time 为零值，不能用来判断报价新鲜度。
 	GetQuote(codes ...string) ([]Quote, error)
 	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，保留原始字段及单位。
 	GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error)
@@ -177,10 +178,11 @@ type Client interface {
 	GetTdxStat2() ([]*protocol.TdxStat2, error)
 	// GetTdxZs 从标准 zhb.zip 解析 tdxzs.cfg，获取板块名称与指数代码的对应关系。
 	GetTdxZs() ([]*protocol.TdxZs, error)
-	// GetTrade 获取当日一页分笔；start 从最新端偏移，count 为 1..1800。
+	// GetTrade 获取一页实时分笔。start 从最新端偏移，count 为 1..1800。
+	// Date 为空，Time 只含时分秒。休市时可能读到之前的成交。
 	// 扩展分笔的公共 Price 按市场换算，原始价格保留在 Extended.Price。
 	GetTrade(code string, start, count uint16) (*TradeResp, error)
-	// GetTradeAll 分页读取当日全部可用分笔，按旧页在前的顺序合并；中途失败不返回部分结果。
+	// GetTradeAll 分页读取全部可用实时分笔，时间约定同 GetTrade。旧页在前，中途失败不返回部分结果。
 	GetTradeAll(code string) (*TradeResp, error)
 	// GetXgsg 从标准 zhb.zip 解析 xgsg.cfg，获取新股申购列表。
 	GetXgsg() ([]*protocol.TdxXgsg, error)

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/injoyai/tdx/v2"
@@ -195,6 +196,53 @@ func httpData[T any](t *testing.T, mux *http.ServeMux, path string) T {
 	return result.Data
 }
 
+func TestHTTPQuoteOmitsMissingTime(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Server{pool: migrationPool(t, false, true)}).registerRoutes(mux)
+	quotes := httpData[[]struct {
+		Standard struct {
+			Kline      map[string]json.RawMessage
+			ServerTime string
+		}
+	}](t, mux, "/quote?codes=sz.000001")
+	if len(quotes) != 1 {
+		t.Fatal(quotes)
+	}
+	q := quotes[0].Standard
+	if _, ok := q.Kline["Time"]; ok || q.ServerTime != "0" || string(q.Kline["Close"]) != "10" {
+		t.Fatalf("unexpected quote time or payload: %+v", q)
+	}
+}
+
+func TestHTTPTradeTimes(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Server{pool: migrationPool(t, false, true)}).registerRoutes(mux)
+	for _, tc := range []struct {
+		path string
+		date string
+		want string
+	}{
+		{"/trade?code=sz.000001&start=0&count=1", "", `{"Time":"09:30","Price":10,"Volume":1,"Status":1,"Number":3}`},
+		{"/trade/all?code=sz.000001", "", `{"Time":"09:30","Price":10,"Volume":1,"Status":1,"Number":3}`},
+		{"/trade/history?code=sz.000001&date=20261009&start=0&count=1", "20261009", `{"Time":"09:30","Price":10,"Volume":1,"Status":1,"Number":0}`},
+		{"/trade/history/day?code=sz.000001&date=20261009", "20261009", `{"Time":"09:30","Price":10,"Volume":1,"Status":1,"Number":0}`},
+	} {
+		got := httpData[struct {
+			Date string
+			List []struct {
+				Date     string
+				Time     string
+				Standard map[string]any
+			}
+		}](t, mux, tc.path)
+		var want map[string]any
+		if err := json.Unmarshal([]byte(tc.want), &want); err != nil || len(got.List) != 1 || got.Date != tc.date || got.List[0].Date != tc.date ||
+			got.List[0].Time != "09:30:00" || !reflect.DeepEqual(got.List[0].Standard, want) {
+			t.Errorf("%s: got %+v, want %s", tc.path, got.List, tc.want)
+		}
+	}
+}
+
 func TestUnifiedHTTPQueries(t *testing.T) {
 	s := &Server{pool: migrationPool(t, false, true), exPool: migrationPool(t, true, true)}
 	mux := http.NewServeMux()
@@ -298,6 +346,9 @@ func TestUnifiedHTTPKlinePeriods(t *testing.T) {
 			r := httpData[tdx.KlineResp](t, mux, path+"code="+code+"&start=0&count=1")
 			if r.Count != 1 || len(r.List) != 1 || r.List[0].Close != 10 || r.List[0].Standard.Close != 10 {
 				t.Fatal(path, r)
+			}
+			if r.List[0].Standard.Time.IsZero() {
+				t.Fatal("lost K-line time", path, code)
 			}
 			if code == "sh.000001" && r.List[0].Standard.UpCount != 3 {
 				t.Fatal("index fields lost", r)

@@ -78,7 +78,7 @@ func BenchmarkProtocol(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			r, err := MTrade.Decode(data, TradeCache{Date: "20250102", Code: "sz.000001"})
+			r, err := MTrade.Decode(data, TradeCache{Code: "sz.000001"})
 			if err != nil {
 				b.Fatal(err)
 			}

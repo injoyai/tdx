@@ -24,6 +24,8 @@ func shSzRules(kind SecurityKind) InstrumentRules {
 	if kind == SecurityFund {
 		rules.Quote.UseCodeDecimals = false
 		rules.Quote.PriceDecimals = 3
+		// 沪深 ETF/LOF 分时以厘编码，标准分时解码器统一按分换算。
+		rules.TimeShare.PriceDivisor = 10
 	}
 	return rules
 }

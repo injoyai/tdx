@@ -103,7 +103,7 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 		groups[group] = append(groups[group], code)
 		positions[group] = append(positions[group], pos)
 	}
-	resp := make([]tdx.Quote, len(codes))
+	resp := make([]quoteRow, len(codes))
 	for group, batch := range groups {
 		if len(batch) == 0 {
 			continue
@@ -124,8 +124,8 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 			if len(quotes) != len(batch) {
 				return fmt.Errorf("报价数量与请求不一致")
 			}
-			for i, q := range quotes {
-				resp[positions[group][i]] = q
+			for i := range quotes {
+				resp[positions[group][i]] = quoteData(&quotes[i])
 			}
 			return nil
 		})
@@ -138,6 +138,10 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCallAuction(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("date") {
+		respondErr(w, http.StatusBadRequest, "集合竞价快照不支持 date 参数")
+		return
+	}
 	code, err := queryStr(r, "code")
 	if err != nil {
 		respondErr(w, http.StatusBadRequest, err.Error())
@@ -160,7 +164,10 @@ func (s *Server) handleGbbq(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFinanceInfo(w http.ResponseWriter, r *http.Request) {
-	code, err := queryStandardCode(r)
+	code, err := querySecurityCode(r)
+	if err == nil {
+		_, err = protocol.MFinance.ParseInstrument(code)
+	}
 	if err != nil {
 		respondErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -210,6 +217,10 @@ func (s *Server) handleCompanyContent(w http.ResponseWriter, r *http.Request) {
 // ---- 分时/成交 ----
 
 func (s *Server) handleMinute(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("date") {
+		respondErr(w, http.StatusBadRequest, "实时分时不支持 date 参数，请使用 /minute/history")
+		return
+	}
 	code, err := queryStr(r, "code")
 	if err != nil {
 		respondErr(w, http.StatusBadRequest, err.Error())
@@ -233,7 +244,7 @@ func (s *Server) handleHistoryMinute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTrade(w http.ResponseWriter, r *http.Request) {
-	code, err := queryStr(r, "code")
+	code, err := queryRealtimeTradeCode(r)
 	if err != nil {
 		respondErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -252,7 +263,7 @@ func (s *Server) handleTrade(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTradeAll(w http.ResponseWriter, r *http.Request) {
-	code, err := queryStr(r, "code")
+	code, err := queryRealtimeTradeCode(r)
 	if err != nil {
 		respondErr(w, http.StatusBadRequest, err.Error())
 		return

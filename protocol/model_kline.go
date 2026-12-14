@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -39,7 +40,7 @@ type Kline struct {
 	Order     int       //成交单数,不一定有值
 	Volume    int64     // 原始量：股票通常为手、标准指数为股；指标/本地文件须先统一为手
 	Amount    float64   // 成交额，元
-	Time      time.Time //时间
+	Time      time.Time // 标准报价复用此结构时没有时间，保留零值
 	UpCount   int       //上涨数量,指数有效
 	DownCount int       //下跌数量,指数有效
 
@@ -66,9 +67,12 @@ func (k *Kline) String() string {
 			rise = fmt.Sprintf("%.2f", percent)
 		}
 	}
-	return fmt.Sprintf("%s 昨收盘：%.3f 开盘价：%.3f 最高价：%.3f 最低价：%.3f 收盘价：%.3f 涨跌：%.3f 涨跌幅：%s 成交量：%s 成交额：%s 涨跌数: %d/%d",
-		k.Time.Format("2006-01-02 15:04:05"),
-		k.Last, k.Open, k.High, k.Low, k.Close,
+	prefix := ""
+	if !k.Time.IsZero() {
+		prefix = k.Time.Format(time.DateTime) + " "
+	}
+	return fmt.Sprintf("%s昨收盘：%.3f 开盘价：%.3f 最高价：%.3f 最低价：%.3f 收盘价：%.3f 涨跌：%.3f 涨跌幅：%s 成交量：%s 成交额：%s 涨跌数: %d/%d",
+		prefix, k.Last, k.Open, k.High, k.Low, k.Close,
 		k.RisePrice(), rise,
 		Int64UnitString(k.Volume), FloatUnitString(k.Amount),
 		k.UpCount, k.DownCount,
@@ -231,11 +235,7 @@ func (kline) Decode(bs []byte, c KlineCache) (*KlineResp, error) {
 		}
 		resp.List = append(resp.List, k)
 	}
-	// 午休时间修正只适用于报文本身不带分钟钟面、且已知午休时段的布局。
-	// 未显式提供时段时按代码解析市场默认时段，保持直接使用解码器调用方的行为。
-	if klineSession(c).LunchTimeFix() {
-		resp.List = FixKlineTime(resp.List)
-	}
+	// 分钟报文自带日期和时分。另一页可能有真正的 11:30，单页改写 13:00 会让合页去重丢行。
 	return resp, nil
 }
 
@@ -247,29 +247,15 @@ func klineRules(c KlineCache) InstrumentRules {
 	return standardMarketInfo(c.Code)
 }
 
-// klineSession 返回显式时段；未提供时按代码解析所属市场的默认时段。
-// 标准分钟报文没有可解析代码时，按标准协议市场的默认时段处理。
-func klineSession(c KlineCache) TradingSession {
-	if c.Session != (TradingSession{}) {
-		return c.Session
-	}
-	if i, err := ParseInstrument(c.Code); err == nil {
-		if route, ok := i.Exchange.Route(); ok {
-			return route.Session
-		}
-	}
-	return DomesticSession
-}
-
 type KlineCache struct {
-	Type    uint8            //1分钟,5分钟,日线等
-	Kind    string           //指数,个股等
-	Code    string           //证券代码,用于区分不同品种的成交量单位
-	Session TradingSession   // 从序号推导分钟钟面时使用的交易时段
-	Rules   *InstrumentRules // 已解析的品种规则；nil 时按代码解析
+	Type  uint8            //1分钟,5分钟,日线等
+	Kind  string           //指数,个股等
+	Code  string           //证券代码,用于区分不同品种的成交量单位
+	Rules *InstrumentRules // 已解析的品种规则；nil 时按代码解析
 }
 
-// FixKlineTime 修复盘内下午(13~15点)拉取数据的时候,11.30的时间变成13.00
+// FixKlineTime 仅供确认当日午盘错标后显式调用。传入已合页、按时间升序的沪深北分钟线。
+// 末根在当日 13:00 至 15:00 且缺少 11:30 时，原地把 13:00 改为 11:30。
 func FixKlineTime(ks []*Kline) []*Kline {
 	if len(ks) == 0 {
 		return ks
@@ -435,7 +421,8 @@ func (ks Klines) ATR(n int) float64 {
 	return atr
 }
 
-// VWAP 返回成交量加权均价（元/指数点）；Volume 为手，Amount 为成交额（元）。
+// VWAP 按总成交额（元）除以总成交数量计算均价。每个 Volume 单位固定代表 100 个最小单位。
+// 标准行情先用 KlineResp.Klines 换算。总量为零时返回 0。指数成交额与成交股数的比值不能表示指数点位。
 func (ks Klines) VWAP() float64 {
 	if len(ks) == 0 {
 		return 0
@@ -527,13 +514,17 @@ func (ks Klines) Merge(n int) Klines {
 	return res
 }
 
-// Merge241 合并成其他类型的K线；n<=0 原样返回。
-func (ks Klines) Merge241(n int) Klines {
+// Merge241 按沪深 241 个分钟时刻补齐并合并，09:30 竞价独立保留。
+// 空记录、时段外分钟或同日重复分钟会返回错误，不返回部分结果。n<=0 时原样返回。
+func (ks Klines) Merge241(n int) (Klines, error) {
 	if n <= 0 {
-		return ks
+		return ks, nil
 	}
 	mDay := make(map[string]Klines)
-	for _, v := range ks {
+	for i, v := range ks {
+		if v == nil {
+			return nil, fmt.Errorf("第 %d 根分钟线为空", i+1)
+		}
 		day := v.Time.Format(time.DateOnly)
 		mDay[day] = append(mDay[day], v)
 	}
@@ -541,25 +532,29 @@ func (ks Klines) Merge241(n int) Klines {
 	result := Klines{}
 
 	for _, dayKs := range mDay {
-		// 构建 minute → K 映射
-		m := make(map[int]*Kline, len(dayKs))
+		// 按同一份交易时刻表定位和补齐，避免忽略 13:00 等无法归属的记录。
+		std := make(Klines, len(minutes241))
 		for _, k := range dayKs {
-			m[minutes(k.Time)] = k
+			i, ok := slices.BinarySearch(minutes241, minutes(k.Time))
+			if !ok {
+				return nil, fmt.Errorf("分钟 %s 超出 241 根交易时段", k.Time.Format(TimeLayout))
+			}
+			if std[i] != nil {
+				return nil, fmt.Errorf("分钟 %s 重复", k.Time.Format(TimeLayout))
+			}
+			std[i] = k
 		}
 
-		// 按 times 构建标准 241 根分钟
-		std := make([]*Kline, 0, len(minutes241))
 		date := dayKs[0].Time
 		var lastClose float64
 		var upCount, downCount int
-		for _, key := range minutes241 {
-			if k, ok := m[key]; ok {
-				std = append(std, k)
+		for i, key := range minutes241 {
+			if k := std[i]; k != nil {
 				lastClose = k.Close
 				upCount, downCount = k.UpCount, k.DownCount
 			} else {
 				t := time.Date(date.Year(), date.Month(), date.Day(), key/60, key%60, 0, 0, date.Location())
-				std = append(std, &Kline{
+				std[i] = &Kline{
 					Time:      t,
 					Open:      lastClose,
 					High:      lastClose,
@@ -570,15 +565,11 @@ func (ks Klines) Merge241(n int) Klines {
 					Order:     0,
 					UpCount:   upCount,
 					DownCount: downCount,
-				})
+				}
 			}
 		}
 
 		lenStd := len(std)
-		if lenStd == 0 {
-			continue
-		}
-
 		// 先把第一根独立 K 线直接加入结果
 		result = append(result, std[0])
 
@@ -626,7 +617,7 @@ func (ks Klines) Merge241(n int) Klines {
 
 	result.Sort()
 
-	return result
+	return result, nil
 }
 
 // 沪深分钟网格：09:30竞价、09:31～11:30、13:01～15:00。

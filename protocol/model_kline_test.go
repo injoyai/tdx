@@ -3,9 +3,22 @@ package protocol
 import (
 	"encoding/hex"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestKlineStringTime(t *testing.T) {
+	k := &Kline{Last: 10}
+	without := k.String()
+	if !strings.HasPrefix(without, "昨收盘：10.000") {
+		t.Errorf("missing time should be omitted: %s", without)
+	}
+	k.Time = time.Date(2026, 10, 9, 9, 31, 0, 0, Location())
+	if got := k.String(); got != "2026-10-09 09:31:00 "+without {
+		t.Errorf("dated K-line: %s", got)
+	}
+}
 
 func TestStockKlineFrame(t *testing.T) {
 	//预期0c02000000001c001c002d050000303030303031 0900 0100 0000 0a00 00000000000000000000
@@ -109,9 +122,7 @@ func TestKlineWireVolumePreserved(t *testing.T) {
 	}
 }
 
-// TestKlineDecodeDefaultsSession 固定未显式提供时段时的午休修正：
-// 只传代码的直接调用方应按市场默认时段解码，与显式沪深时段结果一致。
-func TestKlineDecodeDefaultsSession(t *testing.T) {
+func TestKlineDecodePreservesLunchTime(t *testing.T) {
 	now := time.Now().In(Location())
 	ymd := uint16((now.Year()-2004)*2048 + int(now.Month())*100 + now.Day())
 	b := Bytes(uint16(1))
@@ -124,14 +135,13 @@ func TestKlineDecodeDefaultsSession(t *testing.T) {
 	for _, c := range []KlineCache{
 		{Type: TypeKlineMinute},
 		{Type: TypeKlineMinute, Kind: KindStock, Code: "sh.600000"},
-		{Type: TypeKlineMinute, Kind: KindStock, Code: "sh.600000", Session: DomesticSession},
 	} {
 		resp, err := MKline.Decode(b, c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resp.List[0].Time.Format(time.TimeOnly); got != "11:30:00" {
-			t.Fatalf("Session=%+v 解码时间 %s, want 11:30:00", c.Session, got)
+		if got := resp.List[0].Time.Format(time.TimeOnly); got != "13:00:00" {
+			t.Fatalf("code=%q 解码时间 %s, want 13:00:00", c.Code, got)
 		}
 	}
 }
@@ -190,16 +200,70 @@ func TestMerge241Periods(t *testing.T) {
 		ks = append(ks, &Kline{Time: day.Add(time.Duration(i) * time.Minute), Open: 1, High: 1.1, Low: 0.9, Close: 1.05, Volume: 1})
 	}
 	for _, n := range []int{-1, 0} {
-		if got := ks.Merge241(n); len(got) != len(ks) || got[0] != ks[0] {
-			t.Fatal("invalid period changed input", n)
+		if got, err := ks.Merge241(n); err != nil || len(got) != len(ks) || got[0] != ks[0] {
+			t.Fatal("invalid period changed input", n, err)
 		}
 	}
-	got := ks.Merge241(5)
+	got, err := ks.Merge241(5)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 49 || got[0].Volume != 10 || got[1].Volume != 5 || got[1].Time != day.Add(5*time.Minute) || got[1].High != 1.1 || got[1].Low != 0.9 {
 		t.Fatal("normal aggregation changed", got)
 	}
 	if len(ks) != 6 || ks[1].Volume != 1 {
 		t.Fatal("mutated input")
+	}
+}
+
+func TestMerge241RejectsUnrepresentableMinutes(t *testing.T) {
+	day := time.Date(2026, 12, 14, 0, 0, 0, 0, Location())
+	bar := func(hour, minute int) *Kline {
+		return &Kline{Time: day.Add(time.Duration(hour*60+minute) * time.Minute), Volume: 1, Amount: 1000}
+	}
+	for _, tc := range []struct {
+		rows Klines
+		want string
+	}{
+		{Klines{bar(11, 29), bar(13, 0), bar(13, 1)}, "2026-12-14 13:00"},
+		{Klines{bar(11, 30), bar(13, 0), bar(13, 1)}, "2026-12-14 13:00"},
+		{Klines{bar(11, 30), bar(13, 1), bar(11, 30)}, "2026-12-14 11:30"},
+		{Klines{bar(15, 0), bar(15, 1)}, "2026-12-14 15:01"},
+		{Klines{bar(9, 30), nil}, "第 2 根"},
+	} {
+		got, err := tc.rows.Merge241(5)
+		if got != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("want error at %s, got %d bars, %v", tc.want, len(got), err)
+		}
+	}
+}
+
+func TestMerge241LunchTotals(t *testing.T) {
+	var rows Klines
+	for _, day := range []int{14, 15} {
+		for i, m := range []int{570, 690, 781, 900} {
+			at := time.Date(2026, 12, day, m/60, m%60, 0, 0, Location())
+			rows = append(rows, &Kline{Time: at, Volume: int64(i + 1), Amount: float64(i+1) * 1000})
+		}
+	}
+	for _, n := range []int{1, 5, 15, 30, 60} {
+		got, err := rows.Merge241(n)
+		perDay := 1 + 240/n
+		if err != nil || len(got) != 2*perDay {
+			t.Fatalf("Merge241(%d): count=%d err=%v", n, len(got), err)
+		}
+		for _, start := range []int{0, perDay} {
+			var volume int64
+			var amount float64
+			for _, k := range got[start : start+perDay] {
+				volume += k.Volume
+				amount += k.Amount
+			}
+			noon := start + 120/n
+			if volume != 10 || amount != 10000 || got[noon].Volume != 2 || got[noon+1].Volume != 3 {
+				t.Fatalf("Merge241(%d): volume=%d amount=%v lunch=%d/%d", n, volume, amount, got[noon].Volume, got[noon+1].Volume)
+			}
+		}
 	}
 }
 

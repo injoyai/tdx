@@ -1,28 +1,69 @@
 package protocol
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestTradeSourceMinute(t *testing.T) {
+	cache := TradeCache{Code: "sz.000001"}
+	live, err := MTrade.Decode([]byte{1, 0, 0x3a, 2, 0xa8, 0x0f, 1, 3, 1, 0}, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := MHistoryTrade.Decode([]byte{1, 0, 0, 0, 0, 0, 0x3a, 2, 0xa8, 0x0f, 1, 1, 0}, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*TradeResp{live, history} {
+		if len(r.List) != 1 || r.List[0].Time != "09:30" || !strings.HasPrefix(r.List[0].String(), "09:30 ") {
+			t.Fatalf("unexpected trade time: %+v", r)
+		}
+	}
+}
+
+func TestTradeKlinesRequireDateAndMinute(t *testing.T) {
+	for _, date := range []string{"", "20250230", "00000101", "2025-01-06"} {
+		if ks, err := (Trades{{Time: "09:30"}}).Klines(date); err == nil || len(ks) != 0 {
+			t.Fatal("accepted invalid date", date)
+		}
+	}
+	bad := Trades{nil, {}, {Time: "9:30"}, {Time: "09:60"}, {Time: "09:31:00"}, {Time: "24:00"}}
+	for _, row := range bad {
+		if ks, err := (Trades{{Time: "09:30"}, row}).Klines("20251009"); err == nil || len(ks) != 0 {
+			t.Fatal("accepted invalid trade", row)
+		}
+	}
+	for _, rows := range []Trades{nil, {{Time: "15:18", Price: 10, Volume: 2}}} {
+		if ks, err := rows.Klines("20251009"); err != nil || len(ks) != 0 {
+			t.Fatal("generated bars without intraday trades", err)
+		}
+	}
+}
 
 func TestTradesKeepTradingDayAndSession(t *testing.T) {
 	previous := time.Local
 	time.Local = time.UTC
 	defer func() { time.Local = previous }()
-	at := time.Date(2026, 10, 20, 9, 29, 0, 0, Location())
 	trades := Trades{
-		{Time: at, Price: 10, Volume: 100},
-		{Time: at.Add(time.Minute), Price: 11, Volume: 1},
-		{Time: time.Date(2026, 10, 20, 11, 30, 0, 0, Location()), Price: 12, Volume: 2},
-		{Time: time.Date(2026, 10, 20, 13, 0, 0, 0, Location()), Price: 13, Volume: 3},
-		{Time: time.Date(2026, 10, 20, 14, 59, 0, 0, Location()), Price: 13, Volume: 5},
-		{Time: time.Date(2026, 10, 20, 15, 18, 0, 0, Location()), Price: 13, Volume: 9},
-		{Time: at.AddDate(0, 0, 1), Price: 14, Volume: 4},
+		{Time: "09:29", Price: 10, Volume: 100},
+		{Time: "09:30", Price: 11, Volume: 1},
+		{Time: "11:30", Price: 12, Volume: 2},
+		{Time: "13:00", Price: 13, Volume: 3},
+		{Time: "14:59", Price: 13, Volume: 5},
+		{Time: "15:00", Price: 14, Volume: 1},
+		{Time: "15:18", Price: 15, Volume: 9},
 	}
-	ks := trades.Klines()
-	if len(ks) != 482 {
-		t.Fatal("two days must each have 241 rows", len(ks))
+	ks, err := trades.Klines("20261020")
+	if err != nil || len(ks) != 241 || ks[240].Close != 14 {
+		t.Fatal(len(ks), err)
 	}
+	next, err := (Trades{{Time: "09:29", Price: 14, Volume: 4}}).Klines("20261021")
+	if err != nil || len(next) != 241 || next[0].Last != 0 {
+		t.Fatal(len(next), err)
+	}
+	ks = append(ks, next...)
 	for _, tc := range []struct {
 		index  int
 		clock  string
@@ -30,7 +71,7 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 	}{
 		{0, "2026-10-20 09:30", 100}, {1, "2026-10-20 09:31", 1},
 		{120, "2026-10-20 11:30", 2}, {121, "2026-10-20 13:01", 3},
-		{240, "2026-10-20 15:00", 5}, {241, "2026-10-21 09:30", 4},
+		{240, "2026-10-20 15:00", 6}, {241, "2026-10-21 09:30", 4},
 	} {
 		k := ks[tc.index]
 		_, offset := k.Time.Zone()
@@ -38,29 +79,17 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 			t.Fatalf("row %d: %s volume=%d, want %s volume=%d east-eight", tc.index, k.Time, k.Volume, tc.clock, tc.volume)
 		}
 	}
-	if !trades[0].Time.Equal(at) {
+	if trades[0].Time != "09:29" {
 		t.Fatal("input trade mutated")
 	}
 }
 
-func TestTradeDecodeTimezone(t *testing.T) {
-	for _, historical := range []bool{false, true} {
-		bs := append(Bytes(uint16(9*60+31)), 1, 2, 0, 0)
-		if !historical {
-			bs = append(bs, 0)
-		}
-		r, err := decodeTrades(bs, 1, TradeCache{Date: "20261020", Code: "sz.000001"}, historical)
-		want := time.Date(2026, 10, 20, 9, 31, 0, 0, Location())
-		if err != nil || len(r.List) != 1 || !r.List[0].Time.Equal(want) {
-			t.Fatalf("historical=%v: %+v %v", historical, r, err)
-		}
-	}
-}
-
 func TestTradeMinutesNeverUseFuturePrice(t *testing.T) {
-	at := time.Date(2025, 1, 6, 10, 0, 0, 0, Location())
 	for _, price := range []float64{10, 17} {
-		rows := (Trades{{Time: at, Price: price, Volume: 10}}).Klines()
+		rows, err := (Trades{{Time: "10:00", Price: price, Volume: 10}}).Klines("20250106")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(rows) != 241 {
 			t.Fatal(len(rows))
 		}

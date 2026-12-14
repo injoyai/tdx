@@ -64,6 +64,8 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 	if err != nil {
 		return nil, err
 	}
+	// 期货同一源日期的夜盘可能在 00:00 所在页之前。读到更早的日期才可停页。
+	wholeDay := protocol.IsIntraday(category) && i.Kind() == protocol.SecurityFuture
 	var out []tdx.Kline
 	err = p.DoContext(s.Context(), func(c tdx.Client) error {
 		c = tdx.WithContext(s.Context(), c)
@@ -78,7 +80,7 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 			if err == nil && at.Format(layout) != k.Time {
 				parseErr = fmt.Errorf("无效源时间 %q", k.Time)
 			}
-			return parseErr != nil || k.Time <= from
+			return parseErr != nil || k.Time < from || (!wholeDay && k.Time == from)
 		})
 		if err != nil {
 			return err

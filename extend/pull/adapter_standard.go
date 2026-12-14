@@ -179,16 +179,13 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 				var trades protocol.Trades
 				err := pool.DoContext(s.Context(), func(c tdx.Client) error {
 					c = tdx.WithContext(s.Context(), c)
-					resp, err := c.GetHistoryTradeDay(day.Format("20060102"), query)
+					date := day.Format("20060102")
+					resp, err := c.GetHistoryTradeDay(date, query)
 					if err != nil {
 						return err
 					}
-					raw, err := resp.StandardResponse()
-					if err != nil {
-						return err
-					}
-					trades = raw.List
-					return nil
+					trades, err = standardDayTrades(resp, date)
+					return err
 				})
 				return trades, err
 			},

@@ -6,7 +6,7 @@ import (
 )
 
 func TestTradeDecodeBounds(t *testing.T) {
-	cache := TradeCache{Date: "20250102", Code: "sz.000001"}
+	cache := TradeCache{Code: "sz.000001"}
 	for _, historical := range []bool{false, true} {
 		name := "current"
 		if historical {
@@ -25,8 +25,11 @@ func TestTradeDecodeBounds(t *testing.T) {
 			valid := append(append([]byte(nil), header...), record...)
 			r, err := decode(valid, cache)
 			if err != nil || len(r.List) != 1 || r.List[0].Price != 10 ||
-				r.List[0].Volume != 1 || r.List[0].Status != 1 || r.List[0].Time.Format("15:04") != "09:30" {
+				r.List[0].Volume != 1 || r.List[0].Status != 1 {
 				t.Fatal("valid record changed", r, err)
+			}
+			if r.List[0].Time != "09:30" {
+				t.Fatal("wrong trade time", r.List[0])
 			}
 			if !historical && r.List[0].Number != 3 {
 				t.Fatal("real-time order count lost", r.List[0].Number)

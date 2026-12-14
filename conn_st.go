@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"slices"
 	"time"
@@ -51,8 +52,7 @@ func (c *StConn) GetKline(category uint8, code string, start, count uint16) (*Kl
 	if err != nil {
 		return nil, err
 	}
-	route, _ := i.Exchange.Route()
-	r, err := c.getStandardKline(out.Category, out.Instrument, start, count, rule.Kind, route.Session, info)
+	r, err := c.getStandardKline(out.Category, out.Instrument, start, count, rule.Kind, info)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,8 @@ func (c *StConn) minutePage(date, code string) (*MinuteResp, error) {
 		}
 		var price float64
 		if rule.Fields.Price {
-			price = k.Price / rule.PriceDivisor
+			// 实时和历史都走 MHistoryMinute，先还原其除以 100 前的整数，避免连续浮点除法引入尾差。
+			price = math.Round(k.Price*100) / (100 * rule.PriceDivisor)
 		}
 		out.List = append(out.List, Minute{Time: k.Time, Price: price, Volume: volume, Amount: amount, Standard: k})
 	}
@@ -281,7 +282,7 @@ func (c *StConn) tradePage(date, code string, start, count uint16) (*TradeResp, 
 		} else if k.IsSell() {
 			direction = -1
 		}
-		out.List = append(out.List, Trade{Date: date, Time: k.Time.Format("15:04:05"), Price: price, Volume: volume, Amount: amount, Direction: direction, Standard: k})
+		out.List = append(out.List, Trade{Date: date, Time: k.Time + ":00", Price: price, Volume: volume, Amount: amount, Direction: direction, Standard: k})
 	}
 
 	out.Count = len(out.List)
@@ -576,7 +577,7 @@ func (c *StConn) GetCompanyContent(code, filename string, start, length uint32) 
 
 // GetFinanceInfo 获取标的财务/基本面信息（流通股本/总股本/行业/地域/股东户数/财务）。
 func (c *StConn) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
-	i, err := standardInstrument(code)
+	i, err := protocol.MFinance.ParseInstrument(code)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +586,14 @@ func (c *StConn) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return result.(*protocol.FinanceInfo), nil
+	info, ok := result.(*protocol.FinanceInfo)
+	if !ok || info == nil {
+		return nil, fmt.Errorf("证券 %s 财务响应类型错误", i)
+	}
+	if info.Market != i.Exchange.Uint8() || info.Code != i.Code {
+		return nil, fmt.Errorf("财务响应品种与请求不一致: 请求 %s，收到 %d.%s", i, info.Market, info.Code)
+	}
+	return info, nil
 }
 
 // GetBlockFileRaw 下载通达信服务器文件（板块/配置）原始字节，分块拉取后拼接。
@@ -827,10 +835,7 @@ func (c *StConn) getStandardTrade(code string, start, count uint16) (*protocol.T
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.SendFrame(f, protocol.TradeCache{
-		Date: time.Now().In(protocol.Location()).Format("20060102"),
-		Code: code,
-	})
+	result, err := c.SendFrame(f, protocol.TradeCache{Code: code})
 	if err != nil {
 		return nil, err
 	}
@@ -842,23 +847,20 @@ func (c *StConn) getStandardHistoryTrade(date, code string, start, count uint16)
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.SendFrame(f, protocol.TradeCache{
-		Date: date,
-		Code: code,
-	})
+	result, err := c.SendFrame(f, protocol.TradeCache{Code: code})
 	if err != nil {
 		return nil, err
 	}
 	return result.(*protocol.TradeResp), nil
 }
 
-// getStandardKline 使用入口已解析的品种、规则和交易时段封包与解码，不再从代码字符串重复解析。
-func (c *StConn) getStandardKline(category uint8, i protocol.Instrument, start, count uint16, kind string, session protocol.TradingSession, info protocol.InstrumentRules) (*protocol.KlineResp, error) {
+// getStandardKline 使用入口已解析的品种和规则封包与解码，不再从代码字符串重复解析。
+func (c *StConn) getStandardKline(category uint8, i protocol.Instrument, start, count uint16, kind string, info protocol.InstrumentRules) (*protocol.KlineResp, error) {
 	f, err := protocol.MKline.FrameCode(category, i.Exchange, i.Code, start, count)
 	if err != nil {
 		return nil, err
 	}
-	cache := protocol.KlineCache{Type: category, Kind: kind, Code: i.QueryCode(), Session: session, Rules: &info}
+	cache := protocol.KlineCache{Type: category, Kind: kind, Code: i.QueryCode(), Rules: &info}
 	result, err := c.SendFrame(f, cache)
 	if err != nil {
 		return nil, err

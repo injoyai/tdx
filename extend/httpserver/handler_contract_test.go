@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,7 +85,7 @@ func (c *dedupClient) GetCallAuction(code string) (*protocol.CallAuctionResp, er
 	if c.nilData {
 		return nil, c.err
 	}
-	return &protocol.CallAuctionResp{}, c.err
+	return &protocol.CallAuctionResp{Count: 1, List: []*protocol.CallAuction{{Time: "09:15:02", Price: 10, Match: 5, Unmatched: 1, Flag: -1}}}, c.err
 }
 func (c *dedupClient) GetGbbq(code string) (*protocol.GbbqResp, error) {
 	c.called, c.args = "GetGbbq", code
@@ -135,7 +136,8 @@ func TestHTTPHandlerContracts(t *testing.T) {
 		{"/tdx/xgsg", "GetXgsg", "", []*protocol.TdxXgsg{}},
 		{"/tdx/hy", "GetTdxHy", "", []*protocol.TdxHy{}},
 		{"/spblock", "GetSpBlock", "", []*protocol.SpBlock{}},
-		{"/call_auction?code=sh.600000", "GetCallAuction", "sh.600000", &protocol.CallAuctionResp{}},
+		{"/call_auction?code=sh.600000", "GetCallAuction", "sh.600000",
+			json.RawMessage(`{"Count":1,"List":[{"Time":"09:15:02","Price":10,"Match":5,"Unmatched":1,"Flag":-1}]}`)},
 		{"/gbbq?code=sh.600000", "GetGbbq", "sh.600000", &protocol.GbbqResp{}},
 		{"/block/data?file=sample", "GetBlockData", "sample", []*protocol.Block{}},
 		{"/block/data/index?file=sample", "GetBlockDataWithIndex", "sample", []*protocol.Block{}},
@@ -216,6 +218,30 @@ func TestHTTPHandlerContracts(t *testing.T) {
 	}
 }
 
+func TestFinanceResponseFields(t *testing.T) {
+	w := httptest.NewRecorder()
+	respondOK(w, &protocol.FinanceInfo{MeiGuJingZiChan: 3.125, BaoLiu2: 9})
+	var got struct {
+		Data map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, old := got.Data["BaoLiu1"]; old || string(got.Data["MeiGuJingZiChan"]) != "3.125" || string(got.Data["BaoLiu2"]) != "9" {
+		t.Fatal(w.Body.String())
+	}
+}
+
+func TestResponseEncodingFailure(t *testing.T) {
+	w := httptest.NewRecorder()
+	respondOK(w, &protocol.FinanceInfo{TongQiJingLiRun: math.NaN()})
+	var got Response
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusInternalServerError ||
+		got.Code != 1 || got.Msg == "" || got.Data != nil {
+		t.Fatal(w.Code, w.Body.String(), err)
+	}
+}
+
 func TestHTTPStandardSecurityParameters(t *testing.T) {
 	c := &dedupClient{}
 	p := handlerPool(t, c)
@@ -226,13 +252,18 @@ func TestHTTPStandardSecurityParameters(t *testing.T) {
 		"/company/category?exchange=sz&code=000001",
 		"/company/content?exchange=sz&code=000001&filename=info.txt&start=7&length=4",
 		"/finance?code=hk.00700",
+		"/finance?code=sh.113052",
+		"/finance?code=sz/bond.127045",
 		"/finance?code=sh/index.600000",
 		"/finance?code=600000.sh",
 		"/finance?code=600000.1",
 		"/finance?code=600000",
 		"/company/category?code=sh.invalid",
 		"/company/content?code=sh.600000&filename=info.txt&start=7",
+		"/call_auction?code=sh.600000&date=20261210",
+		"/call_auction?code=sh.600000&date=",
 	} {
+		c.called = ""
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != http.StatusBadRequest || c.called != "" {

@@ -207,12 +207,17 @@ func (s *PullStore) ReplaceMinuteRange(code model.Code, year int, batch storage.
 		(year < 9999 && batch.Before > fmt.Sprintf("%04d-01-01 00:00", year+1)) {
 		return fmt.Errorf("sqlite: 年份 %d 的分钟替换范围无效 %s..%s", year, batch.From, batch.Before)
 	}
-	if c := batch.Coverage; c != nil && (!c.TradeFallback || c.From < batch.From || c.Through > batch.Before || c.Through <= c.From) {
-		return fmt.Errorf("sqlite: 核验覆盖超出分钟替换范围 %s..%s", batch.From, batch.Before)
-	}
-	if batch.Coverage != nil {
-		if err := model.ValidateTimeRange(batch.Coverage.From, batch.Coverage.Through, protocol.TimeLayout); err != nil {
+	if c := batch.Coverage; c != nil {
+		if err := model.ValidateTimeRange(c.From, c.Through, protocol.TimeLayout); err != nil {
 			return err
+		}
+		if c.TradeFallback {
+			if c.From < batch.From || c.Through > batch.Before || c.Through <= c.From {
+				return fmt.Errorf("sqlite: 核验覆盖超出分钟替换范围 %s..%s", batch.From, batch.Before)
+			}
+		} else if c.From != batch.From || c.Through != "" || c.IntradayVolumeChecked ||
+			batch.Before != fmt.Sprintf("%04d-01-01 00:00", year+1) {
+			return fmt.Errorf("sqlite: 原生扫描完成标记须覆盖从替换起点至年末的范围")
 		}
 	}
 	if err := model.ValidateMinutes(year, batch.From, batch.Previous); err != nil {

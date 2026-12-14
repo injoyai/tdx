@@ -44,6 +44,22 @@ func (c *responseClient) GetHistoryMinute(string, string) (*tdx.MinuteResp, erro
 	return c.GetMinute("")
 }
 
+func TestHTTPRealtimeRejectsDate(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Server{pool: handlerPool(t, &responseClient{})}).registerRoutes(mux)
+	for _, path := range []string{"/minute?code=sh.600000", "/trade?code=sh.600000&start=0&count=6", "/trade/all?code=sh.600000"} {
+		for _, date := range []string{"20261210", ""} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest("GET", path+"&date="+date, nil))
+			var got Response
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusBadRequest ||
+				got.Code != 1 || got.Data != nil || got.Msg == "" {
+				t.Errorf("%s date=%q: %d %s", path, date, w.Code, w.Body)
+			}
+		}
+	}
+}
+
 func TestHTTPReturnsUnifiedData(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		p := handlerPool(t, &responseClient{missing: missing})

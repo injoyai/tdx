@@ -3,22 +3,32 @@ package protocol
 import (
 	"math"
 	"testing"
-	"time"
 )
 
-func TestCallAuctionDecodeUsesMarketTimezone(t *testing.T) {
-	local := time.Local
-	time.Local = time.UTC
-	defer func() { time.Local = local }()
-	data := append([]byte{1, 0}, auctionRecord(9*60+25, 10, 1, 0, 0)...)
+func TestCallAuctionDecodeRejectsInvalidClock(t *testing.T) {
+	for _, record := range [][]byte{
+		auctionRecord(24*60, 10, 1, 0, 0),
+		auctionRecord(9*60+24, 10, 1, 0, 60),
+	} {
+		data := append([]byte{2, 0}, auctionRecord(9*60+15, 10, 1, 0, 2)...)
+		if got, err := MCallAuction.Decode(append(data, record...)); err == nil || got != nil {
+			t.Fatalf("invalid clock %x: got %v, err %v", record, got, err)
+		}
+	}
+}
+
+func TestCallAuctionDecodeSourceClock(t *testing.T) {
+	data := append([]byte{3, 0}, auctionRecord(0, 10, 1, 0, 0)...)
+	data = append(data, auctionRecord(9*60+5, 10, 1, 0, 2)...)
+	data = append(data, auctionRecord(24*60-1, 10, 1, 0, 59)...)
 	got, err := MCallAuction.Decode(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().In(Location())
-	want := time.Date(now.Year(), now.Month(), now.Day(), 9, 25, 0, 0, Location())
-	if at := got.List[0].Time; !at.Equal(want) || at.Location() != Location() {
-		t.Fatalf("auction time = %v, want %v", at, want)
+	for i, want := range []string{"00:00:00", "09:05:02", "23:59:59"} {
+		if at := got.List[i].Time; at != want {
+			t.Errorf("auction time[%d] = %q, want %q", i, at, want)
+		}
 	}
 }
 
@@ -83,11 +93,11 @@ func TestCallAuctionDecodeUnmatchedSideAndWidth(t *testing.T) {
 		}
 	}
 
-	if got := resp.List[0].Time.Hour()*60 + resp.List[0].Time.Minute(); got != 9*60+15 {
-		t.Errorf("时间解析 = %d, want %d", got, 9*60+15)
+	if got := resp.List[0].Time; got != "09:15:00" {
+		t.Errorf("时间解析 = %q, want 09:15:00", got)
 	}
-	if got := resp.List[2].Time.Second(); got != 57 {
-		t.Errorf("秒解析 = %d, want 57", got)
+	if got := resp.List[2].Time; got != "09:24:57" {
+		t.Errorf("时间解析 = %q, want 09:24:57", got)
 	}
 	if got := resp.List[0].Match; got != 725 {
 		t.Errorf("匹配量 = %d, want 725", got)

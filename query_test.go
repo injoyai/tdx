@@ -276,6 +276,49 @@ func completionStandardBar(day uint32, minute uint16, quantity, amount float32) 
 	return b
 }
 
+func TestStandardMinuteLunchAcrossPages(t *testing.T) {
+	// 旧解码器只改写运行日的 13:00。两页用不同成交额标记，核对去重后保留的记录。
+	now := time.Now().In(protocol.Location())
+	day := uint32(now.Year()*10000 + int(now.Month())*100 + now.Day())
+	date := now.Format(time.DateOnly)
+	c := respondingTestClient(t, false, func(_, b []byte) []byte {
+		switch binary.LittleEndian.Uint16(b[12:]) {
+		case 0:
+			return completionStandardBars([]uint32{day, day}, []uint16{780, 781}, false)
+		case 2:
+			return completionStandardBar(day, 690, 100, 500)
+		default:
+			return []byte{0, 0}
+		}
+	})
+	want := []string{date + " 11:30", date + " 13:00", date + " 13:01"}
+	check := func(r *KlineResp, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Count != 3 || len(r.List) != 3 {
+			t.Fatalf("lost lunch bar: %+v", r.List)
+		}
+		for j, k := range r.List {
+			if k.Time != want[j] || k.Standard == nil || protocol.KlineTime(k.Standard.Time, r.Category) != want[j] ||
+				k.Amount == nil || *k.Amount != []float64{500, 1000, 1000}[j] {
+				t.Fatalf("bar %d: %+v", j, k)
+			}
+		}
+	}
+	check(c.GetKlineMinuteAll("sz.000001"))
+	var seen []string
+	check(c.GetKlineMinuteUntil("sz.000001", func(k Kline) bool {
+		seen = append(seen, k.Time)
+		return k.Time == want[0]
+	}))
+	slices.Reverse(want)
+	if !slices.Equal(seen, want) {
+		t.Fatalf("stop saw %v, want %v", seen, want)
+	}
+}
+
 func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
@@ -414,12 +457,12 @@ func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 		Standard: &protocol.Kline{Open: 9, High: 11, Low: 9, Close: 11, Volume: 3, Amount: 3000},
 	}
 	trades := []Trade{
-		{Time: "09:25:00", Price: &auctionPrice, Volume: 100, Standard: &protocol.Trade{Volume: 1}},
+		{Time: "09:25:00", Price: &auctionPrice, Volume: 100, Standard: &protocol.Trade{Time: "09:25", Volume: 1}},
 		{Time: "09:30:00", Price: &first, Volume: 100},
 		{Time: "09:30:00", Price: &last, Volume: 100},
 	}
 	auction, rest := splitMinute241(original, trades)
-	if auction.Open != 9 || auction.Volume != 100 || rest.Open != 10 || rest.Low != 10 ||
+	if auction.Time != "2026-10-09 09:30" || auction.Open != 9 || auction.Volume != 100 || rest.Open != 10 || rest.Low != 10 ||
 		rest.High != 11 || rest.Close != 11 || rest.Volume != 200 || *rest.Amount != 2100 ||
 		rest.Standard.Open != 10 || rest.Standard.Low != 10 {
 		t.Fatal(auction, rest)
@@ -1370,6 +1413,17 @@ func TestUnifiedTradePaging(t *testing.T) {
 				}
 				if historical && (r.List[0].Date != "20261009" || r.List[n-1].Date != "20261009") {
 					t.Fatal("history date lost")
+				}
+				if !extended {
+					raw, err := r.StandardResponse()
+					if err != nil {
+						t.Fatal(err)
+					}
+					for i, k := range raw.List {
+						if k.Time+":00" != r.List[i].Time || r.List[i].Date != r.Date || (!historical && r.Date != "") {
+							t.Fatal("trade time or request date changed", i, k, r.List[i])
+						}
+					}
 				}
 				wantDaily := int32(0)
 				if historical {

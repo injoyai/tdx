@@ -330,6 +330,35 @@ func TestIndexKlineVolumeScaleByPeriod(t *testing.T) {
 	}
 }
 
+func TestStandardFundMinutePrice(t *testing.T) {
+	c := marketTestClient(t, func(_, _ []byte) []byte {
+		// 分时价格首值 1906，下一笔差值 -7。标准解码保留 19.06 和 18.99。
+		return []byte{2, 0, 0, 0, 0, 0, 0xb2, 0x1d, 0, 2, 0x47, 0, 3}
+	}, nil)
+	for _, code := range []string{"sh.510300", "sz.159915", "sh/fund.501018", "sz/fund.161725"} {
+		for _, date := range []string{"", "20261211"} {
+			var r *MinuteResp
+			var err error
+			if date == "" {
+				r, err = c.GetMinute(code)
+			} else {
+				r, err = c.GetHistoryMinute(date, code)
+			}
+			if err != nil || r.Date != date || r.Count != 2 || len(r.List) != 2 {
+				t.Fatal(code, date, r, err)
+			}
+			a, b := r.List[0], r.List[1]
+			if a.Price != 1.906 || b.Price != 1.899 || a.Volume != 200 || b.Volume != 300 {
+				t.Errorf("%s date=%q: %+v %+v", code, date, a, b)
+			}
+			raw, err := r.StandardResponse()
+			if err != nil || raw.List[0].Price != 19.06 || raw.List[1].Price != 18.99 {
+				t.Fatal(code, date, raw, err)
+			}
+		}
+	}
+}
+
 func TestStandardIndexTickAmount(t *testing.T) {
 	c := marketTestClient(t, func(h, _ []byte) []byte {
 		switch binary.LittleEndian.Uint16(h[10:12]) {

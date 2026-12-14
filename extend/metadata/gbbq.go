@@ -60,10 +60,10 @@ func (g *Gbbq) GetEquity(code string, t time.Time) *protocol.Equity {
 		if !v.IsEquity() {
 			continue
 		}
-		y, m, d := v.Time.Date()
-		// 记录中的 15:00 不影响股本在所属时区当日零点生效。
-		day := time.Date(y, m, d, 0, 0, 0, 0, v.Time.Location())
-		if t.Unix() >= day.Unix() {
+		// 与复权使用同一交易日，事件即使以 UTC 保存也从北京时间零点生效。
+		y, m, d := v.Time.In(protocol.Location()).Date()
+		day := time.Date(y, m, d, 0, 0, 0, 0, protocol.Location())
+		if !t.Before(day) {
 			return v.Equity()
 		}
 	}
@@ -85,7 +85,7 @@ func (g *Gbbq) GetXRXDMap(code string) map[string]*protocol.XRXD {
 	res := map[string]*protocol.XRXD{}
 	for _, v := range ls {
 		if v.IsXRXD() {
-			res[v.Time.Format(time.DateOnly)] = v.XRXD()
+			res[v.Time.In(protocol.Location()).Format(time.DateOnly)] = v.XRXD()
 		}
 	}
 	return res

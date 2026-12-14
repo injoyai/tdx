@@ -3,6 +3,8 @@ package protocol
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -141,6 +143,15 @@ func TestCheckedQuoteCapturedSample(t *testing.T) {
 	}
 	if quotes[0].Code != "000001" || quotes[1].Code != "600038" || quotes[0].Kline.Close != 12.02 || quotes[1].Kline.Close != 3.2 {
 		t.Fatal("quote record boundaries or prices changed", quotes)
+	}
+	for i, raw := range []int{13252999, 13253581} {
+		q := quotes[i]
+		if q.Reserved0 != raw || q.ServerTime != strconv.Itoa(raw) {
+			t.Errorf("quote %d: raw field %d, ServerTime %q", i, q.Reserved0, q.ServerTime)
+		}
+		if !q.Kline.Time.IsZero() || !strings.Contains(q.String(), "\n昨收盘：") {
+			t.Errorf("quote %d: unexpected timestamp %v in %s", i, q.Kline.Time, q)
+		}
 	}
 	for n := 0; n < len(data); n++ {
 		if _, err := MQuote.Decode(data[:n]); err == nil {

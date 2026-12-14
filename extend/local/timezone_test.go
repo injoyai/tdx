@@ -61,8 +61,11 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	if !local[0].Time.Equal(online) {
 		t.Errorf("same minute clock: local=%s, protocol=%s, Unix delta=%d seconds", local[0].Time, online, local[0].Time.Unix()-online.Unix())
 	}
-	trades := protocol.Trades{{Time: at, Price: 10, Volume: 1}}
-	bars := trades.Klines()
+	trades := protocol.Trades{{Time: at.Format("15:04"), Price: 10, Volume: 1}}
+	bars, err := trades.Klines(at.Format("20060102"))
+	if err != nil || len(bars) != 241 {
+		t.Fatal(len(bars), err)
+	}
 	if bars[0].Time.Format(time.DateOnly) != at.Format(time.DateOnly) {
 		t.Errorf("Trades.Klines: input=%s, first=%s; day changed", at, bars[0].Time)
 	}

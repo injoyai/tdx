@@ -311,37 +311,28 @@ func mergeTradeMinutes(rows map[string]*model.KlineMinute, trades []*model.Kline
 }
 
 // tradesToMinutes 复用 Trades.Klines 的 241 根规则；合成值是近似值。
-// 按请求交易日的时区校验时间，不重新标记分笔的时区。
+// 分笔时间是交易所钟面，直接按 HH:MM 核对盘中量与盘后量。
 func tradesToMinutes(day time.Time, trades protocol.Trades, dailyVolume int64, rules protocol.InstrumentRules) ([]*model.KlineMinute, error) {
 	if len(trades) == 0 {
 		return nil, errors.New("历史分笔为空，保留缺口")
 	}
 	scale := rules.Trade.VolumeScale
-	normalized := make(protocol.Trades, 0, len(trades))
 	var allLots, sessionLots int64
 	for _, trade := range trades {
 		if trade == nil {
 			return nil, errors.New("历史分笔包含空记录")
 		}
-		at := trade.Time.In(day.Location())
-		y, m, d := at.Date()
-		minute := at.Hour()*60 + at.Minute()
-		inSession := (minute >= 565 && minute <= 690) || (minute >= 780 && minute <= 900)
-		afterClose := minute >= 15*60+5 && minute <= 15*60+30
-		if y != day.Year() || m != day.Month() || d != day.Day() ||
-			!(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 ||
+		inSession := (trade.Time >= "09:25" && trade.Time <= "11:30") || (trade.Time >= "13:00" && trade.Time <= "15:00")
+		afterClose := trade.Time >= "15:05" && trade.Time <= "15:30"
+		if !(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 ||
 			(!inSession && !afterClose) || int64(trade.Volume) > math.MaxInt64/scale-allLots ||
 			int64(trade.Volume) > math.MaxInt64/protocol.SharesPerLot {
-			return nil, errors.New("历史分笔日期、时间或量价无效")
+			return nil, errors.New("历史分笔时间或量价无效")
 		}
 		allLots += int64(trade.Volume)
-		if afterClose {
-			continue
+		if inSession {
+			sessionLots += int64(trade.Volume)
 		}
-		copy := *trade
-		copy.Time = at.Truncate(time.Minute)
-		normalized = append(normalized, &copy)
-		sessionLots += int64(trade.Volume)
 	}
 	if sessionLots == 0 {
 		return nil, errors.New("历史分笔没有有效成交量，保留缺口")
@@ -352,8 +343,12 @@ func tradesToMinutes(day time.Time, trades protocol.Trades, dailyVolume int64, r
 	if !sameDailyVolume(sessionVolume, dailyVolume, rules.Day.VolumeScale) {
 		return nil, fmt.Errorf("盘中分笔成交量与日线不一致，盘中 %d 股，含盘后 %d 股，日线 %d 股", sessionVolume, totalVolume, dailyVolume)
 	}
-	sort.SliceStable(normalized, func(i, j int) bool { return normalized[i].Time.Before(normalized[j].Time) })
-	ks := normalized.Klines()
+	ordered := slices.Clone(trades)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Time < ordered[j].Time })
+	ks, err := ordered.Klines(day.Format("20060102"))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]*model.KlineMinute, 0, len(ks))
 	for _, k := range ks {
 		volume, amount := tradeBarValues(k, rules.Trade)

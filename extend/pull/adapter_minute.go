@@ -44,17 +44,41 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		return result, nil
 	}
 	historyBefore := now.Year()
+	futures := false
 	if known && info.Protocol == protocol.ProtocolExtended {
+		i, err := code.Instrument()
+		if err != nil {
+			return result, err
+		}
+		futures = i.Kind() == protocol.SecurityFuture
 		// 扩展源时区未知。等最晚进入新年的 UTC−12 也跨年后，才认证上一年。
 		historyBefore = now.UTC().Add(-12 * time.Hour).Year()
 	}
+	resume := func(year int) (string, error) {
+		last, err := s.LastMinuteTime(code, year)
+		if err != nil || !futures || last == "" {
+			return last, err
+		}
+		// 期货夜盘和日盘可共用源日期，23:59 之后的 00:00 和日盘都小于库内最大键。
+		if err := model.ValidateSourceTime(last, protocol.TimeLayout); err != nil {
+			return "", err
+		}
+		return last[:10] + " 00:00", nil
+	}
 	var targets []minuteTarget
 	var earliest string
-	for year := start.Year(); year <= max(start.Year(), now.Year()); year++ {
+	rangeStore, _ := s.store.(storage.MinuteRangeStore)
+	guardFutures := futures && rangeStore != nil
+	lastYear := max(start.Year(), now.Year())
+	if guardFutures && now.Year() < 9999 {
+		// 年末夜盘可能已使用下一年的源日期，须在发起请求前一并读取快照。
+		lastYear = max(lastYear, now.Year()+1)
+	}
+	for year := start.Year(); year <= lastYear; year++ {
 		from := max(fmt.Sprintf("%04d-01-01 00:00", year), startValue)
 		historical := year < historyBefore
 		through := fmt.Sprintf("%04d-01-01 00:00", year+1)
-		if !historical {
+		if !historical && !guardFutures {
 			through = now.Add(time.Minute).Format(protocol.TimeLayout)
 		}
 		coverage, err := s.QueryMinuteCoverage(code, year)
@@ -80,7 +104,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 				}
 			}
 		} else {
-			last, err := s.LastMinuteTime(code, year)
+			last, err := resume(year)
 			if err != nil {
 				return result, err
 			}
@@ -113,11 +137,8 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		result.SkipReason = SkipCovered
 		return result, nil
 	}
-	var rangeStore storage.MinuteRangeStore
-	if supplement != nil {
-		var ok bool
-		rangeStore, ok = s.store.(storage.MinuteRangeStore)
-		if !ok {
+	if supplement != nil || guardFutures {
+		if rangeStore == nil {
 			return result, fmt.Errorf("pull: 分笔兜底需要存储实现 storage.MinuteRangeStore")
 		}
 		for i := range targets {
@@ -157,12 +178,23 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		// 扩展源时区未知，原生查询按实际返回年份落库。分笔补线只写入已有快照的范围。
 		if supplement == nil && year > now.Year() && !planned[year] && k.Time >= startValue {
 			from := max(fmt.Sprintf("%04d-01-01 00:00", year), startValue)
-			last, err := s.LastMinuteTime(code, year)
+			last, err := resume(year)
 			if err != nil {
 				return result, err
 			}
 			from = max(from, last)
-			targets = append(targets, minuteTarget{year: year, from: from, through: fmt.Sprintf("%04d-01-01 00:00", year+1)})
+			target := minuteTarget{year: year, from: from, through: fmt.Sprintf("%04d-01-01 00:00", year+1)}
+			if guardFutures {
+				target.coverage, err = s.QueryMinuteCoverage(code, year)
+				if err != nil {
+					return result, err
+				}
+				target.previous, err = s.QueryMinute(code, from, fmt.Sprintf("%04d-12-31 23:59", year))
+				if err != nil {
+					return result, err
+				}
+			}
+			targets = append(targets, target)
 			planned[year] = true
 		}
 		byYear[year] = append(byYear[year], k)
@@ -240,17 +272,35 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 			continue
 		}
-		complete := target.historical
-		if target.historical {
-			out, complete, err = s.mergeNativeHistory(code, target, out)
-			if err != nil {
-				return result, err
+		complete := false
+		if target.historical || futures {
+			// 期货回读整日时，保留响应缺少的本地分钟，避免尾部替换误删夜盘。
+			if !guardFutures {
+				target.previous, err = s.QueryMinute(code, target.from, fmt.Sprintf("%04d-12-31 23:59", target.year))
+				if err != nil {
+					return result, err
+				}
 			}
+			out, complete = mergeNativeMinutes(target.previous, out, guardFutures)
 			if len(out) == 0 {
 				continue
 			}
 		}
-		if complete {
+		if guardFutures {
+			batch := storage.MinuteRange{
+				From: target.from, Before: target.through, Previous: target.previous,
+				PreviousCoverage: target.coverage, Rows: out,
+			}
+			if target.historical && complete {
+				batch.Coverage = &model.MinuteCoverage{From: target.from}
+			}
+			if err := s.checkOpen(); err != nil {
+				return result, err
+			}
+			if err := rangeStore.ReplaceMinuteRange(code, target.year, batch); err != nil {
+				return result, fmt.Errorf("pull: %s %d 分钟写入: %w", code.Key(), target.year, err)
+			}
+		} else if target.historical && complete {
 			err = s.SaveMinuteComplete(code, target.year, target.from, out)
 		} else {
 			// 保留服务器滚动历史窗口之前的本地记录。
@@ -268,11 +318,10 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	return result, nil
 }
 
-// mergeNativeHistory 按整段请求判定年度完成，只从允许替换的首根原生分钟开始写入。
-func (s *Service) mergeNativeHistory(code model.Code, target minuteTarget, native []*model.KlineMinute) ([]*model.KlineMinute, bool, error) {
-	local, err := s.QueryMinute(code, target.from, fmt.Sprintf("%04d-12-31 23:59", target.year))
-	if err != nil || len(local) == 0 {
-		return native, true, err
+// mergeNativeMinutes 保留未返回的本地分钟。没有待复查的合成日时，历史年才可标记完成。
+func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool) ([]*model.KlineMinute, bool) {
+	if len(local) == 0 {
+		return native, true
 	}
 	incoming := make(map[string]bool, len(native))
 	for _, row := range native {
@@ -303,14 +352,15 @@ func (s *Service) mergeNativeHistory(code model.Code, target minuteTarget, nativ
 		}
 	}
 	if len(out) == 0 {
-		return nil, false, nil
+		return nil, false
 	}
 	for _, row := range local {
-		if row.Time < writeFrom || (incoming[row.Time] && !keepDay[row.Time[:10]]) {
+		// 快照替换从读取起点开始，普通删尾写入只从首根原生分钟开始。
+		if (!keepPrefix && row.Time < writeFrom) || (incoming[row.Time] && !keepDay[row.Time[:10]]) {
 			continue
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
-	return out, len(keepDay) == 0, nil
+	return out, len(keepDay) == 0
 }

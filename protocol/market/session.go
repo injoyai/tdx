@@ -35,12 +35,6 @@ func (s TradingSession) HasLunchBreak() bool { return s.LunchStart > 0 }
 // 09:31-11:30 and 13:01-15:00) matches this session.
 func (s TradingSession) AuctionMinute() bool { return s == DomesticSession }
 
-// LunchTimeFix reports whether a 13:00 record maps back to 11:30 for
-// this session, as the standard intraday K-line layout expects.
-func (s TradingSession) LunchTimeFix() bool {
-	return s.HasLunchBreak() && s.LunchStart == 690 && s.LunchEnd == 780
-}
-
 // MinuteOfDay derives the minute-of-day for the index-th bar after the open.
 func (s TradingSession) MinuteOfDay(index int) (int, error) {
 	if !s.Valid() {

@@ -22,6 +22,8 @@ type KlineResp struct {
 }
 
 // Kline 是统一 K 线记录，Standard/Extended/RangeExtended 按查询来源保留原始字段。
+// 港股股票和基金的分钟 K 线数量以百股或百份为最小步长。Volume 为零时仍可能有成交额。
+// 即使 Volume 大于零，成交额除以成交量也可能超出该分钟的高低价范围。
 type Kline struct {
 	Time          string   // 源日期 YYYY-MM-DD，日内周期为 YYYY-MM-DD HH:MM
 	Open          float64  // 开盘价，原币种/报价单位
@@ -62,6 +64,7 @@ type MinuteResp struct {
 }
 
 // Minute 是统一分时记录，Standard 或 Extended 保留对应协议的原始数据。
+// 港股历史分时保留报文钟面，与分钟 K 线的标签可能不同。跨午休对齐时需核对交易时段。
 type Minute struct {
 	Time     string   // HH:MM
 	Price    float64  // 分时价格，原币种/报价单位
@@ -71,7 +74,7 @@ type Minute struct {
 	Extended *protocol.ExMinuteTick
 }
 
-// TradeResp 是统一分笔结果；跨日查询的 Date 为空，交易日期保留在每条记录中。
+// TradeResp 是统一分笔结果。实时和跨日查询的 Date 为空，历史分笔逐条保留请求日期。
 type TradeResp struct {
 	Instrument protocol.Instrument
 	Date       string
@@ -81,7 +84,7 @@ type TradeResp struct {
 
 // Trade 是统一分笔记录；价格尺度未确认时 Price 为 nil，原始值仍可从 Extended 读取。
 type Trade struct {
-	Date      string   // 历史查询日期 YYYYMMDD；跨日结果逐条保留，不推断当日扩展日期
+	Date      string   // 历史请求日期 YYYYMMDD，实时分笔为空
 	Time      string   // HH:MM:SS，源数据无秒时为 00
 	Price     *float64 // 成交价/最新价，原币种/报价单位；扩展分笔尺度未知时为 nil，原值见 Extended.Price
 	Volume    int64    // 股票为股，可转债和期货为张；标准指数缺量时为 0
@@ -546,7 +549,7 @@ func (c *MarketClient) GetETFCodeAll() ([]string, error) {
 }
 
 func (c *MarketClient) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
-	if _, err := standardInstrument(code); err != nil {
+	if _, err := protocol.MFinance.ParseInstrument(code); err != nil {
 		return nil, err
 	}
 	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
@@ -726,6 +729,7 @@ func (r *MinuteResp) StandardResponse() (*protocol.MinuteResp, error) {
 	return out, nil
 }
 
+// StandardResponse 返回标准分笔原始记录。Time 仅含 HH:MM，历史交易日从统一记录的 Date 获取。
 func (r *TradeResp) StandardResponse() (*protocol.TradeResp, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {
 		return nil, errors.New("扩展分笔不能转换为标准协议数据")

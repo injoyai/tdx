@@ -29,14 +29,14 @@ func TestTradingSessionCapabilities(t *testing.T) {
 	if !DomesticSession.Valid() || !DomesticSession.HasLunchBreak() {
 		t.Fatal("domestic session should be valid with a lunch break")
 	}
-	if !DomesticSession.AuctionMinute() || !DomesticSession.LunchTimeFix() {
-		t.Fatal("domestic session should support the 241 layout and lunch time fix")
+	if !DomesticSession.AuctionMinute() {
+		t.Fatal("domestic session should support the 241 layout")
 	}
 	continuous := TradingSession{Open: 570}
 	if !continuous.Valid() || continuous.HasLunchBreak() {
 		t.Fatal("continuous session should be valid without a lunch break")
 	}
-	if continuous.AuctionMinute() || continuous.LunchTimeFix() {
+	if continuous.AuctionMinute() {
 		t.Fatal("continuous session must not claim domestic-only layouts")
 	}
 	if _, err := (TradingSession{}).HourMinute(0); err == nil {

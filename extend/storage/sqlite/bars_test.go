@@ -453,3 +453,31 @@ func TestReplaceMinuteRangeChecksSnapshotAndCoverage(t *testing.T) {
 	}
 	check(revised)
 }
+
+func TestReplaceMinuteRangeNativeCoverage(t *testing.T) {
+	s := testStore(t)
+	code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+	const from, end = "2026-12-01 00:00", "2027-01-01 00:00"
+	batch := storage.MinuteRange{From: from, Rows: []*model.KlineMinute{{Time: "2026-12-01 23:59"}}}
+	for _, tc := range []struct {
+		before string
+		mark   model.MinuteCoverage
+	}{
+		{"2026-12-02 00:00", model.MinuteCoverage{From: from}},
+		{end, model.MinuteCoverage{From: "2026-11-30 00:00"}},
+		{end, model.MinuteCoverage{From: from, Through: end}},
+		{end, model.MinuteCoverage{From: from, IntradayVolumeChecked: true}},
+	} {
+		batch.Before, batch.Coverage = tc.before, &tc.mark
+		if err := s.ReplaceMinuteRange(code, 2026, batch); err == nil {
+			t.Fatal("不应接受无效原生扫描标记", tc)
+		}
+	}
+	batch.Before, batch.Coverage = end, &model.MinuteCoverage{From: from}
+	if err := s.ReplaceMinuteRange(code, 2026, batch); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.QueryMinuteCoverage(code, 2026); err != nil || got == nil || *got != *batch.Coverage {
+		t.Fatal("原生扫描标记错误", got, err)
+	}
+}

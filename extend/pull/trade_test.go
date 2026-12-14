@@ -66,6 +66,15 @@ func (tradeDay) RangeYear(year int, fn func(time.Time) bool) {
 	fn(time.Date(year, 1, 2, 15, 0, 0, 0, protocol.Location()))
 }
 
+type repeatedTradeDay struct{}
+
+func (repeatedTradeDay) RangeYear(year int, fn func(time.Time) bool) {
+	day := time.Date(year, 1, 2, 15, 0, 0, 0, protocol.Location())
+	if fn(day) {
+		fn(day)
+	}
+}
+
 func TestTradeCancellationBeforeBorrowDoesNotExport(t *testing.T) {
 	p := NewTrade(filepath.Join(t.TempDir(), "export"))
 	waiting := &cancelTradePool{entered: make(chan struct{})}
@@ -263,4 +272,14 @@ func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, trad
 			}
 		})
 	}
+	t.Run("duplicate day", func(t *testing.T) {
+		p := NewTrade(filepath.Join(t.TempDir(), "export"))
+		p.Pool, p.Workday = downloader.Pool, repeatedTradeDay{}
+		if err := p.PullYear(context.Background(), 2025, code); err == nil || !strings.Contains(err.Error(), "2025-01-02 09:30") {
+			t.Fatalf("expected duplicate minute error, got %v", err)
+		}
+		if _, err := os.Stat(p.Dir); !os.IsNotExist(err) {
+			t.Fatal("export started before checking the minutes", err)
+		}
+	})
 }

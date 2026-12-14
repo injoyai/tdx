@@ -39,13 +39,14 @@ var ErrMinuteRangeChanged = errors.New("分钟范围或覆盖状态已变化")
 // MinuteRange 是分钟替换批次。From 包含，Before 不包含。
 // Previous 按时间升序包含该区间读到的全部记录，PreviousCoverage 是读到的覆盖状态。
 // Rows 是该区间的完整替换结果。Coverage 为空时按普通写入处理覆盖失效。
+// 原生历史扫描完成时 Coverage 只设置 From，与替换起点相同，Before 为次年零点。
 type MinuteRange struct {
 	From, Before               string
 	Previous, Rows             []*model.KlineMinute
 	PreviousCoverage, Coverage *model.MinuteCoverage
 }
 
-// MinuteRangeStore 为分笔兜底提供有界写入。实现须在同一事务内比较分钟快照
+// MinuteRangeStore 为分笔兜底和期货分钟同步提供有界写入。实现须在同一事务内比较分钟快照
 // 和覆盖状态，再替换指定区间并保存覆盖。快照不符时返回 ErrMinuteRangeChanged，
 // 区间外记录不参与替换。Rows 为空时不写入。
 type MinuteRangeStore interface {

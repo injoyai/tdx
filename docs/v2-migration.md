@@ -18,9 +18,12 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 ## 分钟数据与复权修正
 
 - 关闭分笔补线后，历史重扫保留原生响应缺少的本地分钟。已有合成数据且原生响应未覆盖全部旧时间点的交易日整日保留，该年继续接受复查。开启补线时，复核失败的旧日保留原记录。SQLite 查询覆盖时会返回文件系统读取错误。存储接口和表结构不变。
-- `Trades.Klines()` 及分笔补线在当日首次有效成交前以 0 表示未知价格。使用合成线回测时，应跳过这些无成交、无价格的分钟。升级不会重算已保存的数据，已取得覆盖标记的历史日需要另行核查。
+- `Trades.Klines(date)` 及分笔补线在当日首次有效成交前以 0 表示未知价格。使用合成线回测时，应跳过这些无成交、无价格的分钟。升级不会重算已保存的数据，已取得覆盖标记的历史日需要另行核查。
 - `ApplyQFQ` 和 `ApplyHFQ` 按上一交易日的因子转换非零昨收，零值继续表示缺失。因子集不含更早交易日时仍按首日因子转换。计算区间起点的除权日收益时，请在生成因子时包含前一交易日，复权后再裁剪输出。
-- 北交所代码报表的损坏行会导致整次快照获取失败。只有获取成功才应替换旧目录。标准行情午休修正现覆盖末根为 15:00 的完整下午数据，保留既有市场和日期限制。
+- 北交所代码报表的损坏行会导致整次快照获取失败。只有获取成功才应替换旧目录。
+- 标准日内 K 线保留报文中的 13:00，避免跨页合并时覆盖真正的 11:30。直接构造 `protocol.KlineCache` 时请移除 `Session` 字段。`TradingSession.LunchTimeFix()` 已删除。确认存在当日午休错标时，可在合页后显式调用 `protocol.FixKlineTime`。
+- 将 `bars := ks.Merge241(n)` 改为 `bars, err := ks.Merge241(n)`，检查错误后再使用结果。周期为正时，空记录、同一天内重复的分钟、标准 241 个时刻以外的分钟都会返回错误和空结果（`nil`）。例如原生 K 线的 13:00 无法直接归入 11:30 或 13:01，请先核实来源。正常输入的补齐与合并规则不变。
+- `metadata.Gbbq.GetEquity` 和 `GetXRXDMap` 统一按北京时间确定交易日。用 UTC 等时区表示同一事件不再改变股本生效日和除权日期键，原始事件时间和复权公式保持不变。
 
 ## 公开接口契约收敛
 
@@ -336,7 +339,9 @@ HTTP 查询直接返回统一函数的结果，包含证券标识和单位；不
 | `extend.Info` | 调用方按需要组合行情、股本和换手率数据 |
 | `extend.DefaultDayKlineExportTitle` / `DefaultMinuteKlineExportTitle` | CSV 导出使用 `KlinesToCSV`；自定义列由调用方定义 |
 
-`protocol.Klines` 成为唯一指标实现。VWAP 的输入成交量须为手，成交额为元；`pull` 查询结果使用股和元，只需转换成交量。标准行情指数日线可用 `KlineResp.Klines()` 取得指标所需的整数手。VWAP 修正手股换算，ATR 使用最近 n 个真实波幅，RSI 在纯上涨窗口返回 100、平盘窗口返回 0。RSI/ATR 为已有的简单滚动窗口口径，不改为其他平滑算法。
+`protocol.Klines` 成为唯一指标实现。VWAP 按每个成交量单位代表 100 个最小单位换算，成交额为元。股票从 `pull` 取得股数后须先转为整数手。转债数量不能整除 100 时，可直接用统一结果的总成交额除以总张数。标准指数日内成交量不可用，日线量额之比也不能表示指数点位。
+
+ATR 使用最近 n 个真实波幅，RSI 在纯上涨窗口返回 100、平盘窗口返回 0。RSI/ATR 为已有的简单滚动窗口口径，不改为其他平滑算法。
 
 第三方爬虫使用 `spider.Factor/Factors`，它们是数据源返回的比例模型，不等同于通达信仿射复权模型。
 
@@ -435,13 +440,35 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 
 港股主板日线实际周期为 4，旧周期 9 的首条量异常无法直接按比例恢复。历史存储或导出中的旧口径数据需按受影响日期重查或重拉。pull 可通过品种快照确认数字港股的存储归属。快照标明属于 49 时，`pull` 存于 `hk/fund`。
 
-标准 `GetFinanceInfo` 的财务金额从原始千元转换为人民币元。旧解码按万倍换算的金额需重新查询；股本沿用万股转换，股东户数直接读取。
+## 财务字段迁移
+
+`GetFinanceInfo` 返回的 `protocol.FinanceInfo` 和 HTTP `GET /finance` 的 `data` 同步移除下列旧字段。表中按同一报文位置列出新旧名称。部分旧名称误述了数据含义，依赖原含义的计算需要另找对应数据。
+
+| 移除的字段 | 新字段 | 含义与单位 |
+|---|---|---|
+| `GuoJiaGu` | `CSRCIndustryCode` | 通达信证监会行业分类数字码，保留报文原值，取消原来的万倍换算 |
+| `FaQiRenFaRenGu` | `TongQiJingLiRun` | 上年同期归母净利润，元 |
+| `FaRenGu` | `TongQiYingYeShouRu` | 上年同期营业收入，元 |
+| `ZhiGongGu` | `MeiGuShouYi` | 本期每股收益，元/股 |
+| `ChangQiFuZhai` | `ShaoShuGuDongQuanYi` | 少数股东权益，元 |
+| `ZhuYingLiRun` | `YingYeChengBen` | 营业成本，银行、保险公司为营业支出，券商可对应营业总支出，元 |
+| `BaoLiu1` | `MeiGuJingZiChan` | 股票每股净资产，元/股，仅更名，数值与精度不变 |
+
+读取旧股票快照时，`BaoLiu1` 的值可以直接映射至 `MeiGuJingZiChan`。不要再乘金额倍率或用最新股本重新计算。`BaoLiu2` 保留原名和原值。
+
+`CSRCIndustryCode` 保持 `float64`，HTTP 返回 JSON 数字。当前股票报文的 `1966` 对应行业分类 `J66`，旧版会输出 `GuoJiaGu=19660000`。请移除依赖该字段计算国家持股数的逻辑。历史报文的字段含义和行业分类版本需单独核实，不能直接把旧值除以一万当作行业代码。
+
+财务金额按千元转元，每股指标直接读取。股本仍按万股转股，股东户数直接读取。旧快照不会自动迁移。涉及单位或含义变化的字段请用原始报文重新解码，或重新查询最新快照。历史快照须保留原报告期，不能只改列名或用最新值回填。
+
+批量查询时请排除可转债。可转债响应无法按 `FinanceInfo` 解释，`GetFinanceInfo` 和 `protocol.MFinance.Decode` 会返回错误，HTTP `GET /finance` 对该请求返回 400。已保存的转债快照不能作为公司财报使用。
 
 ## 数据库支持
 
 storage 仅定义行情 BarStore；SQLite 实现在主模块 storage/sqlite。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
 
 自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。[分钟存储契约](storage.md#行情契约)
+
+已实现 `MinuteRangeStore` 的后端同步期货分钟时也会收到 `ReplaceMinuteRange` 调用。请支持无覆盖标记的增量批次，以及只设置 `Coverage.From`、替换至年末的原生历史完成批次。快照冲突须返回 `storage.ErrMinuteRangeChanged`。仅实现 `BarStore` 的后端无需改动。
 
 ## 存量数据库
 
@@ -455,11 +482,31 @@ storage 仅定义行情 BarStore；SQLite 实现在主模块 storage/sqlite。sq
 
 Go 最低版本为 1.25.0。目录由 SQLite 后端或应用配置。旧元数据文件不会自动搬迁；旧日历缺少来源及覆盖范围，不自动转换为新日历。详见[存储说明](storage.md)。
 
+## 协议模型与 HTTP 输出
+
+协议模型直接使用 Go 字段名编码。F10 分类和扩展行情原始结构的 JSON 键改为首字母大写，包含 HTTP 直接返回的记录及统一结果的 `Extended`、`RangeExtended` 字段。例如 `filename` 改为 `Filename`，`avgPrice` 改为 `AvgPrice`。HTTP 响应外层仍使用 `code`、`msg`、`data`。
+
+直接用 `encoding/json` 编码会保留标准报价的零值时间，HTTP 响应省略该字段。标准分笔的原始 `Time` 在两种输出中均为 `HH:MM`。
+
 ## 源时间、交易日与真实时刻
+
+标准报价的 `Standard.Kline.Time` 原来填入本机解码时刻，现在保留 `time.Time` 零值。Go 调用方可用 `Time.IsZero()` 判断时间缺失。HTTP `/quote` 的 `data[i].Standard.Kline` 不再包含 `Time`，`Standard.ServerTime` 仍为报文原值的十进制字符串。如需记录接收时间，请在调用方单独记录。旧报价中的本机时间不能作为行情更新时间。
+
+`protocol.Kline.String()` 省略零值时间。带时间的历史 K 线保持原格式。
 
 统一 API 的日／周／月／季／年 K 线 `Time` 只返回源日期 `YYYY-MM-DD`；日内 K 线保留 `YYYY-MM-DD HH:MM`。不再为日期标签添加 `15:00`。统一 `Kline` 已移除 `TradingDate`，时间只保留 `Time`。`KlineResp` / `MinuteResp` / `TradeResp` 已移除 `TimeZone`，不再附加来源时区或生成时间戳；源时间字符串保持原值。
 
-标准原始协议和本地文件的 `time.Time` 保留固定东八区约定，协议日线 15:00、本地日线 00:00 为内部日期标签，不代表所有市场的成交或收盘时刻。交易日判断和内置中国市场定时任务仍使用东八区，不依赖主机 `TZ`。
+`protocol.CallAuction.Time` 从 `time.Time` 改为 `string`。Go 调用方将 `item.Time.Format("15:04:05")` 改为直接读取 `item.Time`。HTTP `GET /call_auction` 的 `data.List[i].Time` 从 RFC 3339 时间戳改为 `"09:15:02"` 这样的 `HH:MM:SS` 字符串。移除请求中的 `date` 参数，传入该参数会返回 HTTP 400。旧快照中的日期由解码器补入，不能作为交易日使用。读取存量 JSON 时须区分两种格式。
+
+`protocol.Trade.Time` 从 `time.Time` 改为 `string`。实时和历史分笔均直接读取 `item.Standard.Time`（`HH:MM`），移除原有的 `.Format("15:04")`。统一字段 `item.Time` 仍为 `HH:MM:SS`。历史日期使用 `item.Date`，旧实时分笔中的日期来自查询时钟，不能作为交易日。`protocol.TradeCache` 已移除 `Date`，历史请求仍须向 `MHistoryTrade.Frame` 传入日期。
+
+原来的 `bars := trades.Klines()` 改为 `bars, err := trades.Klines(date)`。交易日必须为有效的 `YYYYMMDD`，同一次调用只传入该日的分笔。跨日结果需先按统一记录的 `Date` 分组，详见[标准分笔时间与分钟合成](unified-client.md#标准分笔时间与分钟合成)。
+
+沪深 ETF/LOF 的实时和历史分时已修正 `Minute.Price` 放大 10 倍的问题。使用统一价格的调用方应移除自行除以 10 的处理。已保存的旧分时不会自动改写，核对时请区分统一价格与保留原解码值的 `Standard.Price`。分钟 K 线不受影响。
+
+HTTP `/minute`、`/trade` 和 `/trade/all` 传入 `date`（包括空值）即返回 HTTP 400。按日期查询分时请用 `/minute/history`，查询分笔请用 `/trade/history` 或 `/trade/history/day`。
+
+标准原始协议和本地文件中仍使用 `time.Time` 的字段保留固定东八区约定，协议日线 15:00、本地日线 00:00 为内部日期标签，不代表所有市场的成交或收盘时刻。交易日判断和内置中国市场定时任务仍使用东八区，不依赖主机 `TZ`。
 
 pull 存储不兼容旧数据，需为 SQLite 后端指定新的数据目录重新拉取；新目录标记为 `.time-format`，内容为 `source-time-v2`。旧 `.storage-timezone` 或未标记旧数据库会被拒绝，不自动迁移、覆盖或清理旧目录。
 
@@ -482,7 +529,7 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 
 - `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，原始协议市场也接受不区分大小写的简称，简称和代码之间须加点。
 - pull 内置代码解析复用这套规则。`sz.000001` 归深市，`us.BRK.B` 归美股。`ParseCode` 不再将任意 `unknown.code` 静默当成市场；行情市场调用 `protocol.Register` 接入，专有拉取流程注册 Unit。`SplitKey` 已移除，统一使用有错误返回的 `ParseCode`。
-- 标准分笔解码的钟面值现带固定东八区标签，修正原有 UTC 标签；日期与时分保持不变，Unix 值会相差八小时。`Trades.Klines` 保留输入交易日的时区，不再借用主机时区恢复日期。本地日线保持 00:00，协议日线/同花顺日线保持 15:00；同花顺金额按交易日期关联。
+- 标准分笔的 `HH:MM` 不做时区转换。合成分钟线时，`Trades.Klines(date)` 依据显式交易日和固定东八区生成 K 线时间。本地日线保持 00:00，协议日线和同花顺日线保持 15:00，同花顺金额按交易日期关联。
 - `pull.Trade` 的 5/15/30/60 分钟 CSV 使用 `Merge241`：09:30 竞价单独保留，后续按连续交易分钟聚合，保留 11:30/13:01 午休边界。记录数和总量额不变，首根及各周期终点修正。已有 CSV 如需统一口径，应另行重新导出。
 - HTTP 基础行情直接返回统一结果；`StandardResponse()` 仅用于确实需要原始协议记录的复权、指标和存储适配。交易所参数支持混合大小写。
 - `GetReportFile` 与 `GetBlockFileRaw` 共享单块校验，超长响应现在返回错误；前者仍按短块/空块结束，后者仍要求达到元数据声明的文件大小。
@@ -499,7 +546,7 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 | `protocol.UTF8ToGBK` | `protocol.GBKToUTF8` |
 | `(*protocol.Trade).AvgPrice()` | `(*protocol.Trade).AvgAmount()` |
 
-旧入口已移除，调用方需同步更新名称。`GBKToUTF8` 保持原来的 GBK 解码为 UTF-8、去除 NUL 字节的行为；没有反转转换方向。`AvgAmount()` 保持平均每单成交量乘成交价格、再换算百股单位的公式，返回成交额，现统一为浮点元值。扩展分时记录 `ExMinuteTick.AvgPrice` 的均价字段及其 JSON 键 `avgPrice` 保持不变。
+旧入口已移除，调用方需同步更新名称。`GBKToUTF8` 保持原来的 GBK 解码为 UTF-8、去除 NUL 字节的行为；没有反转转换方向。`AvgAmount()` 保持平均每单成交量乘成交价格、再换算百股单位的公式，返回成交额，现统一为浮点元值。扩展分时记录的均价仍取自 `ExMinuteTick.AvgPrice`。
 
 
 ## 命名一致性整理

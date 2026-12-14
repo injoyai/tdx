@@ -14,7 +14,7 @@ type MinuteResp struct {
 
 type PriceNumber struct {
 	Time   string
-	Price  float64 // 分时价格，元（指数为点）；已按协议尺度换算
+	Price  float64 // 协议解码价，未应用统一分时的品种价格除数
 	Number int     // 原始数量槽位，标准指数分时为万元
 }
 

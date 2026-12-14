@@ -2,8 +2,8 @@ package protocol
 
 import (
 	"errors"
+	"fmt"
 	"io"
-	"time"
 )
 
 type callAuction struct{}
@@ -73,15 +73,14 @@ func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
 
 	bs = bs[2:]
 
-	now := time.Now().In(Location())
 	for i := uint16(0); i < resp.Count; i++ {
-
-		n := Uint16(bs[:2])
-
-		hour := int(n / 60)
-		minute := int(n % 60)
+		minutes, second := Uint16(bs[:2]), bs[15]
+		if minutes >= 24*60 || second >= 60 {
+			return nil, fmt.Errorf("第 %d 条集合竞价时间无效，分钟数 %d，秒数 %d", i+1, minutes, second)
+		}
 
 		a := &CallAuction{
+			Time:      fmt.Sprintf("%02d:%02d:%02d", minutes/60, minutes%60, second),
 			Price:     float64(Float32(bs[2:6])),
 			Match:     int64(Uint32(bs[6:10])),
 			Unmatched: int64(int32(Uint32(bs[10:14]))),
@@ -98,9 +97,6 @@ func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
 			a.Unmatched = -a.Unmatched
 		}
 
-		second := int(bs[15])
-
-		a.Time = time.Date(now.Year(), now.Month(), now.Day(), hour, minute, second, 0, now.Location())
 		resp.List = append(resp.List, a)
 
 		bs = bs[16:]
@@ -115,9 +111,9 @@ type CallAuctionResp struct {
 }
 
 type CallAuction struct {
-	Time      time.Time //时间
-	Price     float64   // 集合竞价价格，元；保留源 float32 精度，不截断到厘
-	Match     int64     //匹配量
-	Unmatched int64     //未匹配量（已取绝对值，方向见 Flag）
-	Flag      int8      //标志,1表示未匹配量是买单（买盘排队），-1表示未匹配量是卖单（卖盘排队）
+	Time      string  // 报文时分秒 HH:MM:SS，快照可能跨日保留，无法据此确定交易日
+	Price     float64 // 集合竞价价格，元；保留源 float32 精度，不截断到厘
+	Match     int64   //匹配量
+	Unmatched int64   //未匹配量（已取绝对值，方向见 Flag）
+	Flag      int8    //标志,1表示未匹配量是买单（买盘排队），-1表示未匹配量是卖单（卖盘排队）
 }

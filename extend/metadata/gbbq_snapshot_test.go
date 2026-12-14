@@ -33,6 +33,33 @@ func dayKline(yyyymmdd, hour int, close float64) *protocol.Kline {
 	return &protocol.Kline{Time: t, Open: close, High: close, Low: close, Close: close, Last: close}
 }
 
+func TestGbbqEventTradingDayAcrossOffsets(t *testing.T) {
+	const code = "sz.000001"
+	day := time.Date(2026, 12, 14, 0, 0, 0, 0, protocol.Location())
+	for _, zone := range []*time.Location{protocol.Location(), time.UTC, time.FixedZone("UTC-08", -8*3600)} {
+		t.Run(zone.String(), func(t *testing.T) {
+			event := day.Add(15 * time.Hour).In(zone)
+			g, err := NewGbbq([]*model.Gbbq{
+				{Code: code, Time: event, Category: 5, C3: 30000},
+				{Code: code, Time: event, Category: 1, C1: 10},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := g.GetEquity(code, day.Add(-time.Nanosecond)); got != nil {
+				t.Errorf("equity before midnight: %+v", got)
+			}
+			if got := g.GetEquity(code, day.UTC()); got == nil || got.Float != 30000 || got.Time != event {
+				t.Errorf("equity at midnight: %+v", got)
+			}
+			events := g.GetXRXDMap(code)
+			if got := events["2026-12-14"]; len(events) != 1 || got == nil || got.Time != event {
+				t.Errorf("wrong event date or timestamp: %v", events)
+			}
+		})
+	}
+}
+
 func TestHistoricalEquityAndSnapshotOwnership(t *testing.T) {
 	day := time.Date(2026, 1, 5, 15, 0, 0, 0, protocol.Location())
 	old := &model.Gbbq{Code: "sz.000001", Time: day.AddDate(0, 0, -1), Category: 5, C3: 100, C4: 200}

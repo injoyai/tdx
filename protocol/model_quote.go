@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 )
 
 type QuotesResp []*Quote
@@ -21,9 +20,9 @@ type Quote struct {
 	Exchange   Exchange // 市场
 	Code       string   // 股票代码 6个ascii字符串
 	Active1    uint16   // 活跃度
-	Kline      *Kline   //k线,这里的时间取得是当前时间,昨收盘好像不太对
-	ServerTime string   // 时间
-	Reserved0  int      // 保留(时间 ServerTime)
+	Kline      *Kline   // 报价快照的量价摘要，Time 保持零值
+	ServerTime string   // Reserved0 的十进制字符串，不作为报价时间戳
+	Reserved0  int      // 报文原值
 	Reserved1  int      // 保留 这个等于 负的收盘价格?
 	Intuition  int      // 现量（东财的盘口-现量）现在成交量
 	InsideDish int      // 内盘（东财的盘口-内盘）（和东财对不上）
@@ -144,11 +143,11 @@ func (quote) Decode(bs []byte) (QuotesResp, error) {
 		}
 		closePrice := int64(d.number())
 		sec.Kline = &Kline{
-			Time: time.Now(), Close: float64(closePrice) / 100,
-			Last: float64(closePrice+int64(d.number())) / 100,
-			Open: float64(closePrice+int64(d.number())) / 100,
-			High: float64(closePrice+int64(d.number())) / 100,
-			Low:  float64(closePrice+int64(d.number())) / 100,
+			Close: float64(closePrice) / 100,
+			Last:  float64(closePrice+int64(d.number())) / 100,
+			Open:  float64(closePrice+int64(d.number())) / 100,
+			High:  float64(closePrice+int64(d.number())) / 100,
+			Low:   float64(closePrice+int64(d.number())) / 100,
 		}
 		sec.Reserved0 = d.number()
 		sec.ServerTime = fmt.Sprintf("%d", sec.Reserved0)

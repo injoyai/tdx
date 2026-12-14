@@ -93,6 +93,82 @@ func TestPullMinutesOneScanAndRecovery(t *testing.T) {
 	}
 }
 
+func TestFuturesMinuteResume(t *testing.T) {
+	for _, tc := range []struct {
+		name, date string
+		year       int
+	}{
+		{"same year", "2026-12-31", 2026},
+		{"next source year", "2027-01-04", 2027},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20261201", Codes: []string{"shf.SC2701"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+			now := time.Date(2026, 12, 31, 23, 59, 0, 0, protocol.Location())
+			bar := func(clock string, price float64) *model.KlineMinute {
+				return &model.KlineMinute{Time: tc.date + " " + clock, Close: price}
+			}
+			// 夜盘已入库。后续响应可能只含午夜和日盘，不应删除旧夜盘。
+			if err := s.SaveMinute(code, tc.year, "", []*model.KlineMinute{bar("21:01", 1), bar("23:59", 2)}); err != nil {
+				t.Fatal(err)
+			}
+			fetch := func(from string) ([]*model.KlineMinute, error) {
+				if tc.year == now.Year() && from != tc.date+" 00:00" {
+					t.Fatalf("续跑起点 %s", from)
+				}
+				return []*model.KlineMinute{bar("00:00", 3), bar("09:01", 4), bar("21:01", 5)}, nil
+			}
+			for range 2 {
+				if err := pullMinutes(s, code, now, fetch, nil); err != nil {
+					t.Fatal(err)
+				}
+				rows, err := s.QueryMinute(code, "", "")
+				if err != nil || len(rows) != 4 {
+					t.Fatal(rows, err)
+				}
+				for i, want := range []*model.KlineMinute{bar("00:00", 3), bar("09:01", 4), bar("21:01", 5), bar("23:59", 2)} {
+					if rows[i].Time != want.Time || rows[i].Close != want.Close {
+						t.Fatalf("第 %d 根 %+v，预期 %+v", i, rows[i], want)
+					}
+				}
+				if cov, err := s.QueryMinuteCoverage(code, tc.year); err != nil || cov != nil {
+					t.Fatal("增量写入不能标记全年完成", cov, err)
+				}
+			}
+		})
+	}
+}
+
+type futuresPageClient struct{ tdx.Client }
+
+func (futuresPageClient) GetKlineUntil(_ uint8, _ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+	// 午夜是当前页最早的键，前一页仍有同源日期的夜盘。
+	midnight := tdx.Kline{Time: "2026-12-11 00:00"}
+	previous := tdx.Kline{Time: "2026-12-10 15:00"}
+	if stop(midnight) || !stop(previous) {
+		return nil, errors.New("期货分钟分页未跨过午夜边界")
+	}
+	return &tdx.KlineResp{List: []tdx.Kline{previous, midnight, {Time: "2026-12-11 23:59"}}}, nil
+}
+
+func TestFuturesMinutePagingKeepsNight(t *testing.T) {
+	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"shf.SC2701"}, ExPool: &adapterPool{c: futuresPageClient{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+	u := exUnit{name: code.Market}
+	rows, err := u.bars(s, code, protocol.TypeKlineMinute2, "2026-12-11 00:00")
+	if err != nil || len(rows) != 2 || rows[0].Time != "2026-12-11 00:00" || rows[1].Time != "2026-12-11 23:59" {
+		t.Fatal(rows, err)
+	}
+}
+
 func TestPullMinutesEmptyAndFailed(t *testing.T) {
 	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20240101", Codes: []string{"sz.000001"}})
 	if err != nil {

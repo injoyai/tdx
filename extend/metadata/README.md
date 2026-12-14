@@ -30,7 +30,7 @@ Snapshot 在一次加锁内复制完整列表，保留输入顺序，包含债�
 
 ## 股本与复权
 
-NewGbbq 校验、复制并按时间排序事件。GetEquity 查询历史生效股本；记录中的 15:00 不影响所属日期零点生效。Turnover 返回 (value, available)，缺失／无效股本或负成交量不可计算，真实零成交量可得到有效零换手率。
+NewGbbq 校验、复制并按时间排序事件。GetEquity 按北京时间确定事件交易日，股本从该日零点生效。GetXRXDMap 使用同一交易日作为日期键。即使事件以 UTC 保存，查询也保留原始时间值。Turnover 返回 (value, available)，缺失／无效股本或负成交量不可计算，真实零成交量可得到有效零换手率。
 
 GetXRXDs、GetXRXDMap、GetFactors、QFQ、HFQ 基于已有事件计算；查询结果不暴露可修改的内部记录。QFQ/HFQ 输入为 protocol.Klines（协议整数手口径），量额不复权。统一 Client 的股数结果先通过 KlineResp.Klines 转换。
 

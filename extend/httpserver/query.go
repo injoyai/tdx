@@ -16,11 +16,22 @@ func queryExchange(r *http.Request) (protocol.Exchange, error) {
 	return protocol.ParseExchange(name)
 }
 
-func queryStandardCode(r *http.Request) (string, error) {
+func querySecurityCode(r *http.Request) (string, error) {
 	if r.URL.Query().Has("exchange") {
 		return "", fmt.Errorf("请使用 code=sh.600000 形式指定证券")
 	}
-	code, err := queryStr(r, "code")
+	return queryStr(r, "code")
+}
+
+func queryRealtimeTradeCode(r *http.Request) (string, error) {
+	if r.URL.Query().Has("date") {
+		return "", fmt.Errorf("实时分笔不支持 date 参数，请使用 /trade/history 或 /trade/history/day")
+	}
+	return queryStr(r, "code")
+}
+
+func queryStandardCode(r *http.Request) (string, error) {
+	code, err := querySecurityCode(r)
 	if err != nil {
 		return "", err
 	}
