@@ -103,6 +103,8 @@ func TestApplicationMarketRegistration(t *testing.T) {
 		code  string
 	}{
 		{"testex.Aa12", testCash, 252, "Aa12"},
+		{"TESTEX.Aa12", testCash, 252, "Aa12"},
+		{"TestEx/FUND.Bb34", testFund, 251, "Bb34"},
 		{"testex.Bb34", testFund, 251, "Bb34"},
 		{"testex/fund.Bb34", testFund, 251, "Bb34"},
 		{"testex/cash.Cc56", testCash, 252, "Cc56"},
@@ -116,7 +118,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			t.Fatal(tc.input, code, err)
 		}
 	}
-	for _, input := range []string{"Aa12", "TESTEX.Aa12", "Bb34.TESTEX", "Bb34.251", "testexAa12", "testexBb34", "testex/fundBb34"} {
+	for _, input := range []string{"Aa12", "Bb34.TESTEX", "Bb34.251", "testexAa12", "testexBb34", "testex/fundBb34"} {
 		if _, err := protocol.ParseInstrument(input); err == nil {
 			t.Errorf("protocol accepted %q without a market separator", input)
 		}

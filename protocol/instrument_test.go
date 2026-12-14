@@ -58,6 +58,11 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 		ex    Exchange
 		code  string
 	}{
+		{"SH.600000", ExchangeSH, "600000"}, {"Sh.600000", ExchangeSH, "600000"},
+		{"SH600000", ExchangeSH, "600000"}, {"Sz000001", ExchangeSZ, "000001"}, {"BJ899050", ExchangeBJ, "899050"},
+		{"SH/INDEX.000001", ExchangeSH, "000001"}, {"HK/Stock.00700", ExchangeHK, "00700"},
+		{"us/Stock.AAPL", ExchangeUS, "AAPL"}, {"US.BRK.B", ExchangeUS, "BRK.B"},
+		{"CfF.IF2609", ExchangeCFF, "IF2609"}, {"CFF.if2609", ExchangeCFF, "if2609"},
 		{"sh600000", ExchangeSH, "600000"}, {"sz000001", ExchangeSZ, "000001"}, {"bj899050", ExchangeBJ, "899050"},
 		{"us.WIX", ExchangeUS, "WIX"}, {"us.USB", ExchangeUS, "USB"}, {"us.BRK.B", ExchangeUS, "BRK.B"},
 		{"us.SHOP", ExchangeUS, "SHOP"}, {"hk.HKL", ExchangeHI, "HKL"},
@@ -82,11 +87,11 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 
 func TestInstrumentRejectsInvalidMarketForms(t *testing.T) {
 	for _, input := range []string{
-		"SH.600000", "Sh.600000", "SH600000", "Sz000001", "BJ899050", "600000", "000001", "上海600000", "上海.600000",
+		"600000", "000001", "上海600000", "上海.600000",
 		"sh60000", "sz0000010", "bj89905A", "sh/stock600000", "hk000001", "us123456", "wi123456",
-		"1.600000", "600000.sh", "600000.SH", "600000.1", "000001.sh/index", "SH/INDEX.000001",
-		"HK.00700", "00700", "00700.31", "hk00700", "HKL", "HSI", "HSI.hk/index", "香港基金02800", "02800.香港基金",
-		"BRK.B.US", "us/Stock.AAPL", "US.BRK.B", "AAC=.US", "IF2609.CFF", "A_IXIC.12",
+		"1.600000", "600000.sh", "600000.SH", "600000.1", "000001.sh/index", "SH/INDEX.600000",
+		"HK00700", "00700", "00700.31", "hk00700", "HKL", "HSI", "HSI.hk/index", "香港基金02800", "02800.香港基金",
+		"BRK.B.US", "US/StockAAPL", "AAC=.US", "IF2609.CFF", "A_IXIC.12",
 		"ANT", "SHOP", "BRK.B", "WIX", "WING", "usANT", "usBRK.B", "us/ANT", "us/stockAAPL",
 		"cffIF2609", "cff/IF2609", "shfcu2609", "QHZIMCI", "CSI000300", "WIA_IXIC",
 		"hk/00823", "hk/stock00700", "hk/fund02800", "hk/indexHSI",
@@ -193,7 +198,7 @@ func TestHongKongFundWithKnownExchange(t *testing.T) {
 
 func TestNumericHongKongRequiresSnapshot(t *testing.T) {
 	for _, input := range []string{
-		"hk.00700", "hk.09988", "hk.02849", "hk.02850", "hk.03199", "hk.03200", "hk.03499", "hk.03500",
+		"hk.00700", "HK.00700", "hk.09988", "hk.02849", "hk.02850", "hk.03199", "hk.03200", "hk.03499", "hk.03500",
 		"hk.09801", "hk.09850", "hk.82800", "hk.83200", "hk.02800",
 	} {
 		t.Run(input, func(t *testing.T) {

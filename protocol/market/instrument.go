@@ -163,12 +163,13 @@ func (m ID) ParseInstrument(body string) (Instrument, error) {
 	return i, nil
 }
 
-// ParseInstrument accepts a market prefix or exact key before the first dot.
+// ParseInstrument matches the market prefix or full key before the first dot case-insensitively.
 // Only sh, sz and bj may omit the dot before a six-digit symbol.
 func ParseInstrument(s string) (Instrument, error) { return parseInstrument(s, false) }
 
 func parseInstrument(s string, allowRaw bool) (Instrument, error) {
 	prefix, body, ok := strings.Cut(strings.TrimSpace(s), ".")
+	prefix = marketNameKey(prefix)
 	if !ok && len(prefix) == 8 {
 		switch id := ID(prefix[:2]); id {
 		case MarketSH, MarketSZ, MarketBJ:

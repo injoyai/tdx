@@ -174,6 +174,7 @@ func TestDecodeCode(t *testing.T) {
 		{"sh/index.000001", ExchangeSH, "000001"},
 		{"sz/index.399001", ExchangeSZ, "399001"},
 		{"nq.400001", ExchangeNQ, "400001"},
+		{"NQ.400001", ExchangeNQ, "400001"},
 		{"cffo.123456", ExchangeCFFO, "123456"},
 		{"gfeo.123456", ExchangeGFEO, "123456"},
 		{"sh.000001", ExchangeSH, "000001"}, //上证指数

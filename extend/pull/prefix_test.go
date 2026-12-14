@@ -19,7 +19,7 @@ func TestMarketPrefixForms(t *testing.T) {
 		market protocol.MarketID
 		code   string
 	}{
-		{[]string{"sh600000", "sh.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
+		{[]string{"sh600000", "SH600000", "sh.600000", "SH.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
 		{[]string{"sz000001", "sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
 		{[]string{"bj920001", "bj.920001", "bj/stock.920001"}, protocol.MarketBJ, "bj920001"},
 		{[]string{"sh000001", "sh.000001", "sh/index.000001"}, protocol.MarketSH, "sh000001"},
@@ -30,10 +30,10 @@ func TestMarketPrefixForms(t *testing.T) {
 		{[]string{"sz.123126", "sz/bond.123126"}, protocol.MarketSZ, "sz123126"},
 		{[]string{"sh.019001"}, protocol.MarketSH, "sh019001"},
 		{[]string{"sh.880001", "sh/block.880001"}, protocol.MarketSH, "sh880001"},
-		{[]string{"hk.00700", "hk/stock.00700"}, protocol.MarketHK, "00700"},
+		{[]string{"hk.00700", "HK.00700", "hk/stock.00700", "HK/Stock.00700"}, protocol.MarketHK, "00700"},
 		{[]string{"hk.02800", "hk/fund.02800"}, protocol.MarketHKFund, "02800"},
 		{[]string{"hk.00823", "hk/fund.00823"}, protocol.MarketHKFund, "00823"},
-		{[]string{"hk.HSI", "hk/index.HSI", "hk.hsi", " hk.HSI "}, protocol.MarketHKIndex, "HSI"},
+		{[]string{"hk.HSI", "hk/index.HSI", "HK/INDEX.HSI", "hk.hsi", " hk.HSI "}, protocol.MarketHKIndex, "HSI"},
 		{[]string{"hk.CES120"}, protocol.MarketHKIndex, "CES120"},
 		{[]string{"hk.HZ5021"}, protocol.MarketHKIndex, "HZ5021"},
 		{[]string{"us.AAPL", "us/stock.AAPL", "us.aapl"}, protocol.MarketUS, "AAPL"},
@@ -54,7 +54,7 @@ func TestMarketPrefixForms(t *testing.T) {
 		{[]string{"csi.H30533"}, protocol.MarketCSI, "H30533"},
 		{[]string{"csi.932000CN"}, protocol.MarketCSI, "932000CN"},
 		{[]string{"wi.A_IXIC", "global/index.a_ixic"}, protocol.MarketInternationalIndex, "A_IXIC"},
-		{[]string{"test.one"}, "test", "one"},
+		{[]string{"test.one", "TEST.one"}, "test", "one"},
 	} {
 		for _, input := range tt.inputs {
 			t.Run(input, func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestBuiltinParsersAgree(t *testing.T) {
 func TestParseCodeRejectsInvalidMarketForms(t *testing.T) {
 	registerMockOnce.Do(func() { Register(&mockUnit{name: "test"}) })
 	for _, input := range []string{
-		"SH600000", "SH.600000", "hk00700", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "HK/INDEX.HSI", "Aa12.TESTEX", "TEST.one",
+		"HK00700", "hk00700", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "Aa12.TESTEX",
 		"sh/index.600000", "sh/stock.000001", "sz/block.880001", "bj/fund.920001", "sh/other.019001",
 		"ANT", "SHOP", "BRK.B", "usANT", "usBRK.B", "us/stockAAPL",
 		"cffIF2609", "cff/IF2609", "CSI000300", "WIA_IXIC", "hk/indexHSI", "TESTone", "test/one",
@@ -147,12 +147,11 @@ func TestMarketRegistryIsCaseInsensitive(t *testing.T) {
 	if got, ok := Get(strings.ToLower(name)); !ok || got != u {
 		t.Fatal("市场查找区分了大小写")
 	}
-	if _, err := ParseCode("CASEMARKET.one"); err == nil {
-		t.Fatal("accepted upper-case market in query")
-	}
-	got, err := ParseCode("casemarket.one")
-	if err != nil || got.Market != protocol.MarketID(name) || got.Code != "one" || got.Key() != "casemarket.one" {
-		t.Fatal("自定义市场未保留注册名称", got, err)
+	for _, input := range []string{"casemarket.Aa12", "CASEMARKET.Aa12", "CaseMarket.Aa12"} {
+		got, err := ParseCode(input)
+		if err != nil || got.Market != protocol.MarketID(name) || got.Code != "Aa12" || got.Key() != "casemarket.Aa12" {
+			t.Fatal("自定义市场未保留注册名称或代码大小写", got, err)
+		}
 	}
 	defer func() {
 		if recover() == nil {

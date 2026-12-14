@@ -24,10 +24,10 @@ func parseCode(s string, resolve func(protocol.InstrumentLookup) (protocol.Instr
 	if s == "" {
 		return model.Code{}, fmt.Errorf("pull: 空代码")
 	}
-	// Unit names can contain dots. Match the longest name and require its lowercase spelling in queries.
+	// Unit names can contain dots. Match the longest registered name.
 	for p := strings.LastIndexByte(s, '.'); p > 0; p = strings.LastIndexByte(s[:p], '.') {
 		u, ok := Get(s[:p])
-		if !ok || s[:p] != strings.ToLower(u.Name()) {
+		if !ok {
 			continue
 		}
 		market := protocol.MarketID(u.Name())
