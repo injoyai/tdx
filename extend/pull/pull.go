@@ -229,9 +229,6 @@ func (s *Service) Config() Config {
 	return c
 }
 
-// TradeFallbackEnabled 返回是否启用历史分笔补充分钟线。
-func (s *Service) TradeFallbackEnabled() bool { return s.cfg.TradeFallback }
-
 // Start 返回起始日期。
 func (s *Service) Start() time.Time { return s.start }
 
@@ -470,6 +467,7 @@ func (s *Service) bindDefinition(key string, token int64) (bool, error) {
 func (s *Service) updateKey(prefix string) string {
 	var codes, units []string
 	identities := map[string]string{}
+	minuteRules := map[string]string{}
 	for market, override := range s.overrides {
 		for _, code := range override {
 			codes = append(codes, market.String()+"."+code.Code)
@@ -477,6 +475,11 @@ func (s *Service) updateKey(prefix string) string {
 	}
 	for _, unit := range s.units {
 		units = append(units, unit.Name())
+		if s.minute && (prefix == "pull" || prefix == "pull:"+unit.Name()) {
+			if identity := protocol.MarketID(unit.Name()).MinuteIdentity(); identity != "" {
+				minuteRules[unit.Name()] = identity
+			}
+		}
 		if identified, ok := unit.(interface{ Identity() string }); ok {
 			if identity := identified.Identity(); identity != "" {
 				identities[unit.Name()] = identity
@@ -499,13 +502,14 @@ func (s *Service) updateKey(prefix string) string {
 	}
 	// 配置仅含 JSON 支持的标量、切片和 map。
 	data, _ := json.Marshal(struct {
-		Dir, StartAt               string
-		Day, Minute, TradeFallback bool
-		Codes, Units               []string
-		UniverseVersion            string                         `json:",omitempty"`
-		Schedules                  map[protocol.MarketID]Schedule `json:",omitempty"`
-		Identities                 map[string]string              `json:",omitempty"`
-	}{s.store.Identity(), s.cfg.StartAt, s.day, s.minute, s.cfg.TradeFallback, codes, units, s.cfg.UniverseVersion, schedules, identities})
+		Dir, StartAt    string
+		Day, Minute     bool
+		MinuteRules     map[string]string `json:",omitempty"`
+		Codes, Units    []string
+		UniverseVersion string                         `json:",omitempty"`
+		Schedules       map[protocol.MarketID]Schedule `json:",omitempty"`
+		Identities      map[string]string              `json:",omitempty"`
+	}{s.store.Identity(), s.cfg.StartAt, s.day, s.minute, minuteRules, codes, units, s.cfg.UniverseVersion, schedules, identities})
 	return fmt.Sprintf("%s:%x", prefix, sha256.Sum256(data))
 }
 

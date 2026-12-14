@@ -101,21 +101,21 @@ go test ./...
 
 ### T5　修复 K 线成交量的提前截断与二次换算
 
-**入口**：`protocol/model_kline.go` 的标准 K 线解码、`protocol/market/rules.go: StandardKlineVolume`、`conn_st.go: GetKline`、`query.go: GetKlineMinute241Until`、`volume.go`。
+**入口**：`protocol/model_kline.go` 的标准 K 线解码、`protocol/market/rules.go: StandardKlineVolume`、`conn_st.go: GetKline`、`protocol/market/auction.go`、`query.go: GetKlineMinuteUntil`、`volume.go`。
 
 **基线**：上海股票模拟分钟报文的量槽为 150，先整除 100 再乘 100，统一接口得到 100。另一个测试市场的分钟倍率设为 10，同一条 09:32 数据经普通分钟入口返回 10，经 241 入口返回 100。
 
-**改法**：在解码边界保存计算业务量所需的原始数量。普通行情直接按证券、周期规则得到最小单位；中途转换为整数手会丢余数。保留 `Standard.Volume` 和 `StandardResponse()` 既有单位契约，必要时在内部同时携带无损输入。241 入口保留普通分钟结果，仅重算真正拆分的竞价及首分钟，先将分笔量和分钟量转到同一单位再做加减。按字段可用性保留缺失值，并沿用负量与溢出检查。
+**改法**：在解码边界保存计算业务量所需的原始数量。普通行情直接按证券、周期规则得到最小单位；中途转换为整数手会丢余数。保留 `Standard.Volume` 和 `StandardResponse()` 既有单位契约，必要时在内部同时携带无损输入。按市场查询时保留普通分钟结果，仅重算真正拆分的竞价及首分钟，先将分笔量和分钟量转到同一单位再做加减。按字段可用性保留缺失值，并沿用负量与溢出检查。
 
-**验收**：上述股票模拟报文在统一结果中得到 150 股，旧原始响应语义可单测验证。对 09:32 行，普通与 241 入口的 OHLC、量、额一致。对有竞价的首分钟，拆分前后总量及总额守恒。覆盖股票、ETF、转债、标准指数、板块；保留指数日内量不可用、金额未知为 `nil` 的契约。
+**验收**：上述股票模拟报文在统一结果中得到 150 股，旧原始响应语义可单测验证。对 09:32 行，普通与按市场查询的 OHLC、量、额一致。对有竞价的首分钟，拆分前后总量及总额守恒。覆盖股票、ETF、转债、标准指数、板块；保留指数日内量不可用、金额未知为 `nil` 的契约。
 
 ### T6　交易时段、竞价和分笔补线分别声明
 
-**入口**：`protocol/model_history_minute.go`、`protocol/model_kline.go: FixKlineTime`、`query.go: GetKlineMinute241Until`、`extend/pull/adapter_standard.go` 与 `adapter_fallback.go`。
+**入口**：`protocol/model_history_minute.go`、`protocol/model_kline.go: FixKlineTime`、`protocol/market/auction.go`、`query.go: GetKlineMinuteUntil`、`extend/pull/adapter_standard.go` 与 `adapter_fallback.go`。
 
 **改法**：区分三种时间用途。调度使用 `MarketInfo.TimeZone / CloseTime`；报文带时间时保留其来源语义；只有需要从序号推导分钟钟面的布局才使用交易时段规则。让已解析的市场规则随请求到达需要它的解码位置。沪深时段仍可共用一份定义。分别表达“支持拆竞价”和“允许用分笔补分钟”，补线使用对应品种的分笔数量、金额规则。标准日内 K 线按报文时分合页，确认当日错标后才由调用方显式修正。
 
-**验收**：沪深 09:30 竞价和收盘样例与原契约一致。11:30 与 13:00 分在两页时，两根 K 线及各自的成交额均应保留。使用一份无午休的模拟时段，第 121 条按连续交易时钟生成；报文本身已有时间的扩展行情保持来源时间。只开启竞价能力时，pull 不应发起分笔补线请求。对固定 241 格式表达不了的时段，原有 241 专用入口明确返回不支持，普通分钟入口仍可用。
+**验收**：沪深 09:30 竞价和收盘样例与原契约一致。11:30 与 13:00 分在两页时，两根 K 线及各自的成交额均应保留。使用一份无午休的模拟时段，第 121 条按连续交易时钟生成；报文本身已有时间的扩展行情保持来源时间。只开启竞价能力时，pull 不应发起分笔补线请求。未启用拆分时按市场查询返回普通分钟线。启用了拆分但不符合时段要求时明确报错，普通分钟入口仍可用。
 
 ## 4. 跨包验收与交付
 

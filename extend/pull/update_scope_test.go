@@ -9,6 +9,7 @@ import (
 	"github.com/injoyai/tdx/v2/extend/model"
 	"github.com/injoyai/tdx/v2/extend/storage"
 	"github.com/injoyai/tdx/v2/extend/storage/sqlite"
+	"github.com/injoyai/tdx/v2/protocol"
 )
 
 type scopeTestUnit struct {
@@ -36,7 +37,6 @@ func TestUpdateScopesConfiguration(t *testing.T) {
 			{"codes", func(c *Config) { c.Codes = []string{"test.two"} }},
 			{"period", func(c *Config) { c.Day, c.Minute = false, true }},
 			{"start", func(c *Config) { c.StartAt = "20250101" }},
-			{"fallback", func(c *Config) { c.TradeFallback = true }},
 		} {
 			t.Run(fmt.Sprintf("%s/must=%t", tt.name, must), func(t *testing.T) {
 				cfg := Config{Store: testStore(t.TempDir()), Codes: []string{"test.one"}, Day: true, StartAt: "20260101", Goroutines: 1}
@@ -187,5 +187,31 @@ func TestDefinitionRetryAfterFailedBinding(t *testing.T) {
 	}
 	if err := native.checkIdentity(u); err == nil {
 		t.Fatal("native store accepted A after B was bound")
+	}
+}
+
+func TestMinuteUpdateKeyIsolation(t *testing.T) {
+	const id = protocol.MarketSH
+	cfg := Config{Codes: []string{"sh.600000", "sz.000001"}, Minute: true}
+	minutes := minuteTestService(t, cfg)
+	cfg.Day, cfg.Minute = true, false
+	days := minuteTestService(t, cfg)
+	sh, sz, day := minutes.updateKey("pull:sh"), minutes.updateKey("pull:sz"), days.updateKey("pull:sh")
+	if err := id.UseMinute(protocol.TradeFallback); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := id.ResetMinuteMiddlewares(); err != nil {
+			t.Error(err)
+		}
+	})
+	if minutes.updateKey("pull:sh") == sh || minutes.updateKey("pull:sz") != sz || days.updateKey("pull:sh") != day {
+		t.Fatal("沪市注册补线应只影响沪市分钟任务")
+	}
+	if err := id.ResetMinuteMiddlewares(); err != nil {
+		t.Fatal(err)
+	}
+	if minutes.updateKey("pull:sh") != sh {
+		t.Fatal("恢复相同配置后应复用原任务标记")
 	}
 }

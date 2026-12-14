@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -44,12 +43,12 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		return result, nil
 	}
 	historyBefore := now.Year()
+	i, err := code.Instrument()
+	if err != nil {
+		return result, err
+	}
 	futures := false
-	if known && info.Protocol == protocol.ProtocolExtended {
-		i, err := code.Instrument()
-		if err != nil {
-			return result, err
-		}
+	if info.Protocol == protocol.ProtocolExtended {
 		futures = i.Kind() == protocol.SecurityFuture
 		// 扩展源时区未知。等最晚进入新年的 UTC−12 也跨年后，才认证上一年。
 		historyBefore = now.UTC().Add(-12 * time.Hour).Year()
@@ -156,6 +155,11 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 		}
 	}
+	// 普通拉取由 Client 自行读取中间件。若查询期间切换了规则，不能用另一份竞价起点提交。
+	rules, ok := i.Rules()
+	if !ok {
+		return result, fmt.Errorf("pull: %s 缺少品种规则", code.Key())
+	}
 	ks, err := fetch(earliest)
 	if err != nil {
 		return result, err
@@ -209,9 +213,8 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 			return supplement.days(at)
 		})
-		fallback := minuteFallback{trades: supplement.trades, days: func(time.Time) ([]tdx.Kline, error) {
-			return loadDays()
-		}}
+		fallback := *supplement
+		fallback.days = func(time.Time) ([]tdx.Kline, error) { return loadDays() }
 		var failures []error
 		for _, target := range targets {
 			var yearNative []*model.KlineMinute
@@ -221,6 +224,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 				}
 			}
 			fill, err := fallback.fill(code, target.from, target.through, target.previous, yearNative, target.coverage)
+			result.Fetched += fill.extra
 			batch := storage.MinuteRange{
 				From: target.from, Before: target.through, Previous: target.previous,
 				Rows: fill.rows, PreviousCoverage: target.coverage,
@@ -246,18 +250,16 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		}
 		return result, errors.Join(failures...)
 	}
+	if current, ok := i.Rules(); !ok || current.MinuteRevision != rules.MinuteRevision {
+		return result, fmt.Errorf("pull: %s 查询期间分钟中间件发生变化，请重试", code.Key())
+	}
+	auction, err := rules.Auction(i.Exchange)
+	if err != nil {
+		return result, err
+	}
 	for _, target := range targets {
-		// 分页按拆分前的 09:31 停止，写入时须保留同一根原始分钟拆出的两条记录。
-		from := target.from
-		if day, first := strings.CutSuffix(from, " 09:31"); first && info.Protocol == protocol.ProtocolStandard && info.Session.AuctionMinute() {
-			i, err := code.Instrument()
-			if err != nil {
-				return result, err
-			}
-			if rules, ok := i.Rules(); ok && rules.SplitAuction {
-				from = day + " 09:30"
-			}
-		}
+		// 分页检查原生时间，写入时须保留同一根分钟拆出的全部记录。
+		from := auction.Start(target.from)
 		var out []*model.KlineMinute
 		for _, k := range byYear[target.year] {
 			if k.Time >= from {

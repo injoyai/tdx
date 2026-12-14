@@ -40,7 +40,7 @@ func TestZZQAuctionAmount(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := startAuctionClient(t, tc.quantity, tc.amount)
-			r, err := c.GetKlineMinute241Until("zzq.123456", func(tdx.Kline) bool { return false })
+			r, err := c.GetKlineMinuteUntil("zzq.123456", func(tdx.Kline) bool { return false })
 			if err != nil {
 				t.Fatal(err)
 			}

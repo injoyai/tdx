@@ -3,36 +3,43 @@ package protocol
 import "github.com/injoyai/tdx/v2/protocol/market"
 
 type (
-	Market          = market.Market
-	MarketID        = market.ID
-	RouteInfo       = market.RouteInfo
-	ProductInfo     = market.ProductInfo
-	CodeSource      = market.CodeSource
-	MarketCode      = market.Code
-	KlineAmount     = market.KlineAmount
-	MarketInfo      = market.MarketInfo
-	MarketDef       = market.Definition
-	InstrumentRules = market.InstrumentRules
-	KlineRule       = market.KlineRule
-	KlineMode       = market.KlineMode
-	TickRule        = market.TickRule
-	TradeNature     = market.TradeNature
-	QuoteRule       = market.QuoteRule
-	Fields          = market.Fields
-	Periods         = market.Periods
-	MarketProtocol  = market.MarketProtocol
-	KlineInfo       = market.KlineInfo
-	Exchange        = market.Exchange
-	Instrument      = market.Instrument
-	SecurityKind    = market.SecurityKind
-	TradingSession  = market.TradingSession
-	CodeReport      = market.CodeReport
-	ReportCode      = market.ReportCode
+	Market           = market.Market
+	MarketID         = market.ID
+	RouteInfo        = market.RouteInfo
+	ProductInfo      = market.ProductInfo
+	CodeSource       = market.CodeSource
+	MarketCode       = market.Code
+	KlineAmount      = market.KlineAmount
+	MarketInfo       = market.MarketInfo
+	MarketDef        = market.Definition
+	InstrumentRules  = market.InstrumentRules
+	MinuteMiddleware = market.MinuteMiddleware
+	MinuteFunc       = market.MinuteFunc
+	MinuteContext    = market.MinuteContext
+	MinuteBar        = market.MinuteBar
+	MinuteTrade      = market.AuctionTrade
+	KlineRule        = market.KlineRule
+	KlineMode        = market.KlineMode
+	TickRule         = market.TickRule
+	TradeNature      = market.TradeNature
+	QuoteRule        = market.QuoteRule
+	Fields           = market.Fields
+	Periods          = market.Periods
+	MarketProtocol   = market.MarketProtocol
+	KlineInfo        = market.KlineInfo
+	Exchange         = market.Exchange
+	Instrument       = market.Instrument
+	SecurityKind     = market.SecurityKind
+	TradingSession   = market.TradingSession
+	CodeReport       = market.CodeReport
+	ReportCode       = market.ReportCode
 )
 
 var DomesticSession = market.DomesticSession
 
 const (
+	SplitAuction             = market.SplitAuction
+	TradeFallback            = market.TradeFallback
 	TradeNeutral             = market.TradeNeutral
 	TradeHK                  = market.TradeHK
 	TradeFutures             = market.TradeFutures

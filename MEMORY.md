@@ -41,9 +41,9 @@
 
 - **请求等待依赖约束**：`base/maps/wait` 的等待注册与响应完成不能并发修改同一回调列表。内部 conn 在发送前完整注册异步回调，并由同一互斥锁保护注册/处理/清理；超时通过 `Client.SetTimeout` 配置，直接修改具体连接的 `Wait` 不调整请求计时器。
 
-- **统一行情 API 与连接边界**：Client 方法集兼容保留，单页行情消费者可依赖 KlineReader。NewClient 按市场懒建标准／扩展连接，Dial* 返回 StConn，DialEx* 返回 ExConn；具体连接不暴露可修改的 ios 协议回调。单协议连接不额外建立另一种协议连接。统一结果保留 Standard/Extended 原始字段；未知单位不推测换算，发现市场不代表行情路由已支持。接口与迁移以 docs/unified-client.md 和 docs/v2-migration.md 为准。
+- **统一行情 API 与连接边界**：单页行情消费者可依赖 KlineReader。NewClient 按市场懒建标准／扩展连接，Dial* 返回 StConn，DialEx* 返回 ExConn；具体连接不暴露可修改的 ios 协议回调。单协议连接不额外建立另一种协议连接。统一结果保留 Standard/Extended 原始字段；未知单位不推测换算，发现市场不代表行情路由已支持。接口与迁移以 docs/unified-client.md 和 docs/v2-migration.md 为准。
 
-- **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，没有外部注册 API；`pull.Register` 只注册拉取任务。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错，241 入口只接受 `AuctionMinute` 的时段。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。`SplitAuction`（拆竞价）与 `TradeFallback`（允许分笔补分钟）独立声明，pull 只有后者开启时才请求分笔。标准分钟量按原量槽与倍率一次组合换算并保留余数。
+- **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，应用可在启动时调用 `protocol.Register`；`pull.Register` 只注册拉取任务。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错。按市场查询分钟线与增量写入共用 `Instrument.Auction()` 的起点规则，分页停止条件仍检查拆分前的时间。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。内置市场的 `MinuteMiddlewares` 默认为空。`MarketID.UseMinute` 追加，`SetMinuteMiddlewares` 替换或清空，`ResetMinuteMiddlewares` 撤销当前键配置。注册表进程内共享，按市场、品种顺序应用。pull 是否补线只看该证券生效的中间件列表中是否包含 `protocol.TradeFallback`。按先拆竞价再补线的顺序注册时两步共用当日分笔，重试重新获取。标准分钟量按原量槽与倍率一次组合换算并保留余数。
 
 - **跨包验收夹具**：zzq（标准协议 200，六位数字）通过 `go test -overlay` 将 `tests/acceptance/_fixtures/zzq.go` 挂载为 `protocol/market/zzq.go`，pull 注册表按 `protocol.Markets()` 自动包含；香港基金倍率隔离用临时 overlay 只替换 `hk.go`。下划线目录与运行时 `t.Skip` 保证正常 `go test ./...` 不受影响。
 

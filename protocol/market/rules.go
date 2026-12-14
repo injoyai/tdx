@@ -63,12 +63,11 @@ func (p Periods) Supports(category uint8) bool {
 // KlineRule describes the requested category and its decoded data.
 type KlineRule struct {
 	KlineInfo
-	Supported    bool
-	Fields       Fields
-	AmountField  KlineAmount
-	AmountScale  float64
-	Kind         string // standard protocol decoder selection
-	SplitAuction bool
+	Supported   bool
+	Fields      Fields
+	AmountField KlineAmount
+	AmountScale float64
+	Kind        string // standard protocol decoder selection
 }
 
 // Kline maps a requested period and response layout to their protocol rules.
@@ -82,7 +81,7 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 	}
 	rule := KlineRule{
 		KlineInfo: KlineInfo{Category: category, VolumeScale: m.KlineVolumeScale(category)},
-		Kind:      m.Kind, SplitAuction: m.SplitAuction,
+		Kind:      m.Kind,
 	}
 	switch {
 	case category == m.Day.Category:
@@ -151,13 +150,10 @@ type InstrumentRules struct {
 	Kind                                  string // standard K-line decoder
 	Day, Minute                           KlineInfo
 	LongVolumeScale                       int64
-	SplitAuction                          bool
-	// TradeFallback allows pull to synthesize missing minute bars from
-	// historical trades. It is independent from SplitAuction: a venue may split
-	// the auction without permitting trade-based minute completion.
-	TradeFallback    bool
-	Quote            QuoteRule
-	TimeShare, Trade TickRule
+	MinuteMiddlewares                     MinuteMiddlewares `json:"-"`
+	MinuteRevision                        uint64            `json:"-"` // 路由内的运行时配置版本，仅用于检测并发修改
+	Quote                                 QuoteRule
+	TimeShare, Trade                      TickRule
 
 	// Extended K-line amount scales convert source fields to the quote currency.
 	// Paged bars use Amount. Range bars use the Position slot.

@@ -50,8 +50,7 @@ func (*zzq) Rules(i Instrument) (InstrumentRules, error) {
 	info.Day.VolumeScale = 10
 	info.setTickVolume(10)
 	// 只开启拆竞价，不允许用分笔补分钟；分笔能力本身也未接入。
-	info.SplitAuction = true
-	info.TradeFallback = false
+	info.MinuteMiddlewares = MinuteMiddlewares{SplitAuction}
 	info.Trade.Supported = false
 	return info, nil
 }

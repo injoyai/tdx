@@ -38,7 +38,7 @@ func minuteTestService(t *testing.T, cfg Config) *Service {
 func coverageTestService(t *testing.T, start string) (*Service, model.Code) {
 	t.Helper()
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
-	return minuteTestService(t, Config{StartAt: start, Codes: []string{code.Key()}, TradeFallback: true}), code
+	return minuteTestService(t, Config{StartAt: start, Codes: []string{code.Key()}}), code
 }
 
 func coverageTestMinutes(t *testing.T, day time.Time) []*model.KlineMinute {
@@ -86,6 +86,7 @@ func TestMinuteLegacyCoverageNativeScan(t *testing.T) {
 }
 
 func TestMinuteCoverageRetriesIncompleteYearEnd(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20261230")
 	first := s.Start()
 	last := first.AddDate(0, 0, 1)
@@ -104,10 +105,10 @@ func TestMinuteCoverageRetriesIncompleteYearEnd(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: first.Format(time.DateOnly), Volume: 1000}, {Time: date, Volume: 1000}}, nil
 		},
-		trades: func(day time.Time) (protocol.Trades, error) {
+		trades: testDayTrades(func(day time.Time) (protocol.Trades, error) {
 			tradeDays = append(tradeDays, day.Format(time.DateOnly))
 			return fallbackTrades(), tradeErr
-		},
+		}),
 	}
 	check := func(wantThrough string, wantRows int, wantVolume int64, wantComplete bool) {
 		t.Helper()
@@ -153,6 +154,7 @@ func TestMinuteCoverageRetriesIncompleteYearEnd(t *testing.T) {
 }
 
 func TestMinuteCoverageTruncatesAfterUnverifiedRewrite(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20261230")
 	first := s.Start()
 	last := first.AddDate(0, 0, 1)
@@ -200,10 +202,10 @@ func TestMinuteCoverageTruncatesAfterUnverifiedRewrite(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: first.Format(time.DateOnly), Volume: 1000}, {Time: date, Volume: 1000}}, nil
 		},
-		trades: func(day time.Time) (protocol.Trades, error) {
+		trades: testDayTrades(func(day time.Time) (protocol.Trades, error) {
 			tradeDays = append(tradeDays, day.Format(time.DateOnly))
 			return fallbackTrades(), nil
-		},
+		}),
 	}
 	if err := pullMinutes(s, code, last.AddDate(0, 0, 4), func(string) ([]*model.KlineMinute, error) {
 		return []*model.KlineMinute{native}, nil
@@ -217,6 +219,7 @@ func TestMinuteCoverageTruncatesAfterUnverifiedRewrite(t *testing.T) {
 }
 
 func TestMinuteCoverageAcceptsCompleteNativeCorrection(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20260105")
 	day := s.Start()
 	date := day.Format(time.DateOnly)
@@ -230,10 +233,10 @@ func TestMinuteCoverageAcceptsCompleteNativeCorrection(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: date, Volume: 1200}}, nil
 		},
-		trades: func(time.Time) (protocol.Trades, error) {
+		trades: testDayTrades(func(time.Time) (protocol.Trades, error) {
 			tradeCalls++
 			return nil, errors.New("原历史分笔已不可用")
-		},
+		}),
 	}
 	if err := pullMinutes(s, code, day.Add(16*time.Hour), fetch, fallback); err != nil {
 		t.Fatal(err)
@@ -256,6 +259,7 @@ func TestMinuteCoverageAcceptsCompleteNativeCorrection(t *testing.T) {
 }
 
 func TestMinuteCoverageRejectsOffGridMinutes(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	for _, fullDay := range []bool{false, true} {
 		name := "partial"
 		if fullDay {
@@ -275,7 +279,7 @@ func TestMinuteCoverageRejectsOffGridMinutes(t *testing.T) {
 				days: func(time.Time) ([]tdx.Kline, error) {
 					return []tdx.Kline{{Time: date, Volume: 1000}}, nil
 				},
-				trades: func(time.Time) (protocol.Trades, error) { return trades, nil },
+				trades: testDayTrades(func(time.Time) (protocol.Trades, error) { return trades, nil }),
 			}
 			good := []*model.KlineMinute{{Time: date + " 09:31", Volume: 500, Close: 10}}
 			if fullDay {
@@ -326,6 +330,7 @@ func TestMinuteCoverageRejectsOffGridMinutes(t *testing.T) {
 }
 
 func TestMinuteCoveragePreservesStoredOffGridMinutes(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20260105")
 	day := s.Start()
 	date := day.Format(time.DateOnly)
@@ -338,10 +343,10 @@ func TestMinuteCoveragePreservesStoredOffGridMinutes(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: date, Volume: 1000}}, nil
 		},
-		trades: func(time.Time) (protocol.Trades, error) {
+		trades: testDayTrades(func(time.Time) (protocol.Trades, error) {
 			t.Error("有钟面异常的交易日不应拉取分笔")
 			return nil, nil
-		},
+		}),
 	}
 	err := pullMinutes(s, code, day.AddDate(1, 0, 0), func(string) ([]*model.KlineMinute, error) { return nil, nil }, f)
 	if err == nil || !strings.Contains(err.Error(), offGrid.Time) {
@@ -358,6 +363,7 @@ func TestMinuteCoveragePreservesStoredOffGridMinutes(t *testing.T) {
 }
 
 func TestMinuteCoverageRecoversStoredOffGridMinutes(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20260105")
 	day := s.Start()
 	date := day.Format(time.DateOnly)
@@ -376,10 +382,10 @@ func TestMinuteCoverageRecoversStoredOffGridMinutes(t *testing.T) {
 	var daily []tdx.Kline
 	f := &minuteFallback{
 		days: func(time.Time) ([]tdx.Kline, error) { return daily, nil },
-		trades: func(time.Time) (protocol.Trades, error) {
+		trades: testDayTrades(func(time.Time) (protocol.Trades, error) {
 			t.Fatal("修复已有整日原生分钟不需要分笔")
 			return nil, nil
-		},
+		}),
 	}
 	update := func(rows []*model.KlineMinute) error {
 		return pullMinutes(s, code, day.AddDate(1, 0, 0), func(string) ([]*model.KlineMinute, error) { return rows, nil }, f)
@@ -434,6 +440,7 @@ func TestMinuteCoverageRecoversStoredOffGridMinutes(t *testing.T) {
 }
 
 func TestMinuteFallbackWritesOnlyItsSnapshot(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	for _, tc := range []struct {
 		name        string
 		clock       string
@@ -518,7 +525,8 @@ func TestMinuteFallbackWritesOnlyItsSnapshot(t *testing.T) {
 }
 
 func TestMinuteFallbackNeedsRangeWriter(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.Name()), StartAt: "20260105", Codes: []string{"sz.000001"}, TradeFallback: true})
+	enableTestMinutes(t, protocol.TradeFallback)
+	s, err := New(&Config{Store: testStore(t.Name()), StartAt: "20260105", Codes: []string{"sz.000001"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,6 +543,7 @@ func TestMinuteFallbackNeedsRangeWriter(t *testing.T) {
 }
 
 func TestMinuteFetchPreservesConcurrentCorrection(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20260105")
 	day := s.Start()
 	fetched := coverageTestMinutes(t, day)
@@ -552,7 +561,7 @@ func TestMinuteFetchPreservesConcurrentCorrection(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: day.Format(time.DateOnly), Volume: 1000}}, nil
 		},
-		trades: func(day time.Time) (protocol.Trades, error) { return fallbackTrades(), nil },
+		trades: testDayTrades(func(day time.Time) (protocol.Trades, error) { return fallbackTrades(), nil }),
 	}
 	pullErr := pullMinutes(s, code, day.AddDate(0, 0, 1), func(string) ([]*model.KlineMinute, error) {
 		// Simulate a newer writer committing after the source snapshot was fixed but before fetch returns it.
@@ -583,13 +592,14 @@ func TestUpdateRetriesMinuteSnapshotConflict(t *testing.T) {
 }
 
 func TestNativeHistoryPreservesIncompleteDays(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20251229")
 	day := s.Start().AddDate(0, 0, 1)
 	f := &minuteFallback{
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: day.Format(time.DateOnly), Volume: 1000}}, nil
 		},
-		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil },
+		trades: testDayTrades(func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil }),
 	}
 	empty := func(string) ([]*model.KlineMinute, error) { return nil, nil }
 	if err := pullMinutes(s, code, day.Add(40*time.Hour), empty, f); err != nil {
@@ -713,6 +723,7 @@ func TestNativeHistoryRetainsUnreturnedMinutes(t *testing.T) {
 }
 
 func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
 	s, code := coverageTestService(t, "20251230")
 	day := s.Start()
 	old := coverageTestMinutes(t, day)
@@ -726,17 +737,17 @@ func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
 		days: func(time.Time) ([]tdx.Kline, error) {
 			return []tdx.Kline{{Time: "2025-12-30", Volume: 1000}, {Time: "2025-12-31", Volume: 1000}}, nil
 		},
-		trades: func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil },
+		trades: testDayTrades(func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil }),
 	}
 	fetch := func(string) ([]*model.KlineMinute, error) { return []*model.KlineMinute{bad}, nil }
 	for _, fail := range []bool{false, true} {
 		if fail {
-			f.trades = func(d time.Time) (protocol.Trades, error) {
+			f.trades = testDayTrades(func(d time.Time) (protocol.Trades, error) {
 				if d.Equal(day) {
 					return nil, network
 				}
 				return fallbackTrades(), nil
-			}
+			})
 		}
 		err := pullMinutes(s, code, now, fetch, f)
 		if fail && !errors.Is(err, network) || !fail && (err == nil || !strings.Contains(err.Error(), "原生 900 股，分笔 400 股")) {
@@ -751,7 +762,7 @@ func TestMinuteRecheckKeepsFailedDayAndCommitsOtherDays(t *testing.T) {
 		}
 	}
 	bad.Volume = 400
-	f.trades = func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil }
+	f.trades = testDayTrades(func(d time.Time) (protocol.Trades, error) { return fallbackTrades(), nil })
 	if err := pullMinutes(s, code, now, fetch, f); err != nil {
 		t.Fatal(err)
 	}

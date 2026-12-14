@@ -52,6 +52,7 @@ func TestTradingSessionCapabilities(t *testing.T) {
 
 // TestRouteSessionAndTradeFallback 固定路由时段与“分笔补线”能力的独立声明。
 func TestRouteSessionAndTradeFallback(t *testing.T) {
+	enableTestMinutes(t, TradeFallback)
 	for _, ex := range []Exchange{ExchangeSH, ExchangeSZ, ExchangeBJ} {
 		route, ok := ex.Route()
 		if !ok || route.Session != DomesticSession {
@@ -80,8 +81,8 @@ func TestRouteSessionAndTradeFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 		rules, ok := i.Rules()
-		if !ok || rules.TradeFallback != tc.fallback {
-			t.Fatalf("%s fallback: %v (want %v)", tc.code, rules.TradeFallback, tc.fallback)
+		if !ok || rules.MinuteMiddlewares.Has(TradeFallback) != tc.fallback {
+			t.Fatalf("%s fallback: %v (want %v)", tc.code, rules.MinuteMiddlewares.Has(TradeFallback), tc.fallback)
 		}
 	}
 }

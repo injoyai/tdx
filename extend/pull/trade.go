@@ -106,7 +106,7 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		}
 
 		// 竞价／午休合成继续复用标准算法，CSV 使用统一业务字段。
-		trades, tradeErr := standardDayTrades(resp, date)
+		trades, tradeErr := resp.StandardDayTrades(date)
 		if tradeErr != nil {
 			err = tradeErr
 			return false
@@ -166,23 +166,6 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		}
 	}
 	return nil
-}
-
-// 标准报文只有时分，提取原始记录前要在统一结果中确认每条记录属于请求日。
-func standardDayTrades(resp *tdx.TradeResp, date string) (protocol.Trades, error) {
-	if resp == nil || resp.Date != date || date == "" {
-		return nil, fmt.Errorf("历史分笔响应与请求交易日 %s 不符", date)
-	}
-	for i, row := range resp.List {
-		if row.Date != date {
-			return nil, fmt.Errorf("第 %d 条历史分笔交易日 %q 与请求日 %s 不符", i+1, row.Date, date)
-		}
-	}
-	raw, err := resp.StandardResponse()
-	if err != nil {
-		return nil, err
-	}
-	return raw.List, nil
 }
 
 // Trades.Klines 保留原始分笔量，金额按每手百股计算。补线和 CSV 按同一分笔规则转换。

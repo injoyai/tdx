@@ -186,8 +186,10 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 内置和应用市场都通过 `Info`、`Resolve`、`Rules` 提供资料和行为，使用同一注册表。普通 7727 市场可以用 `protocol.NewMarket(def)` 构造。在初始化时调用 `protocol.Register(m)`，SDK 和 `pull` 即可使用。升级时移除 `extend/pull/market` 导入和相应的 `market.Register()` 调用，应用专有拉取流程继续使用 `pull.Register(Unit)`。协议类型由路由声明，`Instrument.Rules()` 组装结果时会填入路由协议，市场规则不必重复声明。`Import` 不再是 `Market` 接口的必选方法，只有需要持久化归属的市场实现内部可选能力；港股加载后持有进程级共享的归属目录和表，所有 Client 共用，`LoadInstrumentMarkets` 应在启动时配置一次。数字港股的 `ParseInstrument`／`DecodeCode` 在缺少协议编号时返回需要品种快照的错误。调用方可使用 `ResolveInstrument` 加载快照，或使用已知的数字协议编号。行情连接使用市场定义中的内置归属及候选市场查询。已有品种快照仍可用于 pull 解析存储归属。
 
 
-`InstrumentRules` 补充显式行情支持声明。查询报价、分时和分笔前读取各自的 `Supported`，查询 K 线使用 `rules.Kline(category, mode).Supported`。自定义市场填写 `KlinePeriods`、`RangePeriods` 和各类行情的 `Fields`，并为可用数量及价格字段配置换算参数。价格、成交量和成交额分别通过 `Fields.Price`、`Fields.Volume`、`Fields.Amount` 声明。拆竞价与分笔补分钟分别由 `SplitAuction`、`TradeFallback` 声明，只声明前者时 pull 不会请求分笔。需要从记录序号推导分钟钟面的布局还须在路由声明 `Session`，沪深北共用 `DomesticSession`；未声明时段的市场会报错，普通分钟查询不受影响。港股指数和国际指数的历史分笔会在读取日期范围和日线之前报不支持错误。
+`InstrumentRules` 补充显式行情支持声明。查询报价、分时和分笔前读取各自的 `Supported`，查询 K 线使用 `rules.Kline(category, mode).Supported`。自定义市场填写 `KlinePeriods`、`RangePeriods` 和各类行情的 `Fields`，并为可用数量及价格字段配置换算参数。价格、成交量和成交额分别通过 `Fields.Price`、`Fields.Volume`、`Fields.Amount` 声明。需要从记录序号推导分钟钟面的布局还须在路由声明 `Session`，沪深北共用 `DomesticSession`；未声明时段的市场会报错，普通分钟查询不受影响。港股指数和国际指数的历史分笔会在读取日期范围和日线之前报不支持错误。
 
+
+自定义市场将原先的 `InstrumentRules.SplitAuction` 和 `TradeFallback` 布尔字段改为有序列表 `rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction, protocol.TradeFallback}`。关闭某一步直接移除该项，关闭全部用 `nil`。用 `rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断能力，移除对 `KlineRule.SplitAuction` 的读取。自定义函数通过 [`protocol.MinuteFunc`](unified-client.md#分钟中间件) 接入。`InstrumentRules` 含切片，不能再用 `==` 比较或用作 map 键。中间件不参与 JSON 序列化。改变输出口径时同步更新自定义市场的 `MarketInfo.Version`。
 
 沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。股票、指数、ETF/LOF、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取，从 `model.Code` 出发时先调用 `code.Instrument()`。期货市场键使用各自交易所简称，`Code.Code` 保存合约主体。
 
@@ -304,7 +306,11 @@ _ = vwap
 
 `Klines()` 返回记录副本，将统一 `Kline.Volume` 的股数转为整数手，原始记录及 HTTP 响应不变。缺少标准来源或不能无损换算的股数会报错；此切片适配不受旧响应的 uint16 条数限制，不能把未知转债或扩展单位猜成手数。
 
-`GetKlineRange(code,startDate,endDate)` 固定查询一分钟线，日期使用 YYYYMMDD，包含两端日期。扩展保留原区间协议的固定请求周期 7（与普通扩展一分钟查询的周期映射不同），持仓和结算价等字段在 `RangeExtended`，金额未确认时保持未知，成交量转换为股/张，无法确认单位时报错；标准通过分页筛选日期区间，超出可读取分页范围时报错。未接入的协议市场仍须使用 `SendFrame`。`GetKlineMinute241Until` 在两种 Client 上使用同一签名及统一返回类型，仅适用于标准股票/ETF；指数或扩展品种明确报错，普通分钟查询使用 `GetKlineMinuteUntil`。
+`GetKlineRange(code,startDate,endDate)` 固定查询一分钟线，日期使用 YYYYMMDD，包含两端日期。扩展保留原区间协议的固定请求周期 7（与普通扩展一分钟查询的周期映射不同），持仓和结算价等字段在 `RangeExtended`，金额未确认时保持未知，成交量转换为股/张，无法确认单位时报错；标准通过分页筛选日期区间，超出可读取分页范围时报错。未接入的协议市场仍须使用 `SendFrame`。
+
+`GetKlineMinuteUntil(code, stop)` 默认返回原生分钟，所有内置市场的中间件初始为空。需要拆竞价时先调用 `protocol.MarketSH.UseMinute(protocol.SplitAuction)` 并检查错误，深圳、北京分别注册。参见[运行时配置](unified-client.md#分钟中间件)。如需始终跳过分钟中间件，使用 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。单页、全量和区间查询行为不变。
+
+`Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北股票和沪深 ETF/LOF 遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
 
 `GetKlineAll` 和 `GetKlineUntil` 的返回列表严格按时间升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
 
@@ -467,6 +473,10 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 ## 数据库支持
 
 storage 仅定义行情 BarStore；SQLite 实现在主模块 storage/sqlite。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
+
+已移除 `pull.Config.TradeFallback` 和 `Service.TradeFallbackEnabled()`。删除原配置项，在需要补线的市场或品种上调用 `UseMinute(protocol.TradeFallback)`。用 `rules.MinuteMiddlewares.Has(protocol.TradeFallback)` 判断当前证券是否启用补线。注册在进程内共享，内置市场默认不补线。任务去重标记的计算方式已变化，升级后同一窗口可能再执行一次增量更新。历史覆盖字段 `MinuteCoverage.TradeFallback` 保留，无需迁移。
+
+启用补线时，pull 通过 `GetKlineUntil(protocol.TypeKlineMinute, ...)` 取原生分钟，按交易日执行中间件。自定义客户端和测试替身须支持这个入口，拆竞价和补线共用当日分笔。
 
 自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。[分钟存储契约](storage.md#行情契约)
 

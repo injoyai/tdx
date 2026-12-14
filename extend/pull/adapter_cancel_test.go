@@ -29,7 +29,7 @@ func (c *cancelAfterFetchClient) GetKlineUntil(category uint8, code string, stop
 	return rows, err
 }
 
-func (c *cancelAfterFetchClient) GetKlineMinute241Until(code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+func (c *cancelAfterFetchClient) GetKlineMinuteUntil(code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	return c.GetKlineUntil(protocol.TypeKlineMinute, code, stop)
 }
 

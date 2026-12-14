@@ -159,7 +159,8 @@ func checkExchange(got, want Exchange) error {
 
 type registeredRoute struct {
 	RouteInfo
-	owner *registeredMarket
+	owner   *registeredMarket
+	minutes map[SecurityKind]minuteOverride
 }
 
 type registeredMarket struct {
@@ -289,7 +290,7 @@ func register(m Market, external bool) error {
 	maps.Copy(productMarkets, products)
 	maps.Copy(marketRoutes, keys)
 	for _, route := range info.Routes {
-		exchangeRoutes[route.Exchange] = registeredRoute{route, entry}
+		exchangeRoutes[route.Exchange] = registeredRoute{RouteInfo: route, owner: entry}
 		markets = append(markets, route.ID)
 	}
 	slices.Sort(markets)

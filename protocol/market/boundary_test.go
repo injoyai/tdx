@@ -8,6 +8,7 @@ import (
 // TestRulesBoundary 固定共享构造函数的各市场公开结果，作为后续注册表改造的对照基线。
 // 样本覆盖同一构造函数的目标市场、同市场其他路由，以及共用构造函数的其他市场。
 func TestRulesBoundary(t *testing.T) {
+	enableTestMinutes(t, SplitAuction)
 	for _, tc := range []struct {
 		code              string
 		security          SecurityKind
@@ -52,8 +53,25 @@ func TestRulesBoundary(t *testing.T) {
 				t.Fatalf("volume scales: day=%d minute=%d long=%d",
 					rules.Day.VolumeScale, rules.Minute.VolumeScale, rules.LongVolumeScale)
 			}
-			if rules.SplitAuction != tc.splitAuction {
-				t.Fatalf("split auction: %v", rules.SplitAuction)
+			if rules.MinuteMiddlewares.Has(SplitAuction) != tc.splitAuction {
+				t.Fatalf("split auction: %v", rules.MinuteMiddlewares.Has(SplitAuction))
+			}
+			auction, err := i.Auction()
+			if err != nil || (auction != nil) != tc.splitAuction {
+				t.Fatalf("auction rule: %v, %v", auction, err)
+			}
+			const first = "2026-10-09 09:31"
+			want := first
+			if tc.splitAuction {
+				want = "2026-10-09 09:30"
+			}
+			if got := auction.Start(first); got != want {
+				t.Errorf("first minute starts at %s, want %s", got, want)
+			}
+			for _, at := range []string{"2026-10-09 09:30", "2026-10-09 09:32", "2026-10-09 13:01"} {
+				if got := auction.Start(at); got != at {
+					t.Errorf("%s changed to %s", at, got)
+				}
 			}
 			if rules.Trade.PriceDivisor != tc.tradeDivisor || rules.Trade.Nature != tc.tradeNature {
 				t.Fatalf("trade: divisor=%v nature=%v", rules.Trade.PriceDivisor, rules.Trade.Nature)

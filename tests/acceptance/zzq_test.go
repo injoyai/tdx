@@ -148,7 +148,7 @@ func TestZZQStandardMarket(t *testing.T) {
 	if !ok || rules.Protocol != protocol.ProtocolStandard || rules.Security != protocol.SecurityStock {
 		t.Fatal("zzq 规则声明", rules, ok)
 	}
-	if !rules.SplitAuction || rules.TradeFallback {
+	if !rules.MinuteMiddlewares.Has(protocol.SplitAuction) || rules.MinuteMiddlewares.Has(protocol.TradeFallback) {
 		t.Fatal("拆竞价与分笔补线必须分别声明", rules)
 	}
 	if !rules.Quote.Supported {

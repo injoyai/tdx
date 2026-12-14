@@ -49,9 +49,6 @@ func standardSecurityInfo(kind SecurityKind) InstrumentRules {
 	}
 	info.setTickVolume(SharesPerLot)
 	switch kind {
-	case SecurityStock:
-		info.SplitAuction = true
-		info.TradeFallback = true
 	case SecurityIndex:
 		info.Quote.NoDepth = true
 		info.Kind = KindIndex
@@ -73,8 +70,6 @@ func standardSecurityInfo(kind SecurityKind) InstrumentRules {
 	case SecurityFund:
 		info.Trade.PriceDivisor = 10
 		info.Quote.UseCodeDecimals = true
-		info.SplitAuction = true
-		info.TradeFallback = true
 	case SecurityOther:
 		info.Quote.UseCodeDecimals = true
 	}

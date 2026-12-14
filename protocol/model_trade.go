@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/injoyai/conv"
@@ -206,14 +209,9 @@ func (ts Trades) Klines(date string) (Klines, error) {
 		if err != nil || len(v.Time) != len("15:04") {
 			return nil, fmt.Errorf("第 %d 条分笔时间无效 %q", i+1, v.Time)
 		}
-		m := minutes(at)
-		if m > 15*60 {
+		end, ok := DomesticSession.TradeMinute(minutes(at))
+		if !ok {
 			continue
-		}
-		// 竞价归入 09:30，连续交易归入下一分钟，午休和收盘边界不向后跨。
-		end := min(max(m+1, 9*60+30), 15*60)
-		if end > 11*60+30 && end <= 13*60 {
-			end = 11*60 + 30
 		}
 		groups[end] = append(groups[end], v)
 	}
@@ -232,4 +230,44 @@ func (ts Trades) Klines(date string) (Klines, error) {
 
 type TradeCache struct {
 	Code string // 用于确定价格倍率
+}
+
+// CheckedMinutes 用标准历史分笔合成分钟，校验盘中量与日线业务量。结果仍按标准协议量计。
+func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules InstrumentRules) (Klines, error) {
+	if !rules.Trade.Fields.Price || !rules.Trade.Fields.Volume || rules.Trade.VolumeScale <= 0 || !rules.DayFields.Volume || rules.Day.VolumeScale <= 0 {
+		return nil, errors.New("分笔补线缺少有效量价规则")
+	}
+	if len(trades) == 0 {
+		return nil, errors.New("历史分笔为空，保留缺口")
+	}
+	scale := rules.Trade.VolumeScale
+	var allLots, sessionLots int64
+	for _, trade := range trades {
+		if trade == nil {
+			return nil, errors.New("历史分笔包含空记录")
+		}
+		inSession := (trade.Time >= "09:25" && trade.Time <= "11:30") || (trade.Time >= "13:00" && trade.Time <= "15:00")
+		afterClose := trade.Time >= "15:05" && trade.Time <= "15:30"
+		if !(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 ||
+			(!inSession && !afterClose) || int64(trade.Volume) > math.MaxInt64/scale-allLots ||
+			int64(trade.Volume) > math.MaxInt64/SharesPerLot {
+			return nil, errors.New("历史分笔时间或量价无效")
+		}
+		allLots += int64(trade.Volume)
+		if inSession {
+			sessionLots += int64(trade.Volume)
+		}
+	}
+	if sessionLots == 0 {
+		return nil, errors.New("历史分笔没有有效成交量，保留缺口")
+	}
+	sessionVolume, totalVolume := sessionLots*scale, allLots*scale
+	// 只有盘中分笔能进入 241 根。盘后量与缺少的盘中量可能恰好相抵，
+	// 因此含盘后合计仅用于诊断。
+	if !rules.MatchesDayVolume(sessionVolume, dailyVolume) {
+		return nil, fmt.Errorf("盘中分笔成交量与日线不一致，盘中 %d 股，含盘后 %d 股，日线 %d 股", sessionVolume, totalVolume, dailyVolume)
+	}
+	ordered := slices.Clone(trades)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Time < ordered[j].Time })
+	return ordered.Klines(date)
 }

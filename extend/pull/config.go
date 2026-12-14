@@ -13,11 +13,10 @@ import (
 
 // Config 拉取配置，通过代码参数传入（本库作为第三方引用，配置不落文件）。
 type Config struct {
-	Store         storage.BarStore // 自定义存储；由调用方关闭。行情同步必须显式提供
-	Codes         []string         // 显式代码列表（见 ParseCode）；空时自动发现已启用的路由
-	Day           bool             // 是否拉日线（默认 true，见 New 归一化）
-	Minute        bool             // 是否拉1分钟线（默认 true）
-	TradeFallback bool             // 是否用历史分笔补充缺失分钟线，仅股票/ETF/LOF；默认 false
+	Store  storage.BarStore // 自定义存储；由调用方关闭。行情同步必须显式提供
+	Codes  []string         // 显式代码列表（见 ParseCode）；空时自动发现已启用的路由
+	Day    bool             // 是否拉日线（默认 true，见 New 归一化）
+	Minute bool             // 是否拉1分钟线（默认 true）
 
 	Goroutines int            // 并发数，默认 8
 	StartAt    string         // 起始日期 YYYYMMDD，首次全量的最早日期；空 = 只拉最近两年

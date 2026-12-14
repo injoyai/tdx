@@ -70,6 +70,7 @@ func (i Instrument) Rules() (InstrumentRules, bool) {
 		return InstrumentRules{}, false
 	}
 	rules.Protocol = route.Protocol
+	route.applyMinutes(&rules)
 	return rules, true
 }
 

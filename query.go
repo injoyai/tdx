@@ -3,14 +3,13 @@ package tdx
 import (
 	"errors"
 	"fmt"
-	"math"
-	"math/big"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/injoyai/tdx/v2/protocol"
+	"github.com/injoyai/tdx/v2/protocol/market"
 )
 
 func (q *queries) GetKlineMinute(code string, start, count uint16) (*KlineResp, error) {
@@ -19,10 +18,6 @@ func (q *queries) GetKlineMinute(code string, start, count uint16) (*KlineResp, 
 
 func (q *queries) GetKlineMinuteAll(code string) (*KlineResp, error) {
 	return q.GetKlineAll(protocol.TypeKlineMinute, code)
-}
-
-func (q *queries) GetKlineMinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error) {
-	return q.GetKlineUntil(protocol.TypeKlineMinute, code, stop)
 }
 
 func (q *queries) GetKline5Minute(code string, start, count uint16) (*KlineResp, error) {
@@ -467,199 +462,113 @@ func pinInstrumentCode(code string, i protocol.Instrument) string {
 	return code
 }
 
-func (q *queries) GetKlineMinute241Until(code string, stop func(Kline) bool) (*KlineResp, error) {
-	i, info, err := instrumentInfo(code)
+func (q *queries) GetKlineMinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error) {
+	resp, err := q.GetKlineUntil(protocol.TypeKlineMinute, code, stop)
 	if err != nil {
 		return nil, err
 	}
-	rule := info.Kline(protocol.TypeKlineMinute, protocol.KlinePage)
-	if info.Protocol != protocol.ProtocolStandard || !rule.Supported || !rule.SplitAuction {
-		return nil, fmt.Errorf("241分钟线仅适用于标准股票/ETF；其他品种使用 GetKlineMinuteUntil")
+	rules, ok := resp.Instrument.Rules()
+	if !ok {
+		return nil, fmt.Errorf("市场 %d 缺少品种规则", resp.Instrument.Exchange)
 	}
-	route, _ := i.Exchange.Route()
-	if !route.Session.AuctionMinute() {
-		return nil, fmt.Errorf("241分钟线不适用于市场 %d 的交易时段；该品种使用 GetKlineMinuteUntil", i.Exchange)
-	}
-	resp, err := q.GetKlineMinuteUntil(code, stop)
-	if err != nil {
-		return nil, err
-	}
-	if len(resp.List) == 0 {
+	if len(rules.MinuteMiddlewares) == 0 {
 		return resp, nil
 	}
-	ks := []Kline{}
-	for _, record := range resp.List {
+	rule, err := rules.Auction(resp.Instrument.Exchange)
+	if err != nil {
+		return nil, err
+	}
+	code = resp.Instrument.QueryCode()
+	ks := make([]Kline, 0, len(resp.List)+1)
+	for rest := resp.List; len(rest) > 0; {
 		if err := q.context().Err(); err != nil {
 			return nil, err
 		}
-		if !strings.HasSuffix(record.Time, " 09:31") {
-			ks = append(ks, record)
-			continue
+		date, _, _ := strings.Cut(rest[0].Time, " ")
+		n := 1
+		prefix := date + " "
+		for n < len(rest) && strings.HasPrefix(rest[n].Time, prefix) {
+			n++
 		}
-		var tr *TradeResp
-		day := strings.ReplaceAll(record.Time[:10], "-", "")
-		if record.Time[:10] == time.Now().In(protocol.Location()).Format(time.DateOnly) {
-			tr, err = q.GetTradeAll(code)
-		} else {
-			tr, err = q.GetHistoryTradeDay(day, code)
+		rows := rest[:n]
+		rest = rest[n:]
+		day := MinuteDay{Instrument: resp.Instrument, Rules: &rules, Date: date, Bars: make([]protocol.MinuteBar, n, n+1), LoadTrades: func() (*TradeResp, error) {
+			if date == time.Now().In(protocol.Location()).Format(time.DateOnly) {
+				return q.GetTradeAll(code)
+			}
+			return q.GetHistoryTradeDay(strings.ReplaceAll(date, "-", ""), code)
+		}}
+		for j, k := range rows {
+			day.Bars[j] = minuteBar(k)
+			if rule.Start(k.Time) != k.Time {
+				day.First = &rows[j]
+			}
 		}
-		if err != nil {
+		if err := day.Run(nil); err != nil {
 			return nil, err
 		}
-		bar, rest := splitMinute241(record, tr.List)
-		ks = append(ks, bar, rest)
+		// 按位置带回协议原始字段。自定义函数可以校正业务时间，不能再按时间匹配。
+		for j, bar := range day.Bars {
+			if day.auction != nil && j == day.auctionIndex {
+				ks = append(ks, withMinute(*day.auction, bar))
+				continue
+			}
+			k := rows[0]
+			rows = rows[1:]
+			if day.auction != nil && j == day.auctionIndex+1 {
+				k = *day.First
+			}
+			ks = append(ks, withMinute(k, bar))
+		}
 	}
 	resp.List = ks
 	resp.Count = len(ks)
 	return resp, nil
 }
 
-// splitMinute241 从首根 09:31 记录中拆出 09:30 竞价记录。
-// 返回值均为副本，不修改输入记录及其 Standard 指针。
-// 竞价金额按契约明确的统一口径计算：优先使用分笔现金额，否则用价格乘换算后的业务量，
-// 不再套用标准协议固定每手百股算法，以遵循各市场已声明的数量倍率。
-func splitMinute241(v Kline, trades []Trade) (bar Kline, rest Kline) {
-	last := 0.0
-	var at time.Time
+// 只向市场规则提供统一量价，按需读取首分钟分笔，避免复制整日记录。
+func splitAuction(rule *market.AuctionRule, at string, v Kline, trades []Trade) (Kline, Kline) {
+	auction, continuous := rule.Split(market.AuctionBar{
+		Open: v.Open, High: v.High, Low: v.Low, Close: v.Close, Volume: v.Volume, Amount: v.Amount,
+	}, func(yield func(market.AuctionTrade) bool) {
+		for _, tr := range trades {
+			if !yield(market.AuctionTrade{Time: tr.Time, Price: tr.Price, Volume: tr.Volume, Amount: tr.Amount}) {
+				break
+			}
+		}
+	})
+	raw := &protocol.Kline{
+		Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close, Amount: *auction.Amount,
+	}
 	if v.Standard != nil {
-		last = v.Standard.Last
-		at = time.Date(v.Standard.Time.Year(), v.Standard.Time.Month(), v.Standard.Time.Day(), 9, 30, 0, 0, v.Standard.Time.Location())
+		raw.Time = v.Standard.Time.Add(-time.Minute)
+		raw.Last = v.Standard.Last
 	}
-	zero := 0.0
-	bar = Kline{
-		Time: v.Time[:10] + " 09:30", Amount: &zero,
-		Standard: &protocol.Kline{Time: at, Last: last},
+	bar := Kline{
+		Time: at, Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close,
+		Volume: auction.Volume, Amount: auction.Amount, Standard: raw,
 	}
-	rest = v
-	if len(trades) == 0 || trades[0].Time >= "09:30:00" {
-		return bar, rest
+	if auction.Volume == 0 {
+		return bar, v
 	}
-	auction := trades[0]
-	if auction.Price == nil || !(*auction.Price > 0) || math.IsInf(*auction.Price, 0) ||
-		auction.Volume <= 0 || auction.Volume > v.Volume {
-		return bar, rest
+	if tr := trades[0].Standard; tr != nil {
+		raw.Order, raw.Volume = tr.Number, int64(tr.Volume)
 	}
-	price := *auction.Price
-	auctionTotal := minuteTradeAmount(auction)
-	if auctionTotal == nil {
-		return bar, rest
-	}
-	remaining := v.Volume - auction.Volume
-	prices, continuousTotal := splitMinuteTrades(v, trades[1:], price, remaining)
-	if continuousTotal == nil {
-		return bar, rest
-	}
-	amount, _ := auctionTotal.Float64()
-	continuousAmount, _ := continuousTotal.Float64()
-	if math.IsInf(amount, 0) || math.IsInf(continuousAmount, 0) {
-		return bar, rest
-	}
-	if v.Amount != nil {
-		// float32 只编码整根分钟的总额。把这一次舍入留在金额较大的部分。
-		encoded, _ := new(big.Rat).Add(auctionTotal, continuousTotal).Float32()
-		if math.IsInf(*v.Amount, 0) || float64(encoded) != *v.Amount {
-			return bar, rest
-		}
-		if amount >= continuousAmount {
-			amount = *v.Amount - continuousAmount
-		} else {
-			continuousAmount = *v.Amount - amount
-		}
-	}
-	bar.Open, bar.High, bar.Low, bar.Close, bar.Volume = price, price, price, price, auction.Volume
-	bar.Amount = &amount
-	raw := bar.Standard
-	raw.Open, raw.High, raw.Low, raw.Close, raw.Amount = price, price, price, price, amount
-	if auction.Standard != nil {
-		raw.Order, raw.Volume = auction.Standard.Number, int64(auction.Standard.Volume)
-	}
-	rest.Open, rest.High, rest.Low, rest.Close = prices.Open, prices.High, prices.Low, prices.Close
-	rest.Volume = remaining
-	if v.Amount != nil {
-		rest.Amount = &continuousAmount
-	}
+	rest := v
+	rest.Open, rest.High, rest.Low, rest.Close = continuous.Open, continuous.High, continuous.Low, continuous.Close
+	rest.Volume, rest.Amount = continuous.Volume, continuous.Amount
 	if v.Standard != nil {
 		standard := *v.Standard
-		standard.Last = price
+		standard.Last = auction.Close
 		standard.Open, standard.High, standard.Low, standard.Close = rest.Open, rest.High, rest.Low, rest.Close
 		standard.Volume = max(0, standard.Volume-raw.Volume)
 		standard.Order = max(0, standard.Order-raw.Order)
-		if v.Amount != nil {
-			standard.Amount = continuousAmount
+		if rest.Amount != nil {
+			standard.Amount = *rest.Amount
 		} else {
-			standard.Amount = max(0, standard.Amount-amount)
+			standard.Amount = max(0, standard.Amount-raw.Amount)
 		}
 		rest.Standard = &standard
 	}
 	return bar, rest
-}
-
-func minuteTradeAmount(trade Trade) *big.Rat {
-	if trade.Amount != nil {
-		if *trade.Amount < 0 {
-			return nil
-		}
-		return new(big.Rat).SetFloat64(*trade.Amount)
-	}
-	const millsPerYuan = 1000
-	units := math.Round(*trade.Price * millsPerYuan)
-	if !(units >= 1 && units < 1<<63) {
-		return nil
-	}
-	price := big.NewRat(int64(units), millsPerYuan)
-	return price.Mul(price, new(big.Rat).SetInt64(trade.Volume))
-}
-
-// splitMinuteTrades 要求分笔能还原原生首分钟。原分钟四价均为竞价时，
-// 缺少分笔的余量也只能以该价格成交。
-func splitMinuteTrades(v Kline, trades []Trade, auction float64, remaining int64) (Kline, *big.Rat) {
-	equal := func(a, b float64) bool { return math.Abs(a-b) <= 1e-9 }
-	if !equal(v.Open, auction) {
-		return Kline{}, nil
-	}
-	flat := equal(v.High, auction) && equal(v.Low, auction) && equal(v.Close, auction)
-	var continuous Kline
-	var amount big.Rat
-	for _, trade := range trades {
-		if trade.Time < "09:30:00" {
-			return Kline{}, nil // 还有其他尚未归入竞价栏的成交。
-		}
-		if trade.Time >= "09:31:00" {
-			break
-		}
-		if trade.Price == nil || !(*trade.Price > 0) || trade.Volume <= 0 || trade.Volume > remaining-continuous.Volume {
-			return Kline{}, nil
-		}
-		price := *trade.Price
-		if math.IsInf(price, 0) || (flat && !equal(price, auction)) {
-			return Kline{}, nil
-		}
-		turnover := minuteTradeAmount(trade)
-		if turnover == nil {
-			return Kline{}, nil
-		}
-		if continuous.Volume == 0 {
-			continuous.Open, continuous.High, continuous.Low = price, price, price
-		}
-		continuous.High = max(continuous.High, price)
-		continuous.Low = min(continuous.Low, price)
-		continuous.Close = price
-		continuous.Volume += trade.Volume
-		amount.Add(&amount, turnover)
-	}
-	if flat {
-		if gap := remaining - continuous.Volume; gap > 0 {
-			turnover := minuteTradeAmount(Trade{Price: &auction, Volume: gap})
-			if turnover == nil {
-				return Kline{}, nil
-			}
-			amount.Add(&amount, turnover)
-		}
-		return v, &amount
-	}
-	if continuous.Volume != remaining || !equal(continuous.Close, v.Close) ||
-		!equal(max(continuous.High, auction), v.High) || !equal(min(continuous.Low, auction), v.Low) {
-		return Kline{}, nil
-	}
-	return continuous, &amount
 }

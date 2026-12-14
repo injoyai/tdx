@@ -620,14 +620,4 @@ func (ks Klines) Merge241(n int) (Klines, error) {
 	return result, nil
 }
 
-// 沪深分钟网格：09:30竞价、09:31～11:30、13:01～15:00。
-var minutes241 = func() []int {
-	out := make([]int, 0, 241)
-	for minute := 9*60 + 30; minute <= 11*60+30; minute++ {
-		out = append(out, minute)
-	}
-	for minute := 13*60 + 1; minute <= 15*60; minute++ {
-		out = append(out, minute)
-	}
-	return out
-}()
+var minutes241 = DomesticSession.MinuteGrid()

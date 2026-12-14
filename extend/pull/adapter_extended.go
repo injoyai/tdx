@@ -70,7 +70,7 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 	err = p.DoContext(s.Context(), func(c tdx.Client) error {
 		c = tdx.WithContext(s.Context(), c)
 		var parseErr error
-		r, err := c.GetKlineUntil(category, i.QueryCode(), func(k tdx.Kline) bool {
+		stop := func(k tdx.Kline) bool {
 			layout := protocol.TimeLayout
 			if !protocol.IsIntraday(category) {
 				layout = time.DateOnly
@@ -81,7 +81,14 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 				parseErr = fmt.Errorf("无效源时间 %q", k.Time)
 			}
 			return parseErr != nil || k.Time < from || (!wholeDay && k.Time == from)
-		})
+		}
+		var r *tdx.KlineResp
+		var err error
+		if category == protocol.TypeKlineMinute || category == protocol.TypeKlineMinute2 {
+			r, err = c.GetKlineMinuteUntil(i.QueryCode(), stop)
+		} else {
+			r, err = c.GetKlineUntil(category, i.QueryCode(), stop)
+		}
 		if err != nil {
 			return err
 		}

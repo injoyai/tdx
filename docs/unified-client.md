@@ -147,7 +147,7 @@ _ = quotes; _ = err
 | `GetKline(category, code, start, count)` | `*KlineResp` |
 | `GetKlineMinute/5Minute/15Minute/30Minute/60Minute/Day/Week/Month/Quarter/Year` | `*KlineResp` |
 | `GetKlineAll/GetKlineUntil`，以及全部周期便捷方法的 `All/Until` | `*KlineResp` |
-| `GetKlineRange(code, startDate, endDate)`、`GetKlineMinute241Until(code, stop)` | `*KlineResp` |
+| `GetKlineRange(code, startDate, endDate)` | `*KlineResp` |
 | `GetMinute(code)`、`GetHistoryMinute(date, code)` | `*MinuteResp` |
 | `GetTrade(code, start, count)`、`GetHistoryTrade(date, code, start, count)` | `*TradeResp` |
 | `GetTradeAll/GetHistoryTradeDay/GetHistoryTradeBefore/GetHistoryTradeFull` | `*TradeResp` |
@@ -210,7 +210,63 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 
 扩展区间查询默认在连接就绪后共用 1 分钟超时，覆盖品种确认、首次查询和续查。`MarketClient` 的首次建连使用独立的建连超时。通过 `tdx.WithContext` 指定显式截止时间时，该截止时间替代默认的区间查询预算，同时约束 `MarketClient` 的首次建连。`SetTimeout` 仍限制单次协议请求。
 
-`GetKlineMinute241Until` 保留标准股票/ETF 集合竞价拆分，只对声明拆竞价且交易时段为沪深连续交易的品种生效；其他品种或无法用固定 241 布局表达的时段报错。
+#### 分钟中间件
+
+`GetKlineMinuteUntil(code, stop)` 合页后按交易日执行市场声明的分钟中间件。`GetKlineUntil(protocol.TypeKlineMinute, code, stop)` 跳过这组中间件。两者的 `stop` 都检查处理前的记录，不能为空。单页、全量和区间查询也不执行这组中间件。已有的跨周期午休时间修正仍由合页阶段处理。
+
+```go
+stop := func(k tdx.Kline) bool { return k.Time <= "2025-01-06 09:31" }
+resp, err := client.GetKlineMinuteUntil("sh.600000", stop)
+```
+
+**所有内置市场的分钟中间件默认为空。** 上面的查询默认保留原生 09:31，不拆出 09:30，也不请求分笔补线。需要这两项能力时，在查询前为对应市场注册。
+
+```go
+for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
+    if err := id.UseMinute(protocol.SplitAuction, protocol.TradeFallback); err != nil {
+        return err
+    }
+}
+```
+
+运行时配置按市场键生效，同一进程的所有客户端和 pull 共享，重启后须重新注册。市场配置先应用，品种配置随后应用。例如 `protocol.MarketSH` 覆盖沪市，`protocol.MarketID("sh/stock")` 仅覆盖沪市股票，简写和完整品种代码共用配置。
+
+| 方法 | 对当前键的作用 |
+| --- | --- |
+| `id.UseMinute(protocol.MinuteFunc(fn))` | 追加自定义函数，保留已有步骤 |
+| `id.SetMinuteMiddlewares(protocol.SplitAuction)` | 替换列表，仅拆竞价 |
+| `id.SetMinuteMiddlewares()` | 清空列表，屏蔽继承的步骤 |
+| `id.ResetMinuteMiddlewares()` | 撤销该键的配置，恢复市场定义或上级市场的设置 |
+
+这些方法返回 `error`。键未注册、函数为空或同一键的配置重复声明内置步骤时，原配置保留。用 `instrument.Rules()` 读取实际列表。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
+
+运行时注册的两个内置步骤仅应用于支持该交易时段的标准股票及基金，内置品种为沪深北股票和沪深 ETF/LOF。注册 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。普通客户端跳过 `TradeFallback`。注册后，[pull 拉取分钟线](../extend/pull/README.md#历史分笔兜底股票etflof) 时会自动按需补线。
+
+自定义市场在 `Rules` 中按品种排列中间件。下面的例子在拆竞价后检查成交量。新增函数只需放入列表，无需修改 SDK。设为 `nil` 或空列表即可关闭全部步骤。
+
+```go
+rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
+    protocol.SplitAuction,
+    protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+        for _, bar := range day.Bars {
+            if bar.Volume < 0 {
+                return fmt.Errorf("%s %s 成交量为负", day.Instrument, bar.Time)
+            }
+        }
+        return nil
+    }),
+    protocol.TradeFallback,
+}
+```
+
+- 每个函数按声明顺序运行，出错会停止当日后续步骤。内置步骤各自最多声明一次。两者同时使用时建议先拆竞价，避免补线时将尚未拆分的 09:31 与单列竞价的 241 根分钟直接合并。
+- `day.Bars` 只含本次处理的当日数据，可能不足一天。补线前可修改业务量价和日内时间，时间须保持同日、严格升序。补线成功后的函数看到合并结果，只能修改价格和金额。自定义函数不能增删记录或改动来源。业务字段修改不回写原始协议字段。
+- `day.Trades()` 按需获取只读分笔，和拆竞价、补线共享同一次加载。不同证券、日期和重试独立加载。函数可能被并发调用，不要跨调用保存上下文。
+- 两个内置步骤要求标准协议、兼容 `DomesticSession` 的时段和可用的分笔查询。仅启用补线时，保留原生首分钟，合并结果仍须通过成交量核对。
+
+直接调用 `tdx.MinuteDay.Run` 时，`Bars` 使用统一业务单位，`First` 指向待拆的原生首分钟。传 `nil` 跳过补线。传入补线回调时，回调按日线业务量调用合成函数，将标准协议单位的 `protocol.Klines` 转为业务单位，与原生和本地记录合并后更新 `Bars`。具体实现见 [pull 的合并逻辑](../extend/pull/adapter_fallback.go)。
+
+#### 竞价拆分
 
 09:31 的连续成交四价从分笔得到。拆分前核对原生首分钟的价、量及成交额。成交额按标准分笔价格刻度和统一股数精确累计，再按原生协议的 float32 精度舍入一次。舍入差额归入成交额较大的一侧，保留另一侧的分笔金额及原生总额。无法核对时，返回零量额的 09:30 占位和原生 09:31。
 
@@ -234,7 +290,7 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 
 标准实时和历史分笔的报文都只提供日内分钟数。`Standard` 和 `StandardResponse()` 保留同一份原始记录，`protocol.Trade.Time` 为 `HH:MM` 字符串，不补日期、秒或时区。统一接口的 `tdx.Trade.Time` 为 `HH:MM:SS`，标准分笔秒补 `00`。例如同一笔成交的原始时间为 `09:30`，统一时间为 `09:30:00`。历史交易日从 `tdx.Trade.Date` 读取，实时记录的 `Date` 为空。
 
-`protocol.Trades.Klines(date)` 每次只合成一个交易日，`date` 使用 `YYYYMMDD`。同一分钟内的开收盘取决于分笔输入顺序。空列表或仅有盘后成交时返回空切片。无效日期、空记录指针或格式错误的时间会返回错误。合成结果沿用标准 `protocol.Kline.Time` 的固定东八区约定。用 `GetKlineMinute241Until` 拆分竞价时，日期仍来自原生分钟线。
+`protocol.Trades.Klines(date)` 每次只合成一个交易日，`date` 使用 `YYYYMMDD`。同一分钟内的开收盘取决于分笔输入顺序。空列表或仅有盘后成交时返回空切片。无效日期、空记录指针或格式错误的时间会返回错误。合成结果沿用标准 `protocol.Kline.Time` 的固定东八区约定。用 `GetKlineMinuteUntil` 拆分竞价时，日期仍来自原生分钟线。
 
 以下示例按交易日顺序合成沪深股票的分钟线。传入的 `dates` 应来自已确认的交易日历。
 

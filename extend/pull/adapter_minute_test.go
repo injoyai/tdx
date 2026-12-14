@@ -13,21 +13,21 @@ import (
 
 type plainMinuteClient struct {
 	tdx.Client
-	category uint8
+	code string
 }
 
-func (c *plainMinuteClient) GetKlineUntil(category uint8, _ string, _ func(tdx.Kline) bool) (*tdx.KlineResp, error) {
-	c.category = category
+func (c *plainMinuteClient) GetKlineMinuteUntil(code string, _ func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+	c.code = code
 	return &tdx.KlineResp{List: []tdx.Kline{{Standard: &protocol.Kline{Volume: 100}}}}, nil
 }
 
-func TestBondMinuteUsesPlainPaging(t *testing.T) {
-	for _, code := range []string{"sh.110075", "sh.019001"} {
+func TestStandardMinuteUsesMarketRules(t *testing.T) {
+	for _, code := range []string{"sh.110075", "sh.019001", "sh.600000", "sh.000001"} {
 		c := &plainMinuteClient{}
 		u := stdUnit{name: protocol.MarketSH}
 		rows, err := u.minUntil(c, code, "2026-01-01 00:00")
-		if err != nil || len(rows) != 1 || c.category != protocol.TypeKlineMinute {
-			t.Fatal(code, rows, c.category, err)
+		if err != nil || len(rows) != 1 || c.code != code {
+			t.Fatal(code, rows, c.code, err)
 		}
 	}
 }
@@ -145,7 +145,7 @@ func TestFuturesMinuteResume(t *testing.T) {
 
 type futuresPageClient struct{ tdx.Client }
 
-func (futuresPageClient) GetKlineUntil(_ uint8, _ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+func (futuresPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	// 午夜是当前页最早的键，前一页仍有同源日期的夜盘。
 	midnight := tdx.Kline{Time: "2026-12-11 00:00"}
 	previous := tdx.Kline{Time: "2026-12-10 15:00"}

@@ -46,7 +46,7 @@ func (c *unifiedClient) GetKlineUntil(category uint8, code string, stop func(tdx
 	return &tdx.KlineResp{Count: len(rows), List: rows}, nil
 }
 
-func (c *unifiedClient) GetKlineMinute241Until(code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+func (c *unifiedClient) GetKlineMinuteUntil(code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	return c.GetKlineUntil(protocol.TypeKlineMinute, code, stop)
 }
 

@@ -5,8 +5,7 @@ import "fmt"
 // TradingSession describes the intraday clock used by layouts that derive
 // minute timestamps from record order. Values are minutes after midnight and
 // mark the open, the end of the morning bars, and the end of a lunch break.
-// Schedule fields on MarketInfo do not interpret source timestamps; a session
-// is only consulted when a layout carries no per-record time.
+// It also supplies the auction grid shared by minute queries and trade aggregation.
 type TradingSession struct {
 	Open       int // 连续竞价开始，即首根分钟之前的时刻
 	LunchStart int // 上午最后一根分钟的结束时刻；0 表示无午休
@@ -63,4 +62,33 @@ func (s TradingSession) HourMinute(index int) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%02d:%02d", value/60, value%60), nil
+}
+
+// MinuteGrid 按时间升序返回含独立竞价的全天分钟表，单位为从零点起的分钟数。
+// 目前只有沪深北共用的交易时段声明了收盘和竞价布局。
+func (s TradingSession) MinuteGrid() []int {
+	if !s.AuctionMinute() {
+		return nil
+	}
+	var out []int
+	for minute := s.Open; minute <= domesticClose; minute++ {
+		if minute <= s.LunchStart || minute > s.LunchEnd {
+			out = append(out, minute)
+		}
+	}
+	return out
+}
+
+const domesticClose = 15 * 60
+
+// TradeMinute 将分笔归入分钟表，午休和收盘边界不向后跨。
+func (s TradingSession) TradeMinute(minute int) (int, bool) {
+	if !s.AuctionMinute() || minute < 0 || minute > domesticClose {
+		return 0, false
+	}
+	end := min(max(minute+1, s.Open), domesticClose)
+	if end > s.LunchStart && end <= s.LunchEnd {
+		end = s.LunchStart
+	}
+	return end, true
 }

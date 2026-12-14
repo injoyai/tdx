@@ -27,6 +27,10 @@ func (*consistencyClient) GetInstruments() ([]protocol.ExInstrument, error) {
 	return []protocol.ExInstrument{{Market: 49, Code: "00823"}}, nil
 }
 
+func (c *consistencyClient) GetKlineMinuteUntil(code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+	return c.GetKlineUntil(protocol.TypeKlineMinute2, code, stop)
+}
+
 func (*consistencyClient) GetKlineUntil(category uint8, code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	i, _ := protocol.ParseInstrument(code)
 	k := &protocol.ExKline{Datetime: "2026-10-20 15:00", Open: 10, High: 10, Low: 10, Close: 10, Position: 100000, Trade: 100, Amount: float64(math.Float32frombits(100000))}

@@ -122,6 +122,7 @@ func TestBuiltinResultsAndRecheckKeepHistoricalCoverage(t *testing.T) {
 }
 
 func TestMinuteAuctionResume(t *testing.T) {
+	enableTestMinutes(t, protocol.SplitAuction)
 	const auction, first = "2026-01-05 09:30", "2026-01-05 09:31"
 	pair := func(volume int64) []*model.KlineMinute {
 		amount := float64(volume) * 10
@@ -178,6 +179,7 @@ func TestMinuteAuctionResume(t *testing.T) {
 }
 
 func TestMinuteAuctionRollback(t *testing.T) {
+	enableTestMinutes(t, protocol.SplitAuction)
 	c := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	s := minuteTestService(t, Config{Codes: []string{c.Key()}, StartAt: "20260101"})
 	const auction, first = "2026-01-05 09:30", "2026-01-05 09:31"

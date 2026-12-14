@@ -65,23 +65,8 @@ func (u *stdUnit) dayUntil(c tdx.Client, code, from string) ([]tdx.Kline, error)
 	return resp.List, nil
 }
 
-// minUntil 仅股票/ETF 拆分竞价；结果直接使用统一 Client 的股数，不再转换原始协议量。
 func (u *stdUnit) minUntil(c tdx.Client, code string, from string) ([]tdx.Kline, error) {
-	i, err := protocol.ParseInstrument(code)
-	if err != nil {
-		return nil, err
-	}
-	info, ok := i.Rules()
-	if !ok {
-		return nil, fmt.Errorf("pull: 市场 %s 没有 K 线配置", u.name)
-	}
-	stop := func(k tdx.Kline) bool { return k.Time <= from }
-	var resp *tdx.KlineResp
-	if info.SplitAuction {
-		resp, err = c.GetKlineMinute241Until(code, stop)
-	} else {
-		resp, err = c.GetKlineUntil(info.Minute.Category, code, stop)
-	}
+	resp, err := c.GetKlineMinuteUntil(code, func(k tdx.Kline) bool { return k.Time <= from })
 	if err != nil {
 		return nil, err
 	}
@@ -163,8 +148,10 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 	}
 	info, _ := i.Rules()
 	query := i.QueryCode()
-	if s.TradeFallbackEnabled() && info.TradeFallback {
+	if info.MinuteMiddlewares.Has(protocol.TradeFallback) {
 		fallback = &minuteFallback{
+			rules: &info,
+			first: make(map[string]tdx.Kline),
 			days: func(from time.Time) ([]tdx.Kline, error) {
 				var days []tdx.Kline
 				err := pool.DoContext(s.Context(), func(c tdx.Client) error {
@@ -175,16 +162,16 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 				})
 				return days, err
 			},
-			trades: func(day time.Time) (protocol.Trades, error) {
-				var trades protocol.Trades
+			trades: func(day time.Time) (*tdx.TradeResp, error) {
+				var trades *tdx.TradeResp
 				err := pool.DoContext(s.Context(), func(c tdx.Client) error {
 					c = tdx.WithContext(s.Context(), c)
-					date := day.Format("20060102")
-					resp, err := c.GetHistoryTradeDay(date, query)
-					if err != nil {
-						return err
+					var err error
+					if day.Format(time.DateOnly) == time.Now().In(protocol.Location()).Format(time.DateOnly) {
+						trades, err = c.GetTradeAll(query)
+					} else {
+						trades, err = c.GetHistoryTradeDay(day.Format("20060102"), query)
 					}
-					trades, err = standardDayTrades(resp, date)
 					return err
 				})
 				return trades, err
@@ -196,22 +183,36 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 		err := pool.DoContext(s.Context(), func(c tdx.Client) error {
 			c = tdx.WithContext(s.Context(), c)
 			var err error
+			if fallback != nil {
+				// 延后到逐日补线时再拆竞价，避免同一天的分笔请求两次。
+				resp, err := c.GetKlineUntil(protocol.TypeKlineMinute, query, func(k tdx.Kline) bool { return k.Time <= from })
+				if err != nil {
+					return err
+				}
+				ks = resp.List
+				return nil
+			}
 			ks, err = u.minUntil(c, query, from)
 			return err
 		})
 		if err != nil {
 			return nil, err
 		}
+		auction, err := info.Auction(i.Exchange)
+		if err != nil {
+			return nil, err
+		}
 		out := make([]*model.KlineMinute, 0, len(ks))
 		for _, k := range ks {
-			row := &model.KlineMinute{
-				Time: k.Time, Open: k.Open, High: k.High,
-				Low: k.Low, Close: k.Close,
-				Volume: k.Volume,
+			if fallback != nil && len(k.Time) == len(protocol.TimeLayout) && auction.Start(k.Time) != k.Time {
+				fallback.first[k.Time[:10]] = k
 			}
-			row.Amount = k.Amount
-			out = append(out, row)
+			out = append(out, minuteRow(k))
 		}
 		return out, nil
 	}, fallback)
+}
+
+func minuteRow(k tdx.Kline) *model.KlineMinute {
+	return &model.KlineMinute{Time: k.Time, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Volume: k.Volume, Amount: k.Amount}
 }

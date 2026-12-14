@@ -16,7 +16,7 @@ type zzqPullClient struct {
 	days, minutes, trades int
 }
 
-func (c *zzqPullClient) GetKlineMinute241Until(string, func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+func (c *zzqPullClient) GetKlineMinuteUntil(string, func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	c.minutes++
 	return &tdx.KlineResp{List: []tdx.Kline{
 		{Time: "2026-11-20 09:30", Volume: 10},
@@ -41,7 +41,7 @@ func (p fixedPool) DoContext(ctx context.Context, f func(tdx.Client) error) erro
 }
 
 // TestZZQAuctionWithoutTradeFallback 验证拆竞价与分笔补线相互独立：
-// 市场只声明 SplitAuction 时，即使显式开启 TradeFallback 也不会请求分笔。
+// 市场只声明 SplitAuction 时，pull 不会另行请求分笔补线。
 func TestZZQAuctionWithoutTradeFallback(t *testing.T) {
 	if _, ok := protocol.MarketID("zzq").Exchange(); !ok {
 		t.Skip("zzq fixture 未挂载，跳过验收用例")
@@ -53,7 +53,7 @@ func TestZZQAuctionWithoutTradeFallback(t *testing.T) {
 	defer store.Close()
 	c := &zzqPullClient{}
 	s, err := New(&Config{
-		Store: store, Pool: fixedPool{c}, StartAt: "20260101", Minute: true, TradeFallback: true,
+		Store: store, Pool: fixedPool{c}, StartAt: "20260101", Minute: true,
 	})
 	if err != nil {
 		t.Fatal(err)
