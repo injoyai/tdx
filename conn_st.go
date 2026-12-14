@@ -37,6 +37,13 @@ func (c *StConn) instrument(code string) (protocol.Instrument, protocol.Instrume
 	return protocolInstrument(code, false)
 }
 
+func (c *StConn) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
+	if start > math.MaxUint16 {
+		return nil, errors.New("K线分页偏移超过协议 uint16 上限，历史未完整读取")
+	}
+	return c.GetKline(category, code, uint16(start), count)
+}
+
 // GetKline 请求标准 K 线，价格转换为浮点元值，并保留指数特有字段。
 func (c *StConn) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
 	if err := klineBounds(category, count); err != nil {

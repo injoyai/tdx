@@ -26,6 +26,10 @@ type ExConn struct {
 
 // GetKline 请求扩展 K 线，保留持仓、结算价等扩展字段。
 func (c *ExConn) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
+	return c.klinePage(category, code, uint32(start), count)
+}
+
+func (c *ExConn) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
 	if err := klineBounds(category, count); err != nil {
 		return nil, err
 	}
@@ -577,8 +581,8 @@ type exBarsPage struct {
 }
 
 // getExtendedKline K线(category 同标准 KLINE 类型)。
-func (c *ExConn) getExtendedKline(category, market uint8, code string, start, count uint16) (exBarsPage, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameBars(category, market, code, start, count), exBarsPageCache{Category: category})
+func (c *ExConn) getExtendedKline(category, market uint8, code string, start uint32, count uint16) (exBarsPage, error) {
+	r, err := c.SendFrame(protocol.MEx.FrameBarsAt(category, market, code, start, count), exBarsPageCache{Category: category})
 	if err != nil {
 		return exBarsPage{}, err
 	}

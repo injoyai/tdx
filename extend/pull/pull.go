@@ -29,6 +29,7 @@ type Service struct {
 	retry          int
 	goro           int
 	start          time.Time
+	end            time.Time
 	contextMu      sync.RWMutex
 	ctx            context.Context
 	universeMu     sync.Mutex
@@ -72,6 +73,25 @@ func NewContext(ctx context.Context, cfg *Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pull: 无效起始日期 %q，须为 YYYYMMDD: %w", cfg.StartAt, err)
 	}
+	var end time.Time
+	if cfg.EndAt != "" {
+		end, err = time.ParseInLocation("20060102", cfg.EndAt, protocol.Location())
+		if err != nil || end.Year() < 1 || end.AddDate(0, 0, 1).Year() > 9999 {
+			return nil, fmt.Errorf("pull: 无效结束日期 %q，须为 YYYYMMDD 且次日可表示", cfg.EndAt)
+		}
+		if cfg.StartAt == "" {
+			start = end.AddDate(-2, 0, 0)
+		}
+		if start.Year() < 1 || start.After(end) {
+			return nil, fmt.Errorf("pull: 分钟回补起始日期无效或晚于结束日期")
+		}
+		if cfg.Day {
+			return nil, fmt.Errorf("pull: EndAt 仅支持分钟回补，不能同时启用 Day")
+		}
+		if _, ok := cfg.Store.(storage.MinuteRangeStore); !ok {
+			return nil, fmt.Errorf("pull: EndAt 需要存储实现 storage.MinuteRangeStore")
+		}
+	}
 	// 固定配置快照；连接源等依赖仍由调用方持有，不复制其内部状态。
 	snapshot := *cfg
 	snapshot.Codes = append([]string(nil), cfg.Codes...)
@@ -103,7 +123,7 @@ func NewContext(ctx context.Context, cfg *Config) (*Service, error) {
 	day := cfg.Day
 	minute := cfg.Minute
 	if !day && !minute {
-		day, minute = true, true
+		day, minute = end.IsZero(), true
 	}
 	goro := cfg.Goroutines
 	if goro <= 0 {
@@ -179,7 +199,7 @@ func NewContext(ctx context.Context, cfg *Config) (*Service, error) {
 	}
 
 	// 起始日期：未设置时默认最近两年（首拉全量的最早日期）
-	if cfg.StartAt == "" {
+	if cfg.StartAt == "" && end.IsZero() {
 		now := time.Now().In(protocol.Location())
 		start = time.Date(now.Year()-2, now.Month(), now.Day(), 0, 0, 0, 0, protocol.Location())
 	}
@@ -194,9 +214,17 @@ func NewContext(ctx context.Context, cfg *Config) (*Service, error) {
 		retry:      retry,
 		goro:       goro,
 		start:      start,
+		end:        end,
 		overrides:  overrides,
 	}
 	for _, u := range units {
+		if !end.IsZero() {
+			switch u.(type) {
+			case *stdUnit, *exUnit:
+			default:
+				return nil, fmt.Errorf("pull: 自定义 Unit %s 不支持 EndAt", u.Name())
+			}
+		}
 		schedule, err := service.schedule(u)
 		if err != nil {
 			return nil, err
@@ -503,13 +531,14 @@ func (s *Service) updateKey(prefix string) string {
 	// 配置仅含 JSON 支持的标量、切片和 map。
 	data, _ := json.Marshal(struct {
 		Dir, StartAt    string
+		EndAt           string `json:",omitempty"`
 		Day, Minute     bool
 		MinuteRules     map[string]string `json:",omitempty"`
 		Codes, Units    []string
 		UniverseVersion string                         `json:",omitempty"`
 		Schedules       map[protocol.MarketID]Schedule `json:",omitempty"`
 		Identities      map[string]string              `json:",omitempty"`
-	}{s.store.Identity(), s.cfg.StartAt, s.day, s.minute, minuteRules, codes, units, s.cfg.UniverseVersion, schedules, identities})
+	}{s.store.Identity(), s.cfg.StartAt, s.cfg.EndAt, s.day, s.minute, minuteRules, codes, units, s.cfg.UniverseVersion, schedules, identities})
 	return fmt.Sprintf("%s:%x", prefix, sha256.Sum256(data))
 }
 

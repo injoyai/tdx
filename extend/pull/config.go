@@ -15,11 +15,12 @@ import (
 type Config struct {
 	Store  storage.BarStore // 自定义存储；由调用方关闭。行情同步必须显式提供
 	Codes  []string         // 显式代码列表（见 ParseCode）；空时自动发现已启用的路由
-	Day    bool             // 是否拉日线（默认 true，见 New 归一化）
+	Day    bool             // 是否拉日线（默认 true，指定 EndAt 时只拉分钟）
 	Minute bool             // 是否拉1分钟线（默认 true）
 
 	Goroutines int            // 并发数，默认 8
 	StartAt    string         // 起始日期 YYYYMMDD，首次全量的最早日期；空 = 只拉最近两年
+	EndAt      string         // 分钟回补截止日 YYYYMMDD（包含）；空时按原增量模式更新
 	Retry      int            // 每个代码的日线/分钟线各自最大尝试次数，默认 3
 	Pool       tdx.ClientPool // 标准行情(7709)连接池，由调用方关闭
 	ExPool     tdx.ClientPool // 扩展行情(7727)连接池（可选）。扩展协议路由使用

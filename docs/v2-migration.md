@@ -647,7 +647,9 @@ difference := math.Abs(k.High - k.Low)
 
 ### 指标、复权和 CSV 的数量边界
 
-`KlineResp.Klines()` 直接转换统一记录，不再受旧 `protocol.KlineResp.Count uint16` 的 65535 条限制；仍校验标准来源、原始记录和非负整百股。`StandardResponse()` 的旧类型限制和协议分页偏移上限均保留。
+`KlineResp.Klines()` 直接转换统一记录，不再受旧 `protocol.KlineResp.Count uint16` 的 65535 条限制；仍校验标准来源、原始记录和非负整百股。`StandardResponse()` 的旧类型限制和标准行情 16 位偏移上限保留。扩展行情 K 线自动分页改用 32 位偏移，原有 `Client`、`KlineReader` 和 `MEx.FrameBars` 的签名不变。
+
+`pull.Config.EndAt` 可选，留空时仍按原方式增量更新。设置后只回补指定日期范围的分钟线，要求后端实现 `storage.MinuteRangeStore`。参见[分钟回补示例](../extend/pull/README.md#指定分钟回补区间)。
 
 Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换算，随后可交给 metadata.Gbbq.QFQ/HFQ、`VWAP()` 和 `local.Write*`。股票原始量已为手，正常输入的结果不变；不能无损换算为整数手时返回错误。直接调用 `QFQ` / `HFQ` 仍保留输入量额，调用方须先归一化输入。CSV 入口改为直接接收统一 Client 的 List（股数）；复权或本地文件数据需要显式转换，不能直接传入协议整数手。
 

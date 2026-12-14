@@ -67,9 +67,19 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	var targets []minuteTarget
 	var earliest string
 	rangeStore, _ := s.store.(storage.MinuteRangeStore)
-	guardFutures := futures && rangeStore != nil
+	bounded := !s.end.IsZero()
+	replaceRange := bounded || (futures && rangeStore != nil)
 	lastYear := max(start.Year(), now.Year())
-	if guardFutures && now.Year() < 9999 {
+	var before string
+	if bounded {
+		lastYear = s.end.Year()
+		before = s.end.AddDate(0, 0, 1).Format(protocol.TimeLayout)
+		if supplement != nil {
+			// 盘中仍按原来的核验边界处理，不能把当天当作完整历史日。
+			before = min(before, now.Add(time.Minute).Format(protocol.TimeLayout))
+			lastYear = min(lastYear, now.Year())
+		}
+	} else if replaceRange && now.Year() < 9999 {
 		// 年末夜盘可能已使用下一年的源日期，须在发起请求前一并读取快照。
 		lastYear = max(lastYear, now.Year()+1)
 	}
@@ -77,7 +87,14 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		from := max(fmt.Sprintf("%04d-01-01 00:00", year), startValue)
 		historical := year < historyBefore
 		through := fmt.Sprintf("%04d-01-01 00:00", year+1)
-		if !historical && !guardFutures {
+		if bounded {
+			if year == lastYear {
+				through = before
+			}
+			if through <= from {
+				continue
+			}
+		} else if !historical && !replaceRange {
 			through = now.Add(time.Minute).Format(protocol.TimeLayout)
 		}
 		coverage, err := s.QueryMinuteCoverage(code, year)
@@ -85,7 +102,8 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			return result, err
 		}
 		tradeChecked := coverage != nil && coverage.TradeFallback && coverage.IntradayVolumeChecked
-		if historical {
+		// 显式回补不从库内最后一根续跑，也不复用年度完成或空扫描标记。
+		if !bounded && historical {
 			// 旧分笔标记仍能证明已完成原生扫描。仅在补线时要求新版整日核验，
 			// 避免关闭补线后用不完整的原生响应重写已扫描的历史年。
 			if coverage != nil && coverage.From <= from &&
@@ -102,7 +120,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 					continue
 				}
 			}
-		} else {
+		} else if !bounded {
 			last, err := resume(year)
 			if err != nil {
 				return result, err
@@ -136,9 +154,9 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		result.SkipReason = SkipCovered
 		return result, nil
 	}
-	if supplement != nil || guardFutures {
+	if supplement != nil || replaceRange {
 		if rangeStore == nil {
-			return result, fmt.Errorf("pull: 分笔兜底需要存储实现 storage.MinuteRangeStore")
+			return result, fmt.Errorf("pull: 分钟范围写入需要存储实现 storage.MinuteRangeStore")
 		}
 		for i := range targets {
 			target := &targets[i]
@@ -164,7 +182,6 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	if err != nil {
 		return result, err
 	}
-	result.Fetched = len(ks)
 	byYear := make(map[int][]*model.KlineMinute)
 	planned := make(map[int]bool, len(targets))
 	for _, target := range targets {
@@ -178,9 +195,13 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		if err != nil || at.Format(protocol.TimeLayout) != k.Time {
 			return result, fmt.Errorf("pull: 无效源时间 %q", k.Time)
 		}
+		if bounded && (k.Time < startValue || k.Time >= before) {
+			continue
+		}
+		result.Fetched++
 		year := at.Year()
 		// 扩展源时区未知，原生查询按实际返回年份落库。分笔补线只写入已有快照的范围。
-		if supplement == nil && year > now.Year() && !planned[year] && k.Time >= startValue {
+		if !bounded && supplement == nil && year > now.Year() && !planned[year] && k.Time >= startValue {
 			from := max(fmt.Sprintf("%04d-01-01 00:00", year), startValue)
 			last, err := resume(year)
 			if err != nil {
@@ -188,7 +209,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 			from = max(from, last)
 			target := minuteTarget{year: year, from: from, through: fmt.Sprintf("%04d-01-01 00:00", year+1)}
-			if guardFutures {
+			if replaceRange {
 				target.coverage, err = s.QueryMinuteCoverage(code, year)
 				if err != nil {
 					return result, err
@@ -267,7 +288,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 		}
 		if len(out) == 0 {
-			if target.historical && len(ks) > 0 {
+			if !bounded && target.historical && len(ks) > 0 {
 				if err := s.SaveMinuteEmptyScan(code, target.year, target.from, now); err != nil {
 					return result, err
 				}
@@ -275,25 +296,25 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			continue
 		}
 		complete := false
-		if target.historical || futures {
-			// 期货回读整日时，保留响应缺少的本地分钟，避免尾部替换误删夜盘。
-			if !guardFutures {
+		if target.historical || futures || bounded {
+			// 有界替换要保留整段快照中未返回的分钟，包括期货夜盘。
+			if !replaceRange {
 				target.previous, err = s.QueryMinute(code, target.from, fmt.Sprintf("%04d-12-31 23:59", target.year))
 				if err != nil {
 					return result, err
 				}
 			}
-			out, complete = mergeNativeMinutes(target.previous, out, guardFutures)
+			out, complete = mergeNativeMinutes(target.previous, out, replaceRange)
 			if len(out) == 0 {
 				continue
 			}
 		}
-		if guardFutures {
+		if replaceRange {
 			batch := storage.MinuteRange{
 				From: target.from, Before: target.through, Previous: target.previous,
 				PreviousCoverage: target.coverage, Rows: out,
 			}
-			if target.historical && complete {
+			if !bounded && target.historical && complete {
 				batch.Coverage = &model.MinuteCoverage{From: target.from}
 			}
 			if err := s.checkOpen(); err != nil {

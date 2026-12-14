@@ -46,7 +46,7 @@ type MinuteRange struct {
 	PreviousCoverage, Coverage *model.MinuteCoverage
 }
 
-// MinuteRangeStore 为分笔兜底和期货分钟同步提供有界写入。实现须在同一事务内比较分钟快照
+// MinuteRangeStore 为指定日期回补、分笔兜底和期货分钟同步提供有界写入。实现须在同一事务内比较分钟快照
 // 和覆盖状态，再替换指定区间并保存覆盖。快照不符时返回 ErrMinuteRangeChanged，
 // 区间外记录不参与替换。Rows 为空时不写入。
 type MinuteRangeStore interface {

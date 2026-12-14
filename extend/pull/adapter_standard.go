@@ -167,11 +167,7 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 				err := pool.DoContext(s.Context(), func(c tdx.Client) error {
 					c = tdx.WithContext(s.Context(), c)
 					var err error
-					if day.Format(time.DateOnly) == time.Now().In(protocol.Location()).Format(time.DateOnly) {
-						trades, err = c.GetTradeAll(query)
-					} else {
-						trades, err = c.GetHistoryTradeDay(day.Format("20060102"), query)
-					}
+					trades, err = minuteTrades(c, query, day.Format("20060102"))
 					return err
 				})
 				return trades, err
@@ -179,6 +175,9 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 		}
 	}
 	return pullMinutesResult(s, code, time.Now(), func(from string) ([]*model.KlineMinute, error) {
+		if !s.end.IsZero() {
+			return s.fetchMinuteRange(pool, i, info, fallback)
+		}
 		var ks []tdx.Kline
 		err := pool.DoContext(s.Context(), func(c tdx.Client) error {
 			c = tdx.WithContext(s.Context(), c)

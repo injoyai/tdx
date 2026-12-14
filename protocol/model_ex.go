@@ -302,12 +302,17 @@ type ExBarsCache struct{ Category uint8 }
 
 // FrameBars K线请求。
 func (exHq) FrameBars(category uint8, market uint8, code string, start, count uint16) *Frame {
+	return MEx.FrameBarsAt(category, market, code, uint32(start), count)
+}
+
+// FrameBarsAt 使用扩展 K 线报文的完整四字节偏移，单页数量仍为两字节。
+func (exHq) FrameBarsAt(category uint8, market uint8, code string, start uint32, count uint16) *Frame {
 	data := make([]byte, 20)
 	data[0] = market
 	putCode(data[1:10], code)
 	binary.LittleEndian.PutUint16(data[10:12], uint16(category))
 	binary.LittleEndian.PutUint16(data[12:14], 1) // 疑似复权标志
-	binary.LittleEndian.PutUint32(data[14:18], uint32(start))
+	binary.LittleEndian.PutUint32(data[14:18], start)
 	binary.LittleEndian.PutUint16(data[18:20], count)
 	return exFrame(TypeExBars, Control01, data)
 }

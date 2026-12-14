@@ -152,9 +152,10 @@ fmt.Println(info.Protocol, info.Day.Category, volume)
 |---|---|---|
 | `Store` | 行情同步必填；仅获取元数据时可省略 | 无 |
 | `Codes` | 拉取代码列表（构造服务时解析市场）；空时自动发现已启用的市场 | 自动发现 |
-| `Day` / `Minute` | 是否拉日线 / 1分钟线 | 两者都 true |
+| `Day` / `Minute` | 是否拉日线 / 1分钟线 | 均未启用时默认拉两种，设置 `EndAt` 时只拉分钟 |
 | `Goroutines` | 并发数 | `8` |
 | `StartAt` | 起始日期 `YYYYMMDD` | 最近两年 |
+| `EndAt` | 分钟回补截止日 `YYYYMMDD`，包含当日 | 空，按原增量模式更新 |
 | `Retry` | 每个阶段最大尝试次数，仅重试瞬时错误 | `tdx.DefaultRetry` |
 | `RetryDelay` | 初始退避，指数递增、最多 30 秒；等待可取消 | `5s` |
 | `OnProgress` | 串行逐证券完成回调 | 无，默认不打印进度 |
@@ -171,7 +172,27 @@ fmt.Println(info.Protocol, info.Day.Category, volume)
 
 日线和分钟线均只保存源时间字符串与已确认的交易日；分钟线的 `Unix`、`TimeZone` 字段和 `Timestamp()` 已移除。存储只校验源日期时分格式、年份和范围，不应用夏令时或来源时区规则。SQLite 使用 `source-time-v2` 目录；旧 `source-time-v1` 布局不兼容，须使用新目录，详见[存储说明](../../docs/storage.md#文件与旧库)。
 
-`StartAt` 为空时使用东八区当前日期推算默认起始日期；非空值必须是合法的 `YYYYMMDD` 日期，否则创建服务会直接返回错误，不创建数据库。
+`StartAt` 为空时，默认从东八区当前日期往前推两年。设置 `EndAt` 后改从截止日往前推两年。日期必须是合法的 `YYYYMMDD`，开始日期不能晚于截止日。
+
+### 指定分钟回补区间
+
+以下示例使用调用方提供的 SQLite 行情存储和扩展连接池，按报文源日期回补 2025 年 3 月的分钟线。
+
+```go
+s, err := pull.New(&pull.Config{
+    Store: store, ExPool: exPool, Codes: []string{"us.AAPL"},
+    Minute: true, StartAt: "20250301", EndAt: "20250331",
+})
+if err != nil { return err }
+defer s.Close()
+return s.UpdateWithOptions(ctx, pull.UpdateOptions{AllowEarly: true, Recheck: true})
+```
+
+两端日期均包含。回补忽略库内最新分钟、年度完成标记和空扫描缓存。`EndAt` 参与任务去重，留空时原任务键不变。常规 `Update()` 仍受收盘调度和同窗口去重约束。示例中的 `AllowEarly` 允许提前执行，`Recheck` 允许同窗口再次回补。
+
+标准行情通过一分钟分页筛选日期，仍受 16 位偏移限制。支持区间查询的扩展品种直接使用 `GetKlineRange`，其余使用 32 位偏移分页后裁剪。区间请求失败时返回错误。扩展区间默认共用一分钟超时，大区间可通过 `ctx` 指定更长的截止时间。只对区间内的分钟执行已注册的中间件。
+
+回补需要 `storage.MinuteRangeStore`，支持内置标准和扩展拉取实现，包括复用这些实现的注册市场。设置 `Day: true` 或选中自定义 `pull.Unit` 时，`New` 返回错误。写入逐年核对快照并替换指定范围，保留区间外和原生响应遗漏的本地分钟。原生回补不新增年度完成或空扫描标记，分笔补线只记录实际核验范围。跨年回补按年提交，后续年份失败时已成功的年份仍保留。
 
 ### 显式获取与内存查询
 

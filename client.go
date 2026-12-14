@@ -307,6 +307,10 @@ func (c *MarketClient) instrument(code string) (protocol.Instrument, protocol.In
 
 // GetKline 使用公开 TypeKline* 常量；日线和一分钟别名按市场配置映射。
 func (c *MarketClient) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
+	return c.klinePage(category, code, uint32(start), count)
+}
+
+func (c *MarketClient) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
 	if err := klineBounds(category, count); err != nil {
 		return nil, err
 	}
@@ -314,7 +318,7 @@ func (c *MarketClient) GetKline(category uint8, code string, start, count uint16
 	if err != nil {
 		return nil, err
 	}
-	return link.GetKline(category, code, start, count)
+	return link.klinePage(category, code, start, count)
 }
 
 // GetQuote 保持输入顺序（包括重复代码）；任一请求失败返回错误，不返回部分结果。

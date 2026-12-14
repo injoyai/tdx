@@ -3,6 +3,7 @@ package tdx
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -142,14 +143,16 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 	var pages [][]Kline
 	var boundary string
 	var seen map[string]struct{}
-	for start := 0; ; {
-		if start > 65535 {
-			return nil, errors.New("K线分页偏移超过协议 uint16 上限，历史未完整读取")
+	var repeated bool
+	var skipped int
+	for start := uint64(0); ; {
+		if start > math.MaxUint32 {
+			return nil, errors.New("K线分页偏移超过协议 uint32 上限，历史未完整读取")
 		}
 		if err := q.context().Err(); err != nil {
 			return nil, err
 		}
-		r, err := q.source.GetKline(category, code, uint16(start), pageSize)
+		r, err := q.source.klinePage(category, code, uint32(start), pageSize)
 		if err != nil {
 			return nil, err
 		}
@@ -162,11 +165,17 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 		if count == 0 {
 			break
 		}
-		start += count
+		start += uint64(count)
 		bars := r.List
 		if len(bars) == 0 {
+			// 空占位不代表历史结束，但也不能让异常的全占位响应无限推进。
+			skipped += count
+			if skipped > math.MaxUint16 {
+				return nil, errors.New("扩展K线连续占位超过 65535 条，历史未完整读取")
+			}
 			continue
 		}
+		skipped = 0
 		if !slices.IsSortedFunc(bars, compareKlineTime) {
 			slices.SortStableFunc(bars, compareKlineTime)
 		}
@@ -207,6 +216,13 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 		}
 		if first < len(bars) {
 			pages = append(pages, bars[first:])
+			repeated = false
+		} else if bars[0].Extended != nil {
+			// 容许整页交叠一次。扩展服务端若忽略偏移，不能一直查到四字节上限。
+			if repeated {
+				return nil, fmt.Errorf("扩展K线连续重复页，偏移 %d，历史未完整读取", start-uint64(count))
+			}
+			repeated = true
 		}
 		if boundary != "" || pastRange {
 			break

@@ -10,7 +10,7 @@ import (
 // DialClientFunc 创建行情客户端，创建方负责关闭其返回的资源。
 type DialClientFunc func() (Client, error)
 
-// KlineReader 是共享分页算法所需的单页 K 线接口。
+// KlineReader 是单页 K 线接口。
 // 只读取 K 线的消费者无需依赖完整 Client。
 type KlineReader interface {
 	// GetKline 使用 protocol.TypeKline* 周期，start 从最新端偏移，count 为 1..800。
@@ -139,6 +139,7 @@ type Client interface {
 	// 扩展区间查询在连接就绪后默认共用一分钟超时。请求上下文的显式截止时间也约束首次建连。
 	GetKlineRange(code, startDate, endDate string) (*KlineResp, error)
 	// GetKlineUntil 由近到远分页，页内按时间从新到旧调用非 nil 的 stop，直到首次命中。
+	// 自动分页在标准连接使用 uint16 偏移，扩展连接使用 uint32。超限返回错误。
 	// 同一时间仅检查偏移较小的页内最后一根。结果从命中记录开始，按时间严格升序。
 	// 回调使用报文时间和页内 Standard.Last。最终结果按已读记录衔接前收。
 	// 沪深北日内合页结果中，前后相邻记录能确认午休错标时，将 13:00 修正为 11:30。

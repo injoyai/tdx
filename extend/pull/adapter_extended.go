@@ -156,12 +156,22 @@ func (u *exUnit) FetchMinute(s *Service, code model.Code) error {
 }
 
 func (u *exUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, error) {
+	if code.Market != u.name {
+		return FetchResult{Known: true}, fmt.Errorf("pull: 证券 %s 不属于市场 %s", code.Key(), u.name)
+	}
 	i, err := code.Instrument()
 	if err != nil {
 		return FetchResult{Known: true}, err
 	}
 	info, _ := i.Rules()
 	return pullMinutesResult(s, code, time.Now(), func(from string) ([]*model.KlineMinute, error) {
+		if !s.end.IsZero() {
+			pool, err := u.pool(s)
+			if err != nil {
+				return nil, err
+			}
+			return s.fetchMinuteRange(pool, i, info, nil)
+		}
 		bars, err := u.bars(s, code, info.Minute.Category, from)
 		if err != nil {
 			return nil, err

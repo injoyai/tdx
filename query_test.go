@@ -232,6 +232,12 @@ func TestOtherPaginationLimits(t *testing.T) {
 				}
 				return
 			}
+			if mode == "extended" {
+				if err == nil || !strings.Contains(err.Error(), "连续重复页") {
+					t.Fatal("expected repeated extended page error", err)
+				}
+				return
+			}
 			if err == nil || !strings.Contains(err.Error(), "uint16") {
 				t.Fatal("expected pagination limit error", err)
 			}
@@ -1286,7 +1292,7 @@ type benchmarkKlineSource struct {
 	bars []Kline
 }
 
-func (s benchmarkKlineSource) GetKline(_ uint8, _ string, start, count uint16) (*KlineResp, error) {
+func (s benchmarkKlineSource) klinePage(_ uint8, _ string, start uint32, count uint16) (*KlineResp, error) {
 	end := max(0, len(s.bars)-int(start))
 	page := slices.Clone(s.bars[max(0, end-int(count)):end])
 	return &KlineResp{List: page, Count: len(page)}, nil
@@ -1308,6 +1314,65 @@ func BenchmarkKlineLongPagination(b *testing.B) {
 		if r.Count != 64000 {
 			b.Fatalf("got %d rows, want 64000", r.Count)
 		}
+	}
+}
+
+func TestExtendedMinuteWideOffset(t *testing.T) {
+	const total = 65805
+	oldest := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, mode := range []string{"all", "until", "error"} {
+		t.Run(mode, func(t *testing.T) {
+			var requests atomic.Int32
+			c := marketTestClient(t, nil, func(h, b []byte) []byte {
+				offset := int(binary.LittleEndian.Uint32(b[14:18]))
+				want := min(700*int(requests.Add(1)-1), total)
+				if offset != want || binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExBars ||
+					binary.LittleEndian.Uint16(b[10:]) != uint16(protocol.TypeKlineMinute2) {
+					t.Errorf("offset=%d want=%d, header=%x body=%x", offset, want, h, b)
+					return make([]byte, 20)
+				}
+				if mode == "error" && offset > math.MaxUint16 {
+					return []byte{1}
+				}
+				end := total - offset
+				n := min(end, int(binary.LittleEndian.Uint16(b[18:])))
+				data := make([]byte, 20+32*n)
+				binary.LittleEndian.PutUint16(data[18:], uint16(n))
+				for j := range n {
+					at := oldest.Add(time.Duration(end-n+j) * time.Minute)
+					row := data[20+j*32:]
+					binary.LittleEndian.PutUint16(row, uint16((at.Year()-2004)*2048+int(at.Month())*100+at.Day()))
+					binary.LittleEndian.PutUint16(row[2:], uint16(at.Hour()*60+at.Minute()))
+					binary.LittleEndian.PutUint32(row[16:], math.Float32bits(10.5))
+					binary.LittleEndian.PutUint32(row[24:], uint32(end-n+j+1))
+				}
+				return data
+			})
+			var r *KlineResp
+			var err error
+			first, calls := 0, int32(96)
+			if mode == "until" {
+				first, calls = 2, 95
+				r, err = WithContext(context.Background(), c).GetKlineMinuteUntil("us.AAPL", func(k Kline) bool { return k.Volume == 3 })
+			} else {
+				r, err = c.GetKlineMinuteAll("us.AAPL")
+			}
+			if mode == "error" {
+				if err == nil || r != nil || requests.Load() != 95 {
+					t.Fatalf("partial=%v err=%v requests=%d", r != nil, err, requests.Load())
+				}
+				return
+			}
+			if err != nil || r.Count != total-first || len(r.List) != r.Count || requests.Load() != calls {
+				t.Fatalf("err=%v requests=%d, want %d rows in %d requests", err, requests.Load(), total-first, calls)
+			}
+			for j, bar := range r.List {
+				at := oldest.Add(time.Duration(first+j) * time.Minute).Format(protocol.TimeLayout)
+				if bar.Time != at || bar.Volume != int64(first+j+1) || bar.Close != 10.5 || bar.Extended == nil {
+					t.Fatalf("bar %d: %+v, want time %s", j, bar, at)
+				}
+			}
+		})
 	}
 }
 
@@ -1426,6 +1491,23 @@ func TestExtendedDayPaginationSkipsPlaceholders(t *testing.T) {
 			t.Fatalf("bar %d date=%s, want %s", j, all.List[j].Time, want)
 		}
 		j++
+	}
+}
+
+func TestExtendedDayPaginationOnlyPlaceholders(t *testing.T) {
+	var calls atomic.Int32
+	c := marketTestClient(t, nil, func(_, b []byte) []byte {
+		if calls.Add(1) > 94 {
+			t.Error("continued scanning an unbounded placeholder stream")
+			return make([]byte, 20)
+		}
+		count := binary.LittleEndian.Uint16(b[18:])
+		data := make([]byte, 20+32*int(count))
+		binary.LittleEndian.PutUint16(data[18:], count)
+		return data
+	})
+	if r, err := c.GetKlineDayAll("us.AAPL"); err == nil || !strings.Contains(err.Error(), "连续占位") || r != nil || calls.Load() != 94 {
+		t.Fatalf("partial=%t err=%v calls=%d", r != nil, err, calls.Load())
 	}
 }
 
@@ -1653,7 +1735,7 @@ type marketMinuteSource struct {
 	calls int
 }
 
-func (s *marketMinuteSource) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
+func (s *marketMinuteSource) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
 	s.calls++
 	i, err := protocol.ParseInstrument(code)
 	if err != nil {

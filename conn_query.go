@@ -12,6 +12,7 @@ import (
 // querySource 提供分页与历史查询依赖的基本操作。
 type querySource interface {
 	KlineReader
+	klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error)
 	instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error)
 	minutePage(date, code string) (*MinuteResp, error)
 	tradePage(date, code string, start, count uint16) (*TradeResp, error)

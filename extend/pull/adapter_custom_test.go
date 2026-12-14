@@ -36,7 +36,7 @@ func TestRegisteredMarketPull(t *testing.T) {
 	}
 	client := &customClient{}
 	pool := &adapterPool{c: client}
-	for _, mode := range []string{"disabled", "discover", "explicit", "missing schedule"} {
+	for _, mode := range []string{"disabled", "discover", "explicit", "missing schedule", "bounded"} {
 		t.Run(mode, func(t *testing.T) {
 			store, err := sqlite.NewPull(t.TempDir(), 3)
 			if err != nil {
@@ -47,11 +47,15 @@ func TestRegisteredMarketPull(t *testing.T) {
 				Store: store, Pool: pool, ExPool: pool, StartAt: "20260101",
 				ListCodes: func(context.Context) ([]model.Code, error) { return nil, nil },
 			}
-			if mode == "discover" || mode == "explicit" {
+			if mode == "discover" || mode == "explicit" || mode == "bounded" {
 				cfg.Schedules = map[protocol.MarketID]Schedule{id: {TimeZone: "UTC", CloseTime: "15:00"}}
 			}
-			if mode == "explicit" || mode == "missing schedule" {
+			if mode == "explicit" || mode == "missing schedule" || mode == "bounded" {
 				cfg.Codes = []string{"testex/stock.Aa12"}
+			}
+			if mode == "bounded" {
+				// MarketDef 不提供区间协议，只能走普通分页。
+				cfg.EndAt = "20260105"
 			}
 			s, err := New(cfg)
 			if mode == "missing schedule" {
@@ -87,7 +91,8 @@ func TestRegisteredMarketPull(t *testing.T) {
 			}
 			code := model.Code{Market: id, Code: "Aa12"}
 			days, err := s.QueryDay(code, "", "")
-			if err != nil || len(days) != 1 || days[0].Volume != 12345 {
+			if err != nil || (mode == "bounded" && len(days) != 0) ||
+				(mode != "bounded" && (len(days) != 1 || days[0].Volume != 12345)) {
 				t.Fatal(days, err)
 			}
 			minutes, err := s.QueryMinute(code, "", "")
