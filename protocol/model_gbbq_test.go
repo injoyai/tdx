@@ -1,9 +1,73 @@
 package protocol
 
 import (
+	"math"
 	"testing"
 	"time"
 )
+
+func TestXRXDEventPrecision(t *testing.T) {
+	// 报文为 float32，业务事件保留可往返的十进制精度。外部提供的
+	// float64 事件不应被强制转成 float32。
+	g := Gbbq{Category: 1, C1: float64(float32(280.2423)), C2: 12.345678901,
+		C3: float64(float32(1.2345)), C4: float64(float32(0.33))}
+	want := XRXD{Fenhong: 280.2423, Peigujia: 12.345678901, Songzhuangu: 1.2345, Peigu: 0.33}
+	if got := *g.XRXD(); got != want {
+		t.Errorf("除权事件 %+v，期望 %+v", got, want)
+	}
+	// 同一组历史事件，加入 2026 年 6 月的现金分红，跨越前后复权的分价边界。
+	g.Time = fixDate(20260626)
+	g.C2, g.C3, g.C4 = 0, 0, 0
+	xs := append(buildXRXDs(ev600519), g.XRXD())
+	ks := append(buildKlines(kl600519), &Kline{Time: fixDate(20260629), Open: 1169, Low: 1151.01})
+	fs := xs.Pre(ks).Factors()
+	q, h := ApplyQFQ(ks, fs), ApplyHFQ(ks, fs)
+	if first, last := q[0], h[len(h)-1]; first.Open != -313.04 || last.Open != 7614.93 || last.Low != 7522.89 {
+		t.Errorf("前复权开盘 %v，后复权开盘及最低 %v %v", first.Open, last.Open, last.Low)
+	}
+}
+
+func TestFactorHalfCent(t *testing.T) {
+	f := Factor{QFQMul: 0.5, HFQMul: 1, HFQAdd: 0.005}
+	for _, sign := range []float64{1, -1} {
+		for _, tc := range []struct{ raw, want float64 }{
+			{math.Nextafter(10.03, 0), 5.01},
+			{10.03, 5.02},
+			{math.Nextafter(10.03, 11), 5.02},
+		} {
+			if got := f.QFQPrice(sign * tc.raw); got != sign*tc.want {
+				t.Errorf("QFQPrice(%v) = %v，期望 %v", sign*tc.raw, got, sign*tc.want)
+			}
+		}
+	}
+	if got := f.HFQPrice(1); got != 1.01 {
+		t.Errorf("HFQPrice(1) = %v，期望 1.01", got)
+	}
+	fs := factorByDate(buildXRXDs(ev000651).Pre(buildKlines(kl000651)).Factors())
+	if got := fs[20100713].QFQPrice(13.17); got != -18.55 {
+		t.Errorf("前复权 -18.545 得到 %v，期望 -18.55", got)
+	}
+	if got := fs[20030627].HFQPrice(8.28); got != 32.04 {
+		t.Errorf("后复权 32.035 得到 %v，期望 32.04", got)
+	}
+}
+
+func TestFactorRepeatingMultiplier(t *testing.T) {
+	// (10.18 - 0.001) / 1.08 = 9.425，乘数 25/27 不能用有限小数表示。
+	ks := Klines{gbbqTestDay(20260105, 15, 10.18), gbbqTestDay(20260106, 15, 10)}
+	xs := XRXDs{{Time: ks[1].Time, Fenhong: 0.01, Songzhuangu: 0.8}}
+	f := *xs.Pre(ks).Factors()[0]
+	if got := f.QFQPrice(10.18); got != 9.43 {
+		t.Errorf("循环小数乘数得到 %v，期望 9.43", got)
+	}
+	if got := f.QFQPrice(math.Nextafter(10.18, 0)); got != 9.42 {
+		t.Errorf("半分以下得到 %v，期望 9.42", got)
+	}
+	f.QFQMul, f.QFQAdd = 0.5, 0
+	if got := f.QFQPrice(10.03); got != 5.02 {
+		t.Errorf("修改系数后得到 %v，期望 5.02", got)
+	}
+}
 
 func TestXRXDFQ(t *testing.T) {
 	p := 10.0             //10元
@@ -191,7 +255,7 @@ func TestFactorsHFQAffine(t *testing.T) {
 	}
 	a0, b0 := fs[0].QFQMul, fs[0].QFQAdd
 	for _, f := range fs {
-		want := roundHalfUpYuan((f.QFQMul*f.Last + f.QFQAdd - b0) / a0)
+		want := math.Round((f.QFQMul*f.Last+f.QFQAdd-b0)/a0*100) / 100
 		got := f.HFQPrice(f.Last)
 		if got != want {
 			t.Errorf("%s HFQ 不一致: got %v want %v", f.Time.Format(time.DateOnly), got, want)

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -157,15 +159,24 @@ func (g *Gbbq) Equity() *Equity {
 	}
 }
 
+// eventDecimal 将报文的 float32 还原为可往返的最短十进制值。
+// 调用方提供的更高精度事件不降为 float32。
+func eventDecimal(v float64) float64 {
+	if v == 0 || float64(float32(v)) != v {
+		return v
+	}
+	d, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'g', -1, 32), 64)
+	return d
+}
+
 func (g *Gbbq) XRXD() *XRXD {
-	base := 100. //保留2位小数
 	return &XRXD{
 		Code:        g.Code,
 		Time:        g.Time,
-		Fenhong:     math.Round(g.C1*base) / base,
-		Peigujia:    math.Round(g.C2*base) / base,
-		Songzhuangu: math.Round(g.C3*base) / base,
-		Peigu:       math.Round(g.C4*base) / base,
+		Fenhong:     eventDecimal(g.C1),
+		Peigujia:    eventDecimal(g.C2),
+		Songzhuangu: eventDecimal(g.C3),
+		Peigu:       eventDecimal(g.C4),
 	}
 }
 
@@ -215,13 +226,26 @@ func (x *XRXD) Pre(p float64) float64 {
 //	c = (分红 − 配股*配股价) / 10  每股净现金流出(分红减配股注入)
 //
 // 标准除权参考价(减法口径)与 XRXD.Pre 等价: P_adj = (P − c) / m。
-func (x *XRXD) mc() (m, c float64) {
-	m = (10 + x.Songzhuangu + x.Peigu) / 10
-	c = (x.Fenhong - x.Peigu*x.Peigujia) / 10
-	if m == 0 {
-		m = 1
+func (x *XRXD) mc() (m, c *big.Rat) {
+	fh, price := decimalRat(x.Fenhong), decimalRat(x.Peigujia)
+	song, rights := decimalRat(x.Songzhuangu), decimalRat(x.Peigu)
+	if fh == nil || price == nil || song == nil || rights == nil {
+		return nil, nil
 	}
+	ten := big.NewRat(10, 1)
+	m = new(big.Rat).Add(ten, song)
+	m.Add(m, rights).Quo(m, ten)
+	if m.Sign() == 0 {
+		m.SetInt64(1)
+	}
+	c = new(big.Rat).Mul(price, rights)
+	c.Sub(fh, c).Quo(c, ten)
 	return
+}
+
+func decimalRat(v float64) *big.Rat {
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', -1, 64))
+	return r
 }
 
 type XRXDs []*XRXD
@@ -304,59 +328,75 @@ func (ks PreKlines) Factors() []*Factor {
 	// 若把未来分红也施加进去, 会让最新日 B != 0, 整条历史被平移一个未发生的分红额。
 	// 实例: 600887 gbbq 含 20260605 派9元(今日之后), 旧逻辑使全历史前复权偏低 0.90 元,
 	// 与通达信/同花顺(均在除权日才生效)不符。
-	type ev struct {
-		t    time.Time
-		m, c float64
+	type event struct {
+		day  time.Time
+		m, c *big.Rat
 	}
-	var src XRXDs
-	if len(ks) > 0 {
-		src = ks[0].events
-	}
-	latest := tradeDay(ks[len(ks)-1].Time) // 最新交易日
-	evs := make([]ev, 0, len(src))
-	for _, x := range src {
-		if tradeDay(x.Time).After(latest) {
-			continue // 未来 ex-day(已公告未生效), 不施加
+	first, last := tradeDay(ks[0].Time), tradeDay(ks[len(ks)-1].Time)
+	var events []event
+	for _, x := range ks[0].events {
+		day := tradeDay(x.Time)
+		if day.After(first) && !day.After(last) {
+			m, c := x.mc()
+			events = append(events, event{day, m, c})
 		}
-		m, c := x.mc()
-		evs = append(evs, ev{t: tradeDay(x.Time), m: m, c: c})
 	}
 
+	// 只在跨越事件时合成精确系数。同一阶段的所有交易日共用转换结果。
+	// 后复权从最早日正向复合逆变换，避免用已转成 float64 的前复权偏移相减。
 	ls := make([]*Factor, len(ks))
-
-	// QFQ: 自今向过去, 写入每个交易日系数前, 复合所有 exday 严格晚于该交易日的未施加事件。
-	a, b := 1.0, 0.0
-	ei := len(evs) - 1
-	for i := len(ks) - 1; i >= 0; i-- {
-		k := ks[i]
-		for ei >= 0 && evs[ei].t.After(tradeDay(k.Time)) { // ex-day 严格晚于当前交易日
-			m, c := evs[ei].m, evs[ei].c
-			a = a / m
-			b = b - a*c
-			ei--
+	identity := &adjustment{a: big.NewRat(1, 1), b: new(big.Rat), mul: 1}
+	h, j := identity, 0
+	for i, k := range ks {
+		day := tradeDay(k.Time)
+		for j < len(events) && !events[j].day.After(day) {
+			h = h.compose(events[j].m, events[j].c, true)
+			j++
 		}
-		ls[i] = &Factor{
-			Time:   k.Time,
-			Last:   k.Last,
-			QFQMul: a,
-			QFQAdd: b,
-		}
+		ls[i] = &Factor{Time: k.Time, Last: k.Last, HFQMul: h.mul, HFQAdd: h.add, hfq: h}
 	}
 
-	// HFQ: 由最早交易日的 QFQ 系数 (a0,b0) 锚定。 hfq = (a/a0)*raw + (b-b0)/a0。
-	a0, b0 := ls[0].QFQMul, ls[0].QFQAdd
-	for _, f := range ls {
-		if a0 != 0 {
-			f.HFQMul = f.QFQMul / a0
-			f.HFQAdd = (f.QFQAdd - b0) / a0
-		} else {
-			f.HFQMul, f.HFQAdd = 1, 0
+	q := identity
+	j = len(events) - 1
+	for i := len(ls) - 1; i >= 0; i-- {
+		day := tradeDay(ls[i].Time)
+		for j >= 0 && events[j].day.After(day) {
+			q = q.compose(events[j].m, events[j].c, false)
+			j--
 		}
+		ls[i].QFQMul, ls[i].QFQAdd, ls[i].qfq = q.mul, q.add, q
 	}
-
 	return ls
 }
 
+// 同一复权阶段共享只读系数。保留分数可避免 25/27 这样的乘数
+// 转成有限小数后，把恰好半分的结果变成略低于半分。
+type adjustment struct {
+	a, b     *big.Rat
+	mul, add float64
+}
+
+func (f *adjustment) compose(m, c *big.Rat, inverse bool) *adjustment {
+	if f.a == nil || m == nil {
+		return &adjustment{mul: math.NaN(), add: math.NaN()}
+	}
+	a, b := new(big.Rat), new(big.Rat)
+	if inverse {
+		// 后复权复合 x*m+c。
+		a.Mul(f.a, m)
+		b.Mul(f.a, c).Add(f.b, b)
+	} else {
+		// 前复权复合 (x-c)/m。
+		a.Quo(f.a, m)
+		b.Mul(a, c).Sub(f.b, b)
+	}
+	mul, _ := a.Float64()
+	add, _ := b.Float64()
+	return &adjustment{a, b, mul, add}
+}
+
+// Factor 表示一个交易日的复权系数。由 Factors 生成时还保留精确系数，
+// 仅用公开字段构造或反序列化时按所提供的十进制系数计算。
 type Factor struct {
 	Time time.Time //日期
 	Last float64   // 昨收价，元；不是整数厘
@@ -366,23 +406,38 @@ type Factor struct {
 	QFQAdd float64 //前复权加法偏移 B(单位:元)
 	HFQMul float64 //后复权乘法因子
 	HFQAdd float64 //后复权加法偏移(单位:元)
+
+	qfq, hfq *adjustment
 }
 
 // QFQPrice 计算前复权价；raw 与返回值均为元，结果四舍五入到分。
 func (f *Factor) QFQPrice(raw float64) float64 {
-	return roundHalfUpYuan(f.QFQMul*raw + f.QFQAdd)
+	return f.qfq.price(raw, f.QFQMul, f.QFQAdd)
 }
 
 // HFQPrice 计算后复权价；raw 与返回值均为元，结果四舍五入到分。
 func (f *Factor) HFQPrice(raw float64) float64 {
-	return roundHalfUpYuan(f.HFQMul*raw + f.HFQAdd)
+	return f.hfq.price(raw, f.HFQMul, f.HFQAdd)
 }
 
-// roundHalfUpYuan 将元值四舍五入（逢五进一）到分，返回单位仍为元。
-// 通达信用四舍五入, 非银行家舍入; math.Round 对 .5 远离零取整, 正好是逢五进一。
-func roundHalfUpYuan(yuan float64) float64 {
-	cents := math.Round(yuan * 100)
-	return cents / 100
+// 远离半分时直接取整。半分附近按原价和因子的十进制值重算，
+// 误差界只选择计算路径，不对价格加偏移，避免把略低于半分的值抬高。
+func (f *adjustment) price(raw, mul, add float64) float64 {
+	cents := math.FMA(raw, mul, add) * 100
+	rounded := math.Round(cents)
+	// 包括三个输入的表示误差、融合乘加及换算成分的舍入误差。
+	bound := (math.Abs(raw*mul) + math.Abs(add)) * 100 * 0x1p-50
+	if 0.5-math.Abs(cents-rounded) <= bound {
+		v := decimalRat(raw)
+		if f != nil && f.mul == mul && f.add == add {
+			v.Mul(v, f.a).Add(v, f.b)
+		} else {
+			v.Mul(v, decimalRat(mul)).Add(v, decimalRat(add))
+		}
+		price, _ := strconv.ParseFloat(v.FloatString(2), 64)
+		return price
+	}
+	return rounded / 100
 }
 
 // tradeDay 返回 t 在东八区标准行情下的交易日零点，仅用于按交易日比较，不修改输入时间。

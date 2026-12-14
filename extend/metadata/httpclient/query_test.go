@@ -8,7 +8,7 @@ import (
 )
 
 func TestGbbqHTTPEffectiveDay(t *testing.T) {
-	day := time.Date(2026, 10, 12, 0, 0, 0, 0, time.Local)
+	day := time.Date(2026, 10, 12, 0, 0, 0, 0, protocol.Location())
 	old := &protocol.Gbbq{Code: "sz.000001", Time: day.Add(-9 * time.Hour), Category: 5, C3: 100, C4: 200}
 	current := &protocol.Gbbq{Code: "sz.000001", Time: day.Add(15 * time.Hour), Category: 5, C3: 300, C4: 400}
 	g := fetchTestGbbq(t, []*protocol.Gbbq{old, current})
@@ -17,6 +17,7 @@ func TestGbbqHTTPEffectiveDay(t *testing.T) {
 		want int64
 	}{
 		{day.Add(-time.Minute), 100}, {day, 300}, {day.Add(9*time.Hour + 30*time.Minute), 300}, {current.Time, 300},
+		{day.Add(-time.Minute).UTC(), 100}, {day.UTC(), 300},
 	} {
 		if got := g.GetEquity("sz.000001", tc.at); got == nil || got.Float != tc.want {
 			t.Fatalf("equity at %s = %+v, want %d", tc.at, got, tc.want)
