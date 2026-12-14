@@ -23,8 +23,9 @@ func TestMarketUpdateTime(t *testing.T) {
 	}{
 		{protocol.MarketSZ, "2026-01-15T00:00:00Z", "2026-01-15T07:35:00Z"},
 		{protocol.MarketCFF, "2026-01-15T00:00:00Z", "2026-01-15T07:35:00Z"},
-		{protocol.MarketHK, "2026-01-15T00:00:00Z", "2026-01-15T08:15:00Z"},
-		{protocol.MarketHKIndex, "2026-01-15T00:00:00Z", "2026-01-15T08:15:00Z"},
+		{protocol.MarketHK, "2026-01-15T00:00:00Z", "2026-01-15T08:30:00Z"},
+		{protocol.MarketHKFund, "2026-01-15T00:00:00Z", "2026-01-15T08:30:00Z"},
+		{protocol.MarketHKIndex, "2026-01-15T00:00:00Z", "2026-01-15T08:30:00Z"},
 		{protocol.MarketUS, "2026-01-16T00:00:00Z", "2026-01-16T01:05:00Z"},
 		{protocol.MarketUS, "2026-07-16T00:00:00Z", "2026-07-16T00:05:00Z"},
 		{protocol.MarketUS, "2026-03-08T12:00:00Z", "2026-03-09T00:05:00Z"},
@@ -55,8 +56,9 @@ func TestUpdateMarketsAfterClose(t *testing.T) {
 	}{
 		{"2026-01-15T15:34:59+08:00", [3]int{0, 0, 0}},
 		{"2026-01-15T15:35:00+08:00", [3]int{1, 0, 0}},
-		{"2026-01-15T16:14:59+08:00", [3]int{1, 0, 0}},
-		{"2026-01-15T16:15:00+08:00", [3]int{1, 1, 0}},
+		{"2026-01-15T16:15:00+08:00", [3]int{1, 0, 0}},
+		{"2026-01-15T16:29:59+08:00", [3]int{1, 0, 0}},
+		{"2026-01-15T16:30:00+08:00", [3]int{1, 1, 0}},
 		{"2026-01-15T20:04:59-05:00", [3]int{1, 1, 0}},
 		{"2026-01-15T20:05:00-05:00", [3]int{1, 1, 1}},
 		{"2026-01-15T20:10:00-05:00", [3]int{1, 1, 1}},
@@ -76,6 +78,16 @@ func TestUpdateMarketsAfterClose(t *testing.T) {
 				t.Fatal("period calls differ", u.Name())
 			}
 		}
+	}
+}
+
+func TestHKScheduleOverride(t *testing.T) {
+	s := testService(t)
+	custom := Schedule{TimeZone: "Asia/Hong_Kong", CloseTime: "16:10"}
+	s.cfg.Schedules = map[protocol.MarketID]Schedule{protocol.MarketHKFund: custom}
+	got, err := s.schedule(&scheduledTestUnit{market: protocol.MarketHKFund})
+	if err != nil || got != custom {
+		t.Fatalf("explicit schedule = %+v, err = %v", got, err)
 	}
 }
 
@@ -179,7 +191,7 @@ func TestUpdateFailedMarketRetriesIndependently(t *testing.T) {
 	cn := &scheduledTestUnit{market: protocol.MarketSZ, updateTestUnit: updateTestUnit{failDay: true, err: want}}
 	hk := &scheduledTestUnit{market: protocol.MarketHK}
 	s.units = []Unit{cn, hk}
-	now, _ := time.Parse(time.RFC3339, "2026-01-15T16:15:00+08:00")
+	now, _ := time.Parse(time.RFC3339, "2026-01-15T16:30:00+08:00")
 	if err := s.update(now, false); !errors.Is(err, want) {
 		t.Fatal(err)
 	}

@@ -273,7 +273,7 @@ func (s *Service) loadCodes() ([]model.Code, error) {
 // ExPool 返回扩展行情(7727)连接池；未配置返回 nil。
 func (s *Service) ExPool() tdx.ClientPool { return s.cfg.ExPool }
 
-// Update 执行一次拉取：市场当地收盘后延迟 5 分钟，每个市场每天成功一次。
+// Update 按各市场的调度窗口执行一次拉取，每个市场每天成功一次。
 // must=true 可提前拉取，仍保留市场级去重；提前拉取不会阻止收盘后的更新。
 func (s *Service) Update(must ...bool) error { return s.UpdateContext(context.Background(), must...) }
 

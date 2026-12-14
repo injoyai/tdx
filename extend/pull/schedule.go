@@ -42,7 +42,12 @@ func defaultSchedule(market protocol.MarketID) (Schedule, error) {
 	if info.TimeZone == "" {
 		return Schedule{}, fmt.Errorf("pull: 市场 %s 需要显式配置 Schedule", market)
 	}
-	return Schedule{TimeZone: info.TimeZone, CloseTime: info.CloseTime, Delay: 5 * time.Minute}, nil
+	delay := 5 * time.Minute
+	if info.Prefix == "hk" {
+		// 港股收盘后日线和末根分钟线仍会更新，延后默认拉取窗口。
+		delay = 20 * time.Minute
+	}
+	return Schedule{TimeZone: info.TimeZone, CloseTime: info.CloseTime, Delay: delay}, nil
 }
 
 func (s *Service) schedule(u Unit) (Schedule, error) {

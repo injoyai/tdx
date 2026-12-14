@@ -269,7 +269,7 @@ func TestConvertibleBondUnits(t *testing.T) {
 				t.Fatal(code, category, r, err)
 			}
 			want := int64(100000)
-			if protocol.IsIntraday(category) {
+			if category == protocol.TypeKlineDay || category == protocol.TypeKlineDay2 || protocol.IsIntraday(category) {
 				want = 1000
 			}
 			row := r.List[0]
@@ -289,6 +289,37 @@ func TestConvertibleBondUnits(t *testing.T) {
 			if err != nil || r.Count != 1 || r.List[0].Price == nil || *r.List[0].Price != 1 || r.List[0].Volume != 20 {
 				t.Fatal(code, r, err)
 			}
+		}
+	}
+}
+
+func TestConvertibleBondDayKeepsTenBondLots(t *testing.T) {
+	// 兴业转债 2022-09-20 的类型 4 响应。89,031 手有 10 张余量，不能按百张截断。
+	data, err := hex.DecodeString("0100f88b3401a4990d788401fc0380e3ad47ef62b74c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := marketTestClient(t, func(_, b []byte) []byte {
+		if b[8] != protocol.TypeKlineDay2 {
+			t.Errorf("bond day category = %d, want 4", b[8])
+		}
+		return data
+	}, nil)
+	for _, category := range []uint8{protocol.TypeKlineDay, protocol.TypeKlineDay2} {
+		r, err := c.GetKline(category, "sh/bond.113052", 0, 1)
+		if err != nil || r.Category != protocol.TypeKlineDay2 || r.Count != 1 {
+			t.Fatal(r, err)
+		}
+		k := r.List[0]
+		if k.Time != "2022-09-20" || k.Volume != 890310 || k.Close != 108.076 || k.Amount == nil || *k.Amount != 96147320 {
+			t.Fatal(k)
+		}
+		raw, err := r.StandardResponse()
+		if err != nil || raw.List[0].Volume != 89031 || raw.List[0].WireVolume() != 89031 {
+			t.Fatal(raw, err)
+		}
+		if ks, err := r.Klines(); err == nil || ks != nil || r.List[0].Volume != 890310 {
+			t.Fatal("lossy conversion", ks, err)
 		}
 	}
 }

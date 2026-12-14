@@ -27,7 +27,7 @@ func TestRulesBoundary(t *testing.T) {
 		{"sh.000001", SecurityIndex, ProtocolStandard, 100, 0, 100, false, 1, TradeNeutral, true, true, true},
 		{"sh.510300", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
 		{"sz.159915", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
-		{"sh.110075", SecurityBond, ProtocolStandard, 1000, 10, 1000, false, 10, TradeNeutral, true, true, true},
+		{"sh.110075", SecurityBond, ProtocolStandard, 10, 10, 1000, false, 10, TradeNeutral, true, true, true},
 		{"sh.880001", SecurityBlock, ProtocolStandard, 1, 1, 1, false, 1, TradeNeutral, true, true, true},
 		{"hk/stock.00700", SecurityStock, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
 		{"hk/fund.00823", SecurityFund, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},

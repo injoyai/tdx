@@ -111,9 +111,9 @@ go test ./...
 
 ### T6　交易时段、竞价和分笔补线分别声明
 
-**入口**：`protocol/model_history_minute.go`、`protocol/model_kline.go: FixKlineTime`、`protocol/market/auction.go`、`query.go: GetKlineMinuteUntil`、`extend/pull/adapter_standard.go` 与 `adapter_fallback.go`。
+**入口**：`protocol/model_history_minute.go`、`protocol/market/standard.go`、`query.go` 的 `fixKlineTimes`、`protocol/market/auction.go`、`query.go: GetKlineMinuteUntil`、`extend/pull/adapter_standard.go` 与 `adapter_fallback.go`。
 
-**改法**：区分三种时间用途。调度使用 `MarketInfo.TimeZone / CloseTime`；报文带时间时保留其来源语义；只有需要从序号推导分钟钟面的布局才使用交易时段规则。让已解析的市场规则随请求到达需要它的解码位置。沪深时段仍可共用一份定义。分别表达“支持拆竞价”和“允许用分笔补分钟”，补线使用对应品种的分笔数量、金额规则。标准日内 K 线按报文时分合页，确认当日错标后才由调用方显式修正。
+**改法**：区分三种时间用途。调度使用 `MarketInfo.TimeZone / CloseTime`；报文带时间时保留其来源语义；只有需要从序号推导分钟钟面的布局才使用交易时段规则。让已解析的市场规则随请求到达需要它的解码位置。沪深时段仍可共用一份定义。分别表达“支持拆竞价”和“允许用分笔补分钟”，补线使用对应品种的分笔数量、金额规则。标准日内 K 线按报文时分合页去重。沪深北共用午休修正规则，根据同日相邻记录校正上午末根的时间。
 
 **验收**：沪深 09:30 竞价和收盘样例与原契约一致。11:30 与 13:00 分在两页时，两根 K 线及各自的成交额均应保留。使用一份无午休的模拟时段，第 121 条按连续交易时钟生成；报文本身已有时间的扩展行情保持来源时间。只开启竞价能力时，pull 不应发起分笔补线请求。未启用拆分时按市场查询返回普通分钟线。启用了拆分但不符合时段要求时明确报错，普通分钟入口仍可用。
 

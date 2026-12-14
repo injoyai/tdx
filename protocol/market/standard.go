@@ -1,5 +1,7 @@
 package market
 
+import "time"
+
 // SecurityKind describes a security within its market.
 type SecurityKind string
 
@@ -18,6 +20,38 @@ func StandardRules() InstrumentRules { return standardSecurityInfo(SecurityOther
 
 // StandardRulesFor returns the standard defaults for the specified security kind.
 func StandardRulesFor(kind SecurityKind) InstrumentRules { return standardSecurityInfo(kind) }
+
+func (products productRules) domesticRules(i Instrument, exchange Exchange) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, exchange); err != nil {
+		return InstrumentRules{}, err
+	}
+	rules, ok := products.lookup(i)
+	if !ok {
+		rules = StandardRules()
+	}
+	rules.fixLunch = true
+	return rules, nil
+}
+
+// KlineTimeFix 返回合页后用于相邻三根 K 线的时间修正函数，nil 表示保留报文时间。
+// 输入须按报文时间升序去重。仅在前后两根恰好跨过午休时，才能确认上午末根错标。
+func (m InstrumentRules) KlineTimeFix(category uint8) func(prev, current, next time.Time) time.Time {
+	step := time.Duration(intradayMinutes(category)) * time.Minute
+	if !m.fixLunch || m.Protocol != ProtocolStandard || step == 0 {
+		return nil
+	}
+	session := DomesticSession
+	return func(prev, current, next time.Time) time.Time {
+		if current.Hour()*60+current.Minute() != session.LunchEnd || current.Second() != 0 || current.Nanosecond() != 0 {
+			return current
+		}
+		closeAM := current.Add(-time.Duration(session.LunchEnd-session.LunchStart) * time.Minute)
+		if prev.Equal(closeAM.Add(-step)) && next.Equal(current.Add(step)) {
+			return closeAM
+		}
+		return current
+	}
+}
 
 func fundRules() InstrumentRules {
 	rules := standardSecurityInfo(SecurityFund)
@@ -62,8 +96,10 @@ func standardSecurityInfo(kind SecurityKind) InstrumentRules {
 		info.Day.VolumeScale, info.Minute.VolumeScale, info.LongVolumeScale = 1, 1, 1
 	case SecurityBond:
 		info.setTickVolume(BondsPerLot)
+		// 类型 4 保留十张一手，类型 9 和周月季年线只提供千张粒度。
+		info.Day = KlineInfo{TypeKlineDay2, BondsPerLot}
 		info.Minute.VolumeScale = BondsPerLot
-		info.Day.VolumeScale, info.LongVolumeScale = 100*BondsPerLot, 100*BondsPerLot
+		info.LongVolumeScale = 100 * BondsPerLot
 		info.StandardMinuteVolumeDivisor = 1
 		info.TimeShare.PriceDivisor, info.Trade.PriceDivisor = 100, 10
 		info.Quote.UseCodeDecimals = true

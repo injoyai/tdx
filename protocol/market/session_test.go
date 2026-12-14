@@ -1,6 +1,9 @@
 package market
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestTradingSessionClock(t *testing.T) {
 	for _, tc := range []struct {
@@ -83,6 +86,64 @@ func TestRouteSessionAndTradeFallback(t *testing.T) {
 		rules, ok := i.Rules()
 		if !ok || rules.MinuteMiddlewares.Has(TradeFallback) != tc.fallback {
 			t.Fatalf("%s fallback: %v (want %v)", tc.code, rules.MinuteMiddlewares.Has(TradeFallback), tc.fallback)
+		}
+	}
+}
+
+func TestKlineTimeFixMarkets(t *testing.T) {
+	for _, code := range []string{
+		"sh.600000", "sh.000300", "sh.510300", "sh.110075", "sh.880001", "sh.900901",
+		"sz.000001", "sz.399001", "sz.159915", "sz.200012", "bj.920001", "bj.899050",
+	} {
+		i, err := ParseInstrument(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, ok := i.Rules()
+		if !ok || rules.KlineTimeFix(TypeKlineMinute) == nil || rules.KlineTimeFix(TypeKlineDay) != nil {
+			t.Fatalf("%s: unexpected time rule", code)
+		}
+	}
+	for _, code := range []string{"csi.000300", "hk/stock.00700", "cff.IF2612", "us.AAPL"} {
+		i, err := ParseInstrument(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, ok := i.Rules()
+		if !ok || rules.KlineTimeFix(rules.Minute.Category) != nil {
+			t.Fatalf("%s: unexpected time rule", code)
+		}
+	}
+	if StandardRulesFor(SecurityStock).KlineTimeFix(TypeKlineMinute) != nil {
+		t.Fatal("standard protocol alone must not enable lunch correction")
+	}
+}
+
+func TestKlineTimeFixNeighbors(t *testing.T) {
+	rules, ok := (Instrument{Exchange: ExchangeBJ, Code: "899050"}).Rules()
+	if !ok {
+		t.Fatal("missing market rules")
+	}
+	start := time.Date(2025, 1, 6, 13, 0, 0, 0, time.FixedZone("UTC+8", 8*3600))
+	end := start.Add(-90 * time.Minute)
+	for category, minutes := range map[uint8]time.Duration{
+		TypeKlineMinute: 1, TypeKlineMinute2: 1, TypeKline5Minute: 5,
+		TypeKline15Minute: 15, TypeKline30Minute: 30, TypeKline60Minute: 60,
+	} {
+		fix := rules.KlineTimeFix(category)
+		step := minutes * time.Minute
+		prev, next := end.Add(-step), start.Add(step)
+		if fix == nil || !fix(prev, start, next).Equal(end) {
+			t.Fatalf("%d min: expected 11:30", minutes)
+		}
+		for _, times := range [][3]time.Time{
+			{end, start, next}, {prev, end, next},
+			{prev.Add(-step), start, next}, {prev, start, next.Add(step)},
+			{prev.AddDate(0, 0, -1), start, next}, {prev, start, next.AddDate(0, 0, 1)},
+		} {
+			if got := fix(times[0], times[1], times[2]); !got.Equal(times[1]) {
+				t.Fatalf("%d min: %v changed to %v", minutes, times, got)
+			}
 		}
 	}
 }

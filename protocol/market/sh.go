@@ -33,13 +33,7 @@ func (sh) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (sh) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeSH); err != nil {
-		return InstrumentRules{}, err
-	}
-	if rules, ok := shProducts.lookup(i); ok {
-		return rules, nil
-	}
-	return StandardRules(), nil
+	return shProducts.domesticRules(i, ExchangeSH)
 }
 
 func init() { registerMarket(sh{}) }

@@ -32,13 +32,7 @@ func (sz) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (sz) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeSZ); err != nil {
-		return InstrumentRules{}, err
-	}
-	if rules, ok := szProducts.lookup(i); ok {
-		return rules, nil
-	}
-	return StandardRules(), nil
+	return szProducts.domesticRules(i, ExchangeSZ)
 }
 
 func init() { registerMarket(sz{}) }

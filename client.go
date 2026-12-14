@@ -21,9 +21,10 @@ type KlineResp struct {
 	Skipped    int `json:",omitempty"` // 单页中跳过的占位数，分页偏移增加 Count + Skipped
 }
 
-// Kline 是统一 K 线记录，Standard/Extended/RangeExtended 按查询来源保留原始字段。
+// Kline 是统一 K 线记录，Standard/Extended/RangeExtended 保留各来源的协议字段。
+// 沪深北日内 K 线合页时，Time 和 Standard.Time 同步应用市场午休修正规则。
 // 港股股票和基金的分钟 K 线数量以百股或百份为最小步长。Volume 为零时仍可能有成交额。
-// 即使 Volume 大于零，成交额除以成交量也可能超出该分钟的高低价范围。
+// 各市场即使 Volume 大于零，成交额除以成交量也可能超出该分钟的高低价范围。
 type Kline struct {
 	Time          string   // 源日期 YYYY-MM-DD，日内周期为 YYYY-MM-DD HH:MM
 	Open          float64  // 开盘价，原币种/报价单位
@@ -671,8 +672,8 @@ func standardKline(k *protocol.Kline) Kline {
 	return Kline{Time: k.Time.Format(protocol.TimeLayout), Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Volume: k.Volume, Amount: &amount, Standard: k}
 }
 
-// Klines 复制标准 K 线并将成交量换算为百股单位，供指标和本地文件编码使用。
-// 成交量无法无损换算为整数百单位时返回错误，不修改原始协议记录。
+// Klines 复制标准 K 线并按每 100 个最小单位换算成交量，供指标和本地文件编码使用。
+// 无法整除时返回错误。保留可转债十张粒度请直接使用 List 中的张数。
 func (r *KlineResp) Klines() (protocol.Klines, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {
 		return nil, errors.New("扩展 K线不能转换为标准协议数据")
@@ -682,8 +683,11 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 		if k.Standard == nil {
 			return nil, errors.New("缺少标准 K线原始数据")
 		}
-		if k.Volume < 0 || k.Volume%protocol.SharesPerLot != 0 {
-			return nil, errors.New("成交量股数不能无损转换为整数手")
+		if k.Volume < 0 {
+			return nil, fmt.Errorf("%s 成交量 %d 不能为负数", k.Time, k.Volume)
+		}
+		if k.Volume%protocol.SharesPerLot != 0 {
+			return nil, fmt.Errorf("%s 成交量 %d 不能被 %d 整除，请直接使用 List 中的成交量", k.Time, k.Volume, protocol.SharesPerLot)
 		}
 		copy := *k.Standard
 		copy.Volume = protocol.FromShares(k.Volume)
@@ -692,7 +696,7 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 	return out, nil
 }
 
-// StandardResponse 保留原始记录及其单位，供复权、指标适配与协议数据处理使用。
+// StandardResponse 返回结果中的标准协议记录及其单位，合页后保留已校正的时间和前收。
 // 指标与本地文件编码需要整数手，使用 Klines。
 func (r *KlineResp) StandardResponse() (*protocol.KlineResp, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {

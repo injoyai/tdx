@@ -81,6 +81,8 @@ func TestStandardKlineBusinessVolume(t *testing.T) {
 		{name: "stock minute keeps remainder", volume: 150, code: "sh.600000", category: TypeKlineMinute, want: 150},
 		{name: "stock day", volume: 150, code: "sh.600000", category: TypeKlineDay, want: 15000},
 		{name: "convertible bond minute", volume: 150, code: "sh.110075", category: TypeKlineMinute, want: 1500},
+		{name: "convertible bond day wire 4", volume: 151, code: "sz.127045", category: TypeKlineDay2, want: 1510},
+		{name: "convertible bond day wire 9", volume: 151, code: "sz.127045", category: TypeKlineDay, want: 151000},
 		{name: "index intraday volume unavailable", volume: 150, code: "sh.000001", category: TypeKlineMinute, want: 0},
 		{name: "block minute keeps remainder", volume: 150, code: "sh.880001", category: TypeKlineMinute, want: 150},
 	}
@@ -263,33 +265,6 @@ func TestMerge241LunchTotals(t *testing.T) {
 			if volume != 10 || amount != 10000 || got[noon].Volume != 2 || got[noon+1].Volume != 3 {
 				t.Fatalf("Merge241(%d): volume=%d amount=%v lunch=%d/%d", n, volume, amount, got[noon].Volume, got[noon+1].Volume)
 			}
-		}
-	}
-}
-
-func TestFixKlineTimeThroughClose(t *testing.T) {
-	now := time.Now().In(Location())
-	start := time.Date(now.Year(), now.Month(), now.Day(), 13, 0, 0, 0, Location())
-	morning := start.Add(-90 * time.Minute)
-	for _, count := range []int{120, 121} {
-		rows := make(Klines, count)
-		for i := range rows {
-			rows[i] = &Kline{Time: start.Add(time.Duration(i) * time.Minute)}
-		}
-		got := FixKlineTime(rows)
-		if !got[0].Time.Equal(morning) || !got[1].Time.Equal(start.Add(time.Minute)) {
-			t.Fatal(count, got[0].Time, got[1].Time)
-		}
-	}
-	for _, rows := range []Klines{
-		{{Time: morning}, {Time: start}},
-		{{Time: start.AddDate(0, 0, -1)}},
-		{{Time: start}, {Time: start.Add(121 * time.Minute)}},
-	} {
-		before := rows[0].Time
-		got := FixKlineTime(rows)
-		if !got[0].Time.Equal(before) || len(got) > 1 && !got[1].Time.After(before) {
-			t.Fatal(got)
 		}
 	}
 }

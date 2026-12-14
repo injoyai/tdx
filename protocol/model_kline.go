@@ -204,20 +204,7 @@ func (kline) Decode(bs []byte, c KlineCache) (*KlineResp, error) {
 		k.Low = float64(open+last+low) / 1000
 		last = last + open + closePrice
 
-		/*
-			发现不同的K线数据处理不一致,测试如下:
-			1分: 需要除以100
-			5分: 需要除以100
-			15分: 需要除以100
-			30分: 需要除以100
-			60分: 需要除以100
-			日: 不需要操作
-			周: 不需要操作
-			月: 不需要操作
-			季: 不需要操作
-			年: 不需要操作
-
-		*/
+		// 原始量的单位随品种和协议周期变化，保留量槽供统一接口无损换算。
 		wire := int64(float32Value(d.uint32()))
 		k.Volume = info.StandardKlineVolume(wire, c.Type, c.Kind)
 		k.wireVolume = wire
@@ -252,37 +239,6 @@ type KlineCache struct {
 	Kind  string           //指数,个股等
 	Code  string           //证券代码,用于区分不同品种的成交量单位
 	Rules *InstrumentRules // 已解析的品种规则；nil 时按代码解析
-}
-
-// FixKlineTime 仅供确认当日午盘错标后显式调用。传入已合页、按时间升序的沪深北分钟线。
-// 末根在当日 13:00 至 15:00 且缺少 11:30 时，原地把 13:00 改为 11:30。
-func FixKlineTime(ks []*Kline) []*Kline {
-	if len(ks) == 0 {
-		return ks
-	}
-	now := time.Now().In(Location())
-	//只有当天下午13~15点之间才会出现的时间问题
-	node1 := time.Date(now.Year(), now.Month(), now.Day(), 13, 0, 0, 0, now.Location())
-	node2 := time.Date(now.Year(), now.Month(), now.Day(), 15, 0, 0, 0, now.Location())
-	if ks[len(ks)-1].Time.Unix() < node1.Unix() || ks[len(ks)-1].Time.Unix() > node2.Unix() {
-		return ks
-	}
-	// 13:01 至 15:00 已有 120 根，午休边界还在这 120 根之前。
-	// 依据实际钟面定位，已有上午收盘记录时不生成重复时间。
-	closeAM := time.Date(now.Year(), now.Month(), now.Day(), 11, 30, 0, 0, now.Location())
-	var boundary *Kline
-	for _, v := range ks {
-		if v.Time.Equal(closeAM) {
-			return ks
-		}
-		if v.Time.Unix() == node1.Unix() {
-			boundary = v
-		}
-	}
-	if boundary != nil {
-		boundary.Time = closeAM
-	}
-	return ks
 }
 
 type Klines []*Kline

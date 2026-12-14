@@ -276,6 +276,77 @@ func completionStandardBar(day uint32, minute uint16, quantity, amount float32) 
 	return b
 }
 
+func TestStandardMinuteLunchCorrection(t *testing.T) {
+	const day = 20250106
+	const date = "2025-01-06 "
+	c := respondingTestClient(t, false, func(_, b []byte) []byte {
+		switch binary.LittleEndian.Uint16(b[12:]) {
+		case 0:
+			return completionStandardBars([]uint32{day, day}, []uint16{780, 781}, false)
+		case 2:
+			// 重叠页中的 13:00 参与原始时间去重，保留新页版本。
+			return completionStandardBars([]uint32{day, day}, []uint16{689, 780}, false)
+		default:
+			return []byte{0, 0}
+		}
+	})
+	check := func(r *KlineResp, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Count != 3 || len(r.List) != 3 {
+			t.Fatalf("unexpected lunch bars: %+v", r)
+		}
+		for j, clock := range []string{"11:29", "11:30", "13:01"} {
+			k := r.List[j]
+			if k.Time != date+clock || k.Standard == nil || protocol.KlineTime(k.Standard.Time, r.Category) != k.Time {
+				t.Fatalf("bar %d: %+v", j, k)
+			}
+		}
+	}
+	const code = "sz.000001"
+	check(c.GetKlineMinuteAll(code))
+	check(c.GetKlineRange(code, "20250106", "20250106"))
+	var raw Kline
+	check(c.GetKlineMinuteUntil(code, func(k Kline) bool {
+		if k.Time == date+"13:00" {
+			raw = k
+		}
+		return k.Time == date+"11:29"
+	}))
+	if raw.Standard == nil || protocol.KlineTime(raw.Standard.Time, protocol.TypeKlineMinute) != raw.Time {
+		t.Fatalf("stop lost original timestamp: %+v", raw)
+	}
+	r, err := c.GetKlineMinuteUntil(code, func(k Kline) bool { return k.Time == date+"13:00" })
+	if err != nil || r.Count != 2 || r.List[0].Time != date+"13:00" {
+		t.Fatalf("stop boundary: %+v %v", r, err)
+	}
+}
+
+func TestStandardMinuteLunchThroughClose(t *testing.T) {
+	const day = 20250106
+	days, minutes := []uint32{day}, []uint16{689}
+	for m := uint16(780); m <= 900; m++ {
+		days, minutes = append(days, day), append(minutes, m)
+	}
+	c := respondingTestClient(t, false, func(_, b []byte) []byte {
+		if binary.LittleEndian.Uint16(b[12:]) != 0 {
+			return []byte{0, 0}
+		}
+		return completionStandardBars(days, minutes, false)
+	})
+	const code = "sh.600000"
+	page, err := c.GetKlineMinute(code, 0, 122)
+	if err != nil || page.List[1].Time != "2025-01-06 13:00" {
+		t.Fatal(page, err)
+	}
+	r, err := c.GetKlineMinuteAll(code)
+	if err != nil || r.Count != 122 || r.List[1].Time != "2025-01-06 11:30" || r.List[121].Time != "2025-01-06 15:00" {
+		t.Fatal(r, err)
+	}
+}
+
 func TestStandardMinuteLunchAcrossPages(t *testing.T) {
 	// 旧解码器只改写运行日的 13:00。两页用不同成交额标记，核对去重后保留的记录。
 	now := time.Now().In(protocol.Location())

@@ -152,6 +152,7 @@ type InstrumentRules struct {
 	LongVolumeScale                       int64
 	MinuteMiddlewares                     MinuteMiddlewares `json:"-"`
 	MinuteRevision                        uint64            `json:"-"` // 路由内的运行时配置版本，仅用于检测并发修改
+	fixLunch                              bool
 	Quote                                 QuoteRule
 	TimeShare, Trade                      TickRule
 
@@ -171,9 +172,12 @@ func (m *InstrumentRules) setTickVolume(scale int64) {
 	m.Trade.VolumeScale = scale
 }
 
-// KlineVolumeScale 返回指定周期的成交量换算倍率。
+// KlineVolumeScale 返回实际报文周期的成交量倍率。请求别名应先通过 Kline 解析。
 func (m InstrumentRules) KlineVolumeScale(category uint8) int64 {
 	switch {
+	case m.Protocol == ProtocolStandard && m.Security == SecurityBond && category == TypeKlineDay:
+		// 直接解码旧类型 9 报文时，仍按千张换算。
+		return m.LongVolumeScale
 	case category == TypeKlineDay || category == TypeKlineDay2:
 		return m.Day.VolumeScale
 	case IsIntraday(category):
@@ -239,7 +243,8 @@ func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind 
 	return volume
 }
 
-// StandardKlineBusinessVolume 将标准协议原始数量槽位按证券和周期规则换算为最小单位。
+// StandardKlineBusinessVolume 按实际报文周期将标准协议原始数量槽位换算为最小单位。
+// category 使用响应的 Category，例如沪深可转债日线请求别名映射后的 TypeKlineDay2。
 //
 // 与 StandardKlineVolume 不同，分钟除数和倍率在一次换算中合并计算，不会先整除而丢失余数。
 // 余数部分不足一个最小单位时按整数截断，其余情况保留全部数量；负量与溢出返回错误。

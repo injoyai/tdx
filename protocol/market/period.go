@@ -6,7 +6,7 @@ const (
 	TypeKline30Minute uint8 = 2  // 30分钟K 线
 	TypeKline60Minute uint8 = 3  // 60分钟K 线
 	TypeKlineHour     uint8 = 3  // 1小时K 线
-	TypeKlineDay2     uint8 = 4  // 日K 线, 发现和Day的区别是这个要除以100,其他未知
+	TypeKlineDay2     uint8 = 4  // 日 K 线，实际请求类型与量纲由品种规则决定
 	TypeKlineWeek     uint8 = 5  // 周K 线
 	TypeKlineMonth    uint8 = 6  // 月K 线
 	TypeKlineMinute   uint8 = 7  // 1分钟
@@ -23,9 +23,21 @@ const (
 
 // IsIntraday 判断 K 线周期是否携带时分。
 func IsIntraday(category uint8) bool {
+	return intradayMinutes(category) != 0
+}
+
+func intradayMinutes(category uint8) int {
 	switch category {
-	case TypeKlineMinute, TypeKlineMinute2, TypeKline5Minute, TypeKline15Minute, TypeKline30Minute, TypeKline60Minute:
-		return true
+	case TypeKlineMinute, TypeKlineMinute2:
+		return 1
+	case TypeKline5Minute:
+		return 5
+	case TypeKline15Minute:
+		return 15
+	case TypeKline30Minute:
+		return 30
+	case TypeKline60Minute:
+		return 60
 	}
-	return false
+	return 0
 }

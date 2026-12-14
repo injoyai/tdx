@@ -216,8 +216,38 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 		boundary = from
 	}
 	out.List = mergeKlinePages(pages, boundary)
+	out.fixKlineTimes()
 	out.Count = len(out.List)
 	return out, nil
+}
+
+// 只用合页、去重和裁剪后留下的相邻记录，避免改写停止边界或覆盖另一页的真实时间。
+func (r *KlineResp) fixKlineTimes() {
+	if len(r.List) < 3 || !protocol.IsIntraday(r.Category) {
+		return
+	}
+	rules, ok := r.Instrument.Rules()
+	if !ok {
+		return
+	}
+	fix := rules.KlineTimeFix(r.Category)
+	if fix == nil {
+		return
+	}
+	for j := 1; j+1 < len(r.List); j++ {
+		bar := &r.List[j]
+		prev, current, next := r.List[j-1].Standard, bar.Standard, r.List[j+1].Standard
+		if prev == nil || current == nil || next == nil {
+			continue
+		}
+		if at := fix(prev.Time, current.Time, next.Time); !at.Equal(current.Time) {
+			// stop 可能保留了原始记录，不能通过共享指针改变回调看到的时间。
+			updated := *current
+			updated.Time = at
+			bar.Standard = &updated
+			bar.Time = protocol.KlineTime(at, r.Category)
+		}
+	}
 }
 
 func compareKlineTime(a, b Kline) int { return strings.Compare(a.Time, b.Time) }
