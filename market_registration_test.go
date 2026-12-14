@@ -373,14 +373,40 @@ func TestApplicationSharedKindKeys(t *testing.T) {
 	const id protocol.MarketID = "mixex"
 	if _, ok := id.Exchange(); !ok {
 		m := &mixedKindMarket{}
-		m.info = protocol.MarketInfo{Prefix: id.String(), Routes: []protocol.RouteInfo{{
-			ID: id, Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
-			Kinds: []protocol.SecurityKind{protocol.SecurityStock, protocol.SecurityIndex},
-		}}}
+		m.info = protocol.MarketInfo{
+			Prefix: id.String(),
+			Routes: []protocol.RouteInfo{{
+				ID: id, Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
+			}},
+			Products: []protocol.ProductInfo{
+				{Exchange: 226, Kind: protocol.SecurityStock},
+				{Exchange: 226, Kind: protocol.SecurityIndex},
+			},
+		}
+		// A shared storage key must round-trip every kind on the route.
+		for _, key := range []protocol.MarketID{"mixex/stock", "mixex/index"} {
+			m.info.Routes[0].ID = key
+			if err := protocol.Register(m); err == nil {
+				t.Fatalf("shared route accepted product key %s", key)
+			}
+			if _, ok := key.Product(); ok {
+				t.Fatalf("failed registration published %s", key)
+			}
+		}
+		m.info.Routes[0].ID = id
 		if err := protocol.Register(m); err != nil {
 			t.Fatal(err)
 		}
-		m.info.Routes[0].Kinds[0] = protocol.SecurityOther
+		m.info.Products[0].Kind = protocol.SecurityOther
+	}
+	var units []string
+	for _, u := range pull.Units() {
+		if u.Name() == id.String() || strings.HasPrefix(u.Name(), id.String()+"/") {
+			units = append(units, u.Name())
+		}
+	}
+	if !slices.Equal(units, []string{id.String()}) {
+		t.Fatalf("shared code list produced pull units %v", units)
 	}
 	for full, short := range map[string]string{"mixex/stock.ABC": "mixex.ABC", "mixex/index.IX": "mixex.IX"} {
 		i, err := protocol.ParseInstrument(short)
@@ -390,6 +416,9 @@ func TestApplicationSharedKindKeys(t *testing.T) {
 		c, err := pull.ParseCode(full)
 		if err != nil || c.Market != id || c.Code != i.Code {
 			t.Fatal(c, err)
+		}
+		if got, err := c.Instrument(); err != nil || got != i {
+			t.Fatalf("%s storage round-trip: %v, %v", full, got, err)
 		}
 	}
 	for _, input := range []string{"mixex/stock.IX", "mixex/index.ABC", "mixex/fund.IX", "mixex/other.ABC"} {

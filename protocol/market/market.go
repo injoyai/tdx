@@ -41,6 +41,7 @@ type MarketInfo struct {
 	TimeZone  string
 	CloseTime string
 	Routes    []RouteInfo
+	Products  []ProductInfo
 
 	// Version identifies the Resolve and Rules contract of an application market.
 	// Change it when either changes stored data or code assignment.
@@ -48,6 +49,41 @@ type MarketInfo struct {
 
 	// Deprecated: retained only for the persistent market fingerprint. Queries always require a market.
 	PreferBareSymbol bool
+}
+
+// ProductInfo registers a prefix/kind key on a wire route. Several products
+// can share its code list and storage. Market.Rules determines the actual kind.
+type ProductInfo struct {
+	Exchange Exchange
+	Kind     SecurityKind
+}
+
+func (p ProductInfo) key(prefix string) ID { return ID(prefix) + "/" + ID(p.Kind) }
+
+// productRules keeps each built-in classifier beside its decoding rules.
+// Order matters for overlapping code ranges. A nil matcher covers a whole route.
+type productRules []struct {
+	exchange Exchange
+	match    func(string) bool
+	rules    InstrumentRules
+}
+
+func (products productRules) info() []ProductInfo {
+	out := make([]ProductInfo, len(products))
+	for n, p := range products {
+		out[n] = ProductInfo{Exchange: p.exchange, Kind: p.rules.Security}
+	}
+	return out
+}
+
+func (products productRules) lookup(i Instrument) (InstrumentRules, bool) {
+	for n := range products {
+		p := &products[n]
+		if p.exchange == i.Exchange && (p.match == nil || p.match(i.Code)) {
+			return p.rules, true
+		}
+	}
+	return InstrumentRules{}, false
 }
 
 // RouteInfo describes one registered wire market and the corresponding storage key.
@@ -60,9 +96,7 @@ type RouteInfo struct {
 	DiscoverBlocks bool
 	// Deprecated: retained only for the persistent market fingerprint. Bare input is rejected.
 	BareSymbols []string
-	// Kinds declares checked query keys ID/kind sharing this wire route and storage key.
-	Kinds    []SecurityKind `json:",omitempty"`
-	Snapshot bool
+	Snapshot    bool
 	// Report selects the archive member and parser for report-backed code lists.
 	// It must be set when CodeSource is CodeListZHBReport.
 	Report *CodeReport
@@ -139,6 +173,7 @@ var (
 	marketMu            sync.RWMutex
 	prefixMarkets       = map[string]*registeredMarket{}
 	marketRoutes        = map[ID]RouteInfo{}
+	productMarkets      = map[ID]ProductInfo{}
 	exchangeRoutes      = map[Exchange]registeredRoute{}
 	markets             []ID
 	instrumentExchanges []Exchange
@@ -172,16 +207,12 @@ func register(m Market, external bool) error {
 	if configured, ok := m.(customMarket); ok {
 		entry.identity = configured.identity()
 	} else if external {
-		// Schedules and query-only kind keys do not change the persisted data.
-		routes := slices.Clone(info.Routes)
-		for n := range routes {
-			routes[n].Kinds = nil
-		}
+		// Schedules and product keys do not change the persisted data.
 		data, _ := json.Marshal(struct {
 			Prefix, Version  string
 			PreferBareSymbol bool
 			Routes           []RouteInfo
-		}{info.Prefix, info.Version, info.PreferBareSymbol, routes})
+		}{info.Prefix, info.Version, info.PreferBareSymbol, info.Routes})
 		entry.identity = string(data)
 	}
 
@@ -191,15 +222,12 @@ func register(m Market, external bool) error {
 		marketRoutes[ID(info.Prefix)].ID != "" || len(info.Routes) == 0 {
 		return fmt.Errorf("无效或重复的市场简称 %q", info.Prefix)
 	}
-	if err := checkMarketNames(info); err != nil {
-		return err
-	}
-	keys, exchanges := map[ID]RouteInfo{}, map[Exchange]bool{}
+	keys, routes := map[ID]RouteInfo{}, map[Exchange]RouteInfo{}
 	for _, route := range info.Routes {
 		if _, exists := marketRoutes[route.ID]; exists || keys[route.ID].ID != "" {
 			return fmt.Errorf("重复定义市场 %s", route.ID)
 		}
-		if _, exists := exchangeRoutes[route.Exchange]; exists || exchanges[route.Exchange] {
+		if _, exists := exchangeRoutes[route.Exchange]; exists || routes[route.Exchange].ID != "" {
 			return fmt.Errorf("重复定义协议市场 %d", route.Exchange)
 		}
 		if len(info.Routes) > 1 && route.ID.String() == info.Prefix {
@@ -230,16 +258,35 @@ func register(m Market, external bool) error {
 			(route.Report == nil || route.Report.Member == "" || route.Report.Parser == "") {
 			return fmt.Errorf("市场 %s 的报表来源缺少成员或解析器", route.ID)
 		}
-		for _, kind := range route.Kinds {
-			id := route.ID + "/" + ID(kind)
-			if !validMarketKey(string(kind)) || marketRoutes[id].ID != "" || keys[id].ID != "" {
-				return fmt.Errorf("无效或重复的品种市场 %s", id)
-			}
-			keys[id] = route
+		keys[route.ID], routes[route.Exchange] = route, route
+	}
+	products := make(map[ID]ProductInfo, len(info.Products))
+	for _, product := range info.Products {
+		id := product.key(info.Prefix)
+		route, ok := routes[product.Exchange]
+		if !ok || !validMarketKey(string(product.Kind)) || product.Kind == SecurityOther {
+			return fmt.Errorf("无效品种市场 %s 或协议编号 %d", id, product.Exchange)
 		}
-		keys[route.ID], exchanges[route.Exchange] = route, true
+		// A dedicated wire route (e.g. hk/index) may also be its own product.
+		if _, duplicate := products[id]; duplicate || marketRoutes[id].ID != "" ||
+			(keys[id].ID != "" && keys[id].ID != route.ID) {
+			return fmt.Errorf("重复定义品种市场 %s", id)
+		}
+		products[id], keys[id] = product, route
+	}
+	// Storage codes are parsed through the route ID. A product-specific ID
+	// would reject the other kinds on a shared route during readback.
+	for _, product := range info.Products {
+		id := routes[product.Exchange].ID
+		if dedicated, ok := products[id]; ok && dedicated.Kind != product.Kind {
+			return fmt.Errorf("多品种共用的路由 %s 不能使用品种键", id)
+		}
+	}
+	if err := checkMarketNames(info, keys); err != nil {
+		return err
 	}
 	prefixMarkets[info.Prefix] = entry
+	maps.Copy(productMarkets, products)
 	maps.Copy(marketRoutes, keys)
 	for _, route := range info.Routes {
 		exchangeRoutes[route.Exchange] = registeredRoute{route, entry}
@@ -272,8 +319,8 @@ func validRouteID(id ID) bool {
 
 func marketNameKey(name string) string { return strings.ToLower(name) }
 
-// checkMarketNames keeps shorthand and raw protocol aliases unambiguous.
-func checkMarketNames(info MarketInfo) error {
+// checkMarketNames checks aliases against both storage routes and product keys.
+func checkMarketNames(info MarketInfo, keys map[ID]RouteInfo) error {
 	for _, ex := range rawExchanges {
 		prefix, name := ex.rawPrefix(), marketNameKey(ex.rawName())
 		if info.Prefix == name || (info.Prefix == prefix && info.Routes[0].Exchange != ex) {
@@ -290,15 +337,12 @@ func checkMarketNames(info MarketInfo) error {
 	}
 	for _, existing := range exchangeRoutes {
 		name := marketNameKey(existing.Name)
-		if info.Prefix == name {
-			return fmt.Errorf("市场简称 %q 已用于协议市场 %d", info.Prefix, existing.Exchange)
+		if info.Prefix == name || keys[ID(name)].ID != "" {
+			return fmt.Errorf("市场键 %q 已用于协议市场 %d", name, existing.Exchange)
 		}
 		for _, route := range info.Routes {
-			if route.ID.String() == name {
-				return fmt.Errorf("市场路由 %q 已用于协议市场 %d", route.ID, existing.Exchange)
-			}
 			alias := marketNameKey(route.Name)
-			if alias != "" && (alias == name || alias == existing.owner.info.Prefix || alias == existing.ID.String()) {
+			if alias != "" && (alias == name || alias == existing.owner.info.Prefix) {
 				return fmt.Errorf("市场名称 %q 已用于协议市场 %d", route.Name, existing.Exchange)
 			}
 		}
@@ -312,9 +356,14 @@ func checkMarketNames(info MarketInfo) error {
 		if alias == "" {
 			continue
 		}
+		if existing, ok := marketRoutes[ID(alias)]; ok {
+			return fmt.Errorf("市场名称 %q 已用于协议市场 %d", route.Name, existing.Exchange)
+		}
+		if other, ok := keys[ID(alias)]; ok && other.Exchange != route.Exchange {
+			return fmt.Errorf("市场名称 %q 与市场键 %s 冲突", route.Name, alias)
+		}
 		for _, other := range info.Routes {
-			if route.Exchange != other.Exchange &&
-				(alias == other.ID.String() || alias == marketNameKey(other.Name)) {
+			if route.Exchange != other.Exchange && alias == marketNameKey(other.Name) {
 				return fmt.Errorf("市场名称 %q 与路由 %s 冲突", route.Name, other.ID)
 			}
 		}
@@ -323,6 +372,7 @@ func checkMarketNames(info MarketInfo) error {
 }
 
 func cloneInfo(info MarketInfo) MarketInfo {
+	info.Products = slices.Clone(info.Products)
 	info.Routes = slices.Clone(info.Routes)
 	for i := range info.Routes {
 		info.Routes[i] = cloneRoute(info.Routes[i])
@@ -336,7 +386,6 @@ func cloneRoute(info RouteInfo) RouteInfo {
 		info.Report = &report
 	}
 	info.BareSymbols = slices.Clone(info.BareSymbols)
-	info.Kinds = slices.Clone(info.Kinds)
 	return info
 }
 
@@ -355,6 +404,21 @@ func (m ID) Identity() string {
 		return route.owner.identity
 	}
 	return ""
+}
+
+// Products returns registered exchange/kind keys independently of storage routes.
+func Products() []ID {
+	marketMu.RLock()
+	defer marketMu.RUnlock()
+	return slices.Sorted(maps.Keys(productMarkets))
+}
+
+// Product looks up the product declared for a complete market key.
+func (m ID) Product() (ProductInfo, bool) {
+	marketMu.RLock()
+	defer marketMu.RUnlock()
+	p, ok := productMarkets[m]
+	return p, ok
 }
 
 // Markets returns the registered configuration and storage keys in lexical order.
@@ -403,7 +467,7 @@ func (m ID) Info() (MarketInfo, bool) {
 }
 
 // Route returns the protocol metadata associated with the wire exchange.
-// 返回值与注册表隔离，报表配置与品种列表均为独立副本。
+// 返回值与注册表隔离，报表配置为独立副本。
 func (e Exchange) Route() (RouteInfo, bool) {
 	route, ok := routeFor(e)
 	if !ok {

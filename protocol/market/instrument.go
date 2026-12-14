@@ -3,7 +3,6 @@ package market
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,14 +32,14 @@ func (i Instrument) CodeKey() string {
 	if !ok {
 		return i.String()
 	}
-	key := route.ID
-	if len(route.Kinds) > 0 {
-		kind := i.Kind()
-		if slices.Contains(route.Kinds, kind) {
-			key += "/" + ID(kind)
+	if len(route.owner.info.Products) > 0 {
+		p := ProductInfo{Exchange: i.Exchange, Kind: i.Kind()}
+		key := p.key(route.owner.info.Prefix)
+		if registered, ok := key.Product(); ok && registered == p {
+			return key.String() + "." + i.Code
 		}
 	}
-	return key.String() + "." + i.Code
+	return route.ID.String() + "." + i.Code
 }
 
 // Market returns the storage key associated with the instrument's wire exchange.
@@ -157,7 +156,7 @@ func (m ID) ParseInstrument(body string) (Instrument, error) {
 	if err != nil {
 		return Instrument{}, err
 	}
-	if m != route.ID && m != route.ID+"/"+ID(i.Kind()) {
+	if p, ok := m.Product(); ok && i.Kind() != p.Kind {
 		return Instrument{}, fmt.Errorf("代码 %q 不属于品种市场 %s", body, m)
 	}
 	return i, nil

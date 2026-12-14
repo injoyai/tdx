@@ -13,7 +13,8 @@ var _ Market = shf{}
 func (shf) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "shf", Name: "上海期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Routes: []RouteInfo{{ID: MarketSHF, Exchange: ExchangeSHF, Name: "上海期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Products: []ProductInfo{{Exchange: ExchangeSHF, Kind: SecurityFuture}},
+		Routes:   []RouteInfo{{ID: MarketSHF, Exchange: ExchangeSHF, Name: "上海期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
 

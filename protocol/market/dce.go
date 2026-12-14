@@ -12,7 +12,8 @@ var _ Market = dce{}
 func (dce) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "dce", Name: "大连期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Routes: []RouteInfo{{ID: MarketDCE, Exchange: ExchangeDCE, Name: "大连期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Products: []ProductInfo{{Exchange: ExchangeDCE, Kind: SecurityFuture}},
+		Routes:   []RouteInfo{{ID: MarketDCE, Exchange: ExchangeDCE, Name: "大连期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
 

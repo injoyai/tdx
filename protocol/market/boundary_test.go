@@ -1,6 +1,9 @@
 package market
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // TestRulesBoundary 固定共享构造函数的各市场公开结果，作为后续注册表改造的对照基线。
 // 样本覆盖同一构造函数的目标市场、同市场其他路由，以及共用构造函数的其他市场。
@@ -102,15 +105,47 @@ func TestRouteReturnsIsolatedReport(t *testing.T) {
 	}
 }
 
-func TestRouteReturnsIsolatedKinds(t *testing.T) {
-	route, ok := ExchangeSH.Route()
-	if !ok || len(route.Kinds) == 0 {
-		t.Fatal("missing SH kinds")
+func TestProductRegistration(t *testing.T) {
+	info, ok := MarketSH.Info()
+	if !ok || len(info.Products) != 5 || len(info.Routes) != 1 {
+		t.Fatalf("SH products or routes: %+v", info)
 	}
-	route.Kinds[0] = SecurityOther
-	again, ok := ExchangeSH.Route()
-	if !ok || again.Kinds[0] != SecurityStock {
-		t.Fatal("route kinds mutated through returned slice")
+	first := info.Products[0]
+	info.Products[0].Kind = SecurityOther
+	again, ok := MarketSH.Info()
+	if !ok || again.Products[0] != first {
+		t.Fatal("product changed through returned slice")
+	}
+	ids := Products()
+	if !slices.IsSorted(ids) || !slices.Equal(ids, slices.Compact(slices.Clone(ids))) {
+		t.Fatalf("unexpected product order or duplicates: %v", ids)
+	}
+	for _, tc := range []struct {
+		id   ID
+		ex   Exchange
+		kind SecurityKind
+		code string
+	}{
+		{"sh/stock", ExchangeSH, SecurityStock, "600000"},
+		{"sh/index", ExchangeSH, SecurityIndex, "000001"},
+		{"sh/fund", ExchangeSH, SecurityFund, "510300"},
+		{"sh/bond", ExchangeSH, SecurityBond, "110075"},
+		{"sh/block", ExchangeSH, SecurityBlock, "880001"},
+		{"sz/stock", ExchangeSZ, SecurityStock, "000001"},
+		{"sz/fund", ExchangeSZ, SecurityFund, "159915"},
+		{"bj/index", ExchangeBJ, SecurityIndex, "899050"},
+		{"hk/stock", ExchangeHK, SecurityStock, "00700"},
+		{"hk/index", ExchangeHI, SecurityIndex, "HSI"},
+		{"hk/fund", ExchangeHKFund, SecurityFund, "02800"},
+	} {
+		p, ok := tc.id.Product()
+		if !ok || p.Exchange != tc.ex || p.Kind != tc.kind || !slices.Contains(ids, tc.id) {
+			t.Fatalf("%s: product %+v, registered %t", tc.id, p, ok)
+		}
+		i, err := tc.id.ParseInstrument(tc.code)
+		if err != nil || i.Exchange != tc.ex || i.CodeKey() != tc.id.String()+"."+tc.code {
+			t.Fatalf("%s: instrument %+v, err %v", tc.id, i, err)
+		}
 	}
 }
 

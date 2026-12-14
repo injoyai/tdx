@@ -12,7 +12,8 @@ type csi struct{}
 func (csi) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "csi", Name: "中证指数", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Routes: []RouteInfo{{ID: MarketCSI, Exchange: ExchangeCSI, Name: "中证指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Products: []ProductInfo{{Exchange: ExchangeCSI, Kind: SecurityIndex}},
+		Routes:   []RouteInfo{{ID: MarketCSI, Exchange: ExchangeCSI, Name: "中证指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
 

@@ -13,7 +13,7 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 - 标准证券列表、`CodeModel.FullCode()`、`model.StandardCode` 和股本事件使用点分隔的查询代码。股本快照以规范查询代码为键。SQLite 内部沪深北股本事件键、行情文件和调度分区保持原样。构造持久化证券时使用 `pull.ParseCode`。
 - `Instrument.CodeKey()` 返回完整市场键形式，例如 `sh/stock.600000`。`QueryCode()` 可用于再次查询，保留已确定的港股路由。`AddPrefix` 仅供主动转换裸数字，返回点分隔代码。独立的交易所参数仍按 `ParseExchange` 解析。
-- 外部市场在单条路由上用 `RouteInfo.Kinds` 声明共用编号的品种。多路由注册须为每个编号提供独立 ID，避免共享简称覆盖首条路由。若需更改已落库的自定义路由 ID，先备份并为新定义准备独立数据集。`BareSymbols` 和 `PreferBareSymbol` 仅保留原有存储指纹，不再启用裸代码。
+- 外部市场需将 `RouteInfo.Kinds` 迁移到 `MarketInfo.Products`，每个品种填写一条 `protocol.ProductInfo{Exchange: 编号, Kind: 品种}`。同一编号只声明一条 `RouteInfo`，可以注册多个品种。品种键由 `Prefix/Kind` 组成。共享路由 ID 不能与任一已声明的品种键相同，路由名称也不能与其他协议编号的品种键重名。注册时会拒绝冲突配置，不会自动修改存储键或迁移文件。多路由注册须为每个编号提供独立 ID，避免共享简称覆盖首条路由。若需更改已落库的自定义路由 ID，先备份并为新定义准备独立数据集。`BareSymbols` 和 `PreferBareSymbol` 仅保留原有存储指纹，不再启用裸代码。
 
 ## 分钟数据与复权修正
 
@@ -388,7 +388,7 @@ HTTP 元数据客户端只提供 New 和 FetchCodes/FetchGbbq，不持有后台�
 
 `lib/zip.Encode` 拒绝源文件与目标文件相同的路径、硬链接或符号链接，检查失败不会截断源文件；压缩写入及关闭错误会返回调用方。
 
-内置 pull 代码复用协议层校验：扩展代码最多 9 字节，美股须含字母，期货合约须同时含字母和数字，期货类指数接受 `qhz.IMCI`。市场 12 的国际指数使用 `wi.A_IXIC` 等原始代码，完整市场键为 `global/index.A_IXIC`。完整市场键须匹配实际市场。沪市 880/881 板块的市场键为 `sh`，证券类别为 `protocol.SecurityBlock`。自定义市场保留自己的代码规则。
+内置 pull 代码复用协议层校验：扩展代码最多 9 字节，美股须含字母，期货合约须同时含字母和数字，期货类指数接受 `qhz.IMCI`。`CodeKey()` 对已注册品种输出完整键，例如 `cff/future.IF2609`、`qhz/index.IMCI`、`csi/index.000300` 和 `wi/index.A_IXIC`。原有简称和路由键仍可查询，国际指数的 `wi.A_IXIC`、`global/index.A_IXIC` 仍使用 `global/index` 存储。沪市 880/881 板块的市场键为 `sh`，证券类别为 `protocol.SecurityBlock`。自定义市场保留自己的代码规则。
 
 边界行为修正：`Merge241(n<=0)` 原样返回；`DoIncomes` 忽略负偏移，起始日期晚于全部数据时返回空。pull 的 `DayToPeriod` / `MinuteToPeriod` / `DayToCalendar` 直接合并原始浮点量价，保留超过三位小数及负价格；不再往返整数厘。美股代码主体统一转大写参与去重和文件定位。旧的小写美股库不会自动重命名，使用前应在停机备份后合并到大写文件名，包含相应 WAL/SHM；不要直接覆盖已有大写库。
 

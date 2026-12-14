@@ -6,6 +6,7 @@ type (
 	Market          = market.Market
 	MarketID        = market.ID
 	RouteInfo       = market.RouteInfo
+	ProductInfo     = market.ProductInfo
 	CodeSource      = market.CodeSource
 	MarketCode      = market.Code
 	KlineAmount     = market.KlineAmount
@@ -111,7 +112,10 @@ func StandardRules(kind SecurityKind) InstrumentRules { return market.StandardRu
 // declares which quantity, amount and other optional fields its market supplies.
 func ExtendedRules(kind SecurityKind) InstrumentRules { return market.ExtendedRules(kind) }
 
-// Markets returns the registered market keys.
+// Products returns registered exchange/kind keys, including shared wire markets.
+func Products() []MarketID { return market.Products() }
+
+// Markets returns configuration and storage keys, one per wire route.
 func Markets() []MarketID { return market.Markets() }
 
 // StandardExchanges returns exchanges supported by the standard protocol.

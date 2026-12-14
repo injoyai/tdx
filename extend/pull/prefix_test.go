@@ -293,6 +293,14 @@ func TestKindKeysShareWireAndStorage(t *testing.T) {
 		{"sh/block.880741", "sh.880741", protocol.ExchangeSH},
 		{"sz/stock.000001", "sz.000001", protocol.ExchangeSZ},
 		{"bj/index.899050", "bj.899050", protocol.ExchangeBJ},
+		{"csi/index.000300", "csi.000300", protocol.ExchangeCSI},
+		{"wi/index.A_IXIC", "wi.A_IXIC", protocol.ExchangeWI},
+		{"qhz/index.IMCI", "qhz.IMCI", protocol.ExchangeQHZ},
+		{"cff/future.IF2609", "cff.IF2609", protocol.ExchangeCFF},
+		{"czc/future.SR2609", "czc.SR2609", protocol.ExchangeCZC},
+		{"shf/future.cu2609", "shf.cu2609", protocol.ExchangeSHF},
+		{"dce/future.A2609", "dce.A2609", protocol.ExchangeDCE},
+		{"gfe/future.LC2609", "gfe.LC2609", protocol.ExchangeGFE},
 	} {
 		key, body, _ := strings.Cut(tc.full, ".")
 		id := protocol.MarketID(key)

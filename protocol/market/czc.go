@@ -12,7 +12,8 @@ var _ Market = czc{}
 func (czc) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "czc", Name: "郑州期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Routes: []RouteInfo{{ID: MarketCZC, Exchange: ExchangeCZC, Name: "郑州期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Products: []ProductInfo{{Exchange: ExchangeCZC, Kind: SecurityFuture}},
+		Routes:   []RouteInfo{{ID: MarketCZC, Exchange: ExchangeCZC, Name: "郑州期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
 

@@ -5,6 +5,13 @@ const (
 	ExchangeSZ Exchange = 0
 )
 
+var szProducts = productRules{
+	{ExchangeSZ, isSZETF, fundRules()},
+	{ExchangeSZ, isSZIndex, standardSecurityInfo(SecurityIndex)},
+	{ExchangeSZ, isSZBond, standardSecurityInfo(SecurityBond)},
+	{ExchangeSZ, isSZStock, standardSecurityInfo(SecurityStock)},
+}
+
 type sz struct{}
 
 var _ Market = sz{}
@@ -12,9 +19,9 @@ var _ Market = sz{}
 func (sz) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "sz", Name: "深圳", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Products: szProducts.info(),
 		Routes: []RouteInfo{{
 			ID: MarketSZ, Exchange: ExchangeSZ, Name: "深圳", Protocol: ProtocolStandard,
-			Kinds:      []SecurityKind{SecurityStock, SecurityIndex, SecurityFund, SecurityBond},
 			CodeSource: CodeListStandard, Session: DomesticSession,
 		}},
 	}
@@ -28,18 +35,10 @@ func (sz) Rules(i Instrument) (InstrumentRules, error) {
 	if err := checkExchange(i.Exchange, ExchangeSZ); err != nil {
 		return InstrumentRules{}, err
 	}
-	kind := SecurityOther
-	switch {
-	case isSZETF(i.Code):
-		kind = SecurityFund
-	case isSZIndex(i.Code):
-		kind = SecurityIndex
-	case isSZBond(i.Code):
-		kind = SecurityBond
-	case isSZStock(i.Code):
-		kind = SecurityStock
+	if rules, ok := szProducts.lookup(i); ok {
+		return rules, nil
 	}
-	return shSzRules(kind), nil
+	return StandardRules(), nil
 }
 
 func init() { registerMarket(sz{}) }

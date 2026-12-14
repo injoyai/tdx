@@ -160,6 +160,43 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 			}
 		})
 	}
+	t.Run("product-first", func(t *testing.T) {
+		alias := newMarket(t, "shadow", "shadow", "CSI/INDEX", 230)
+		if err := Register(alias); err == nil {
+			t.Fatal("accepted a route name shadowing csi/index")
+		}
+		if _, ok := routeFor(230); ok {
+			t.Fatal("rejected alias published a wire route")
+		}
+	})
+	t.Run("product-alias-first", func(t *testing.T) {
+		alias := newMarket(t, "owner", "owner", "DEMO/Stock", 231)
+		if _, ok := routeFor(231); !ok {
+			if err := Register(alias); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m, err := New(Definition{Key: "demo", Exchange: 232, Security: SecurityStock, CodePattern: "[A-Z]+"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Register(m); err == nil {
+			t.Fatal("accepted a product shadowing a route name")
+		}
+		if _, ok := ID("demo/stock").Exchange(); ok {
+			t.Fatal("rejected product published a key")
+		}
+	})
+	t.Run("product-same-definition", func(t *testing.T) {
+		m := newMarket(t, "shared", "shared/first", "SHARED/index", 233)
+		m.info.Routes = append(m.info.Routes, RouteInfo{
+			ID: "shared/second", Exchange: 234, Protocol: ProtocolExtended, CodeSource: CodeListExtended,
+		})
+		m.info.Products = []ProductInfo{{Exchange: 234, Kind: SecurityIndex}}
+		if err := Register(m); err == nil {
+			t.Fatal("accepted a name pointing to another route's product")
+		}
+	})
 	t.Run("same-definition", func(t *testing.T) {
 		for _, id := range []ID{"shared-name", "multi-alias"} {
 			m := newMarket(t, "multi-alias", "multi-alias/default", "Shared-Name", 247)
@@ -213,14 +250,22 @@ func TestKindKeyRegistrationIsAtomic(t *testing.T) {
 	}
 	for _, kinds := range [][]SecurityKind{{"stock", "stock"}, {"bad/key"}, {"STOCK"}, {""}} {
 		info := m.Info()
-		info.Routes[0].Kinds = kinds
+		info.Products = nil
+		for _, kind := range kinds {
+			info.Products = append(info.Products, ProductInfo{Exchange: 224, Kind: kind})
+		}
 		if err := Register(namedMarket{Market: m, info: info}); err == nil {
 			t.Fatalf("registered invalid kinds %v", kinds)
 		}
 	}
 	info := m.Info()
+	info.Products[0].Exchange = 225
+	if err := Register(namedMarket{Market: m, info: info}); err == nil {
+		t.Fatal("accepted product without its own wire route")
+	}
+	info = m.Info()
 	info.Routes[0].ID = "kindtest/base"
-	info.Routes = append(info.Routes, RouteInfo{ID: "kindtest/base/stock", Exchange: 225, Protocol: ProtocolExtended, CodeSource: CodeListExtended})
+	info.Routes = append(info.Routes, RouteInfo{ID: "kindtest/stock", Exchange: 225, Protocol: ProtocolExtended, CodeSource: CodeListExtended})
 	if err := Register(namedMarket{Market: m, info: info}); err == nil {
 		t.Fatal("accepted a route sharing a checked key")
 	}

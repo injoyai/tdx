@@ -19,14 +19,12 @@ func StandardRules() InstrumentRules { return standardSecurityInfo(SecurityOther
 // StandardRulesFor returns the standard defaults for the specified security kind.
 func StandardRulesFor(kind SecurityKind) InstrumentRules { return standardSecurityInfo(kind) }
 
-func shSzRules(kind SecurityKind) InstrumentRules {
-	rules := standardSecurityInfo(kind)
-	if kind == SecurityFund {
-		rules.Quote.UseCodeDecimals = false
-		rules.Quote.PriceDecimals = 3
-		// 沪深 ETF/LOF 分时以厘编码，标准分时解码器统一按分换算。
-		rules.TimeShare.PriceDivisor = 10
-	}
+func fundRules() InstrumentRules {
+	rules := standardSecurityInfo(SecurityFund)
+	rules.Quote.UseCodeDecimals = false
+	rules.Quote.PriceDecimals = 3
+	// 沪深 ETF/LOF 分时以厘编码，标准分时解码器统一按分换算。
+	rules.TimeShare.PriceDivisor = 10
 	return rules
 }
 

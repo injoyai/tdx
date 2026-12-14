@@ -278,9 +278,24 @@ func stockMinutes(c tdx.Client, code string, dates []string) (protocol.Klines, e
 
 普通 7727 市场可用 `protocol.NewMarket(protocol.MarketDef{...})` 构造，配置可由应用从文件读入。这种定义支持分页日线（4）和 1 分钟线（8）。`Key` 同时是代码前缀和存储键，例如 `demoex` 的查询输入为 `demoex.Aa12`。它以小写英文字母开头，后续可包含小写英文字母、数字、下划线和短横线。`CodePattern` 匹配完整代码并保留大小写，证券代码最多 9 字节。`DayVolumeScale`、`MinuteVolumeScale`、`DayAmountScale`、`MinuteAmountScale` 分别声明量额倍率。通用的 `AmountScale` 可同时指定两个周期的成交额倍率。倍率为 0 表示字段缺失。
 
-`MarketDef.Security` 指定具体品种时也可用对应完整键，例如 `SecurityStock` 支持 `demoex/stock.Aa12`。同一协议编号有多个品种时，实现 `protocol.Market`，在一条 `RouteInfo` 上声明 `Kinds: []protocol.SecurityKind{protocol.SecurityStock, protocol.SecurityIndex}`，由 `Rules` 返回实际品种。不同协议编号各自声明路由，多路由的 ID 必须与共享简称不同。
+`MarketDef.Security` 指定具体品种时也可用对应完整键，例如 `SecurityStock` 支持 `demoex/stock.Aa12`。实现 `protocol.Market` 时，在 `MarketInfo.Products` 按品种注册，`Rules` 返回证券的实际分类。比如同一个协议编号 226 上的股票和指数分别注册为 `mixex/stock` 和 `mixex/index`，共享 `mixex` 的代码表与存储。不同协议编号各自声明路由，多路由的 ID 必须与共享简称不同。
 
-- `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据。同一市场简称、完整路由键或路由名称不能指向不同的协议市场。名称冲突检查和代码解析采用相同的 Unicode 小写转换，数字名称保留给协议市场编号。注册失败时注册表保持原状。
+```go
+info := protocol.MarketInfo{
+    Prefix: "mixex",
+    Routes: []protocol.RouteInfo{{
+        ID: "mixex", Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
+    }},
+    Products: []protocol.ProductInfo{
+        {Exchange: 226, Kind: protocol.SecurityStock},
+        {Exchange: 226, Kind: protocol.SecurityIndex},
+    },
+}
+```
+
+`protocol.Products()` 按完整键列出已注册的品种。用 `protocol.MarketID("sh/fund").Product()` 可查到协议编号 1 和 `SecurityFund`。美股路由 `us/stock` 的证券分类仍为 `SecurityOther`，不列入已确认的品种。`protocol.Markets()` 仍枚举拉取和存储使用的路由，每个协议编号只出现一次。
+
+- `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据。同一个名称无论用作市场简称、路由键、品种键还是路由名称，都只能指向一个协议编号。多个品种共用一个编号时，存储路由 ID 不得占用其中任一品种键，例如使用 `mixex`，避免将指数按 `mixex/stock` 读回。单品种独占编号时可使用对应品种键，例如 `hk/index`。名称冲突检查和代码解析采用相同的 Unicode 小写转换，数字名称保留给协议市场编号。注册失败时注册表保持原状。
 - `Resolve(MarketCode, InstrumentSnapshot)` 验证并规范化证券代码。共享前缀传入首条路由，应用可选择同市场的其他路由。显式指定路由时 `MarketCode.Explicit()` 返回 true，返回值须保持指定编号。需要时可用 `InstrumentSnapshot.Resolve` 按候选市场查询。
 - `Rules(Instrument)` 返回品种使用的报文周期、字段和单位。可从 `protocol.StandardRules(kind)` 或 `protocol.ExtendedRules(kind)` 开始。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。`Resolve` 与 `Rules` 可被并发调用，影响历史数据的规则变化应同步更新 `MarketInfo.Version`。
 

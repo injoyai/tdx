@@ -12,7 +12,8 @@ var _ Market = gfe{}
 func (gfe) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "gfe", Name: "广州期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Routes: []RouteInfo{{ID: MarketGFE, Exchange: ExchangeGFE, Name: "广州期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Products: []ProductInfo{{Exchange: ExchangeGFE, Kind: SecurityFuture}},
+		Routes:   []RouteInfo{{ID: MarketGFE, Exchange: ExchangeGFE, Name: "广州期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
 

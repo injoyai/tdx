@@ -20,6 +20,12 @@ const (
 	ExchangeHI     Exchange = 27
 )
 
+var hkProducts = productRules{
+	{ExchangeHK, nil, hkEquityRules(SecurityStock)},
+	{ExchangeHKFund, nil, hkEquityRules(SecurityFund)},
+	{ExchangeHI, nil, hkIndexRules()},
+}
+
 type hk struct {
 	mu    sync.RWMutex
 	file  string
@@ -32,6 +38,7 @@ var _ instrumentMarketLoader = (*hk)(nil)
 func (*hk) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "hk", Name: "香港交易所", TimeZone: "Asia/Hong_Kong", CloseTime: "16:10",
+		Products: hkProducts.info(),
 		Routes: []RouteInfo{
 			{ID: MarketHK, Exchange: ExchangeHK, Name: "香港交易所", Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2},
 			{ID: MarketHKFund, Exchange: ExchangeHKFund, Name: "香港基金", Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2},
@@ -66,25 +73,26 @@ func (m *hk) Resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error)
 }
 
 func (*hk) Rules(i Instrument) (InstrumentRules, error) {
-	switch i.Exchange {
-	case ExchangeHK, ExchangeHKFund:
-		rules := equityRules(SharesPerLot, 10_000)
-		rules.Security = SecurityStock
-		if i.Exchange == ExchangeHKFund {
-			rules.Security = SecurityFund
-		}
-		rules.Trade.Nature = TradeHK
+	if rules, ok := hkProducts.lookup(i); ok {
 		return rules, nil
-	case ExchangeHI:
-		rules := ExtendedRules(SecurityIndex)
-		const million = 1_000_000
-		rules.DayAmountScale, rules.MinuteAmountScale, rules.LongAmountScale, rules.RangeAmountScale = million, million, million, million
-		rules.DayFields = Fields{Price: true, Amount: true}
-		rules.IntradayFields, rules.LongFields = rules.DayFields, rules.DayFields
-		return rules, nil
-	default:
-		return InstrumentRules{}, fmt.Errorf("行情市场 %d 不属于 hk", i.Exchange)
 	}
+	return InstrumentRules{}, fmt.Errorf("行情市场 %d 不属于 hk", i.Exchange)
+}
+
+func hkEquityRules(kind SecurityKind) InstrumentRules {
+	rules := equityRules(SharesPerLot, 10_000)
+	rules.Security = kind
+	rules.Trade.Nature = TradeHK
+	return rules
+}
+
+func hkIndexRules() InstrumentRules {
+	rules := ExtendedRules(SecurityIndex)
+	const million = 1_000_000
+	rules.DayAmountScale, rules.MinuteAmountScale, rules.LongAmountScale, rules.RangeAmountScale = million, million, million, million
+	rules.DayFields = Fields{Price: true, Amount: true}
+	rules.IntradayFields, rules.LongFields = rules.DayFields, rules.DayFields
+	return rules
 }
 
 func (m *hk) knownExchange(code string) Exchange {
