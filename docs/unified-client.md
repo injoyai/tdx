@@ -113,7 +113,7 @@ _ = quotes; _ = err
 | `sh/bond.110075`、`sz/bond.123126` | 沪深可转债 |
 | `sh.019001`、`sz.131810` | 其他标准品种 |
 | `hk.00700`、`hk/stock.00700` | 扩展港股 31 |
-| `hk.02800`、`hk/fund.02800`、`hk.00823` | 扩展香港基金 49（内置归属） |
+| `hk.02800`、`hk/fund.02800`、`hk.00823` | 扩展香港基金 49 |
 | `hk.HSI`、`hk/index.CES120`、`hk.HZ5021` | 扩展港股指数 27 |
 | `us.ANT`、`us.BRK.B`、`us/stock.SHOP` | 扩展美股 74 |
 | `csi.000300`、`csi.H30533`、`csi.932000CN` | 扩展中证指数 62 |
@@ -126,9 +126,9 @@ _ = quotes; _ = err
 
 沪深北简称按代码分类。上海可指定 `stock`、`index`、`fund`、`bond`、`block`，深圳支持前四类，北京支持 `stock`、`index`。品种键与分类必须一致，例如 `sh/index.600000` 报错。分类为 `other` 的代码用简称。品种键共享协议编号、调度与存储，例如 `sh/index.000001` 和 `sh.000001` 都使用市场 1，存入 `sh`。
 
-港美股和国际指数主体统一大写，期货和期货类指数主体保留大小写。港股股票、基金和指数统一使用简称 `hk`。扩展连接对已导入或内置归属的代码直接发请求。对于归属未知的五位数字港股，连接按市场定义提供的候选编号 31、49 依次请求报价，核对响应的市场号和代码，并将其余字段全零的报价视为缺少归属证据。只有唯一候选返回有效报价时才继续请求。两边都无有效报价、两边都有有效报价或任一请求失败时返回错误。整个过程不加载连接级品种快照。已知路由时直接指定 `hk/stock`、`hk/fund` 或 `hk/index`。显式路由按该市场校验代码格式，不查询品种表来验证证券是否存在。
+港美股和国际指数主体统一大写，期货和期货类指数主体保留大小写。港股股票、基金和指数统一使用简称 `hk`。扩展连接先查进程共享的证券归属表。对于归属未知的五位数字港股，连接按市场定义提供的候选编号 31、49 依次请求报价，核对响应的市场号和代码，并将其余字段全零的报价视为缺少归属证据。只有唯一候选返回有效报价时才继续请求。两边都无有效报价、两边都有有效报价或任一请求失败时返回错误。同一进程内的连接和连接池共享同一代码的探测过程。成功后只缓存市场归属，后续查询仍从各自的连接读取行情。失败结果不缓存。连接重建后仍可复用已确认的归属，不设固定有效期。已知路由时直接指定 `hk/stock`、`hk/fund` 或 `hk/index`。显式路由按该市场校验代码格式，不查询品种表来验证证券是否存在。
 
-`protocol.ParseInstrument` 做离线格式解析并返回 `{Exchange, Code}`。数字港股缺少协议编号时返回需要品种快照的错误，并列出候选编号。`protocol.ResolveInstrument(code, nil)` 可以使用已导入或内置的归属完成离线解析。pull 处理配置和存储归属时也接受调用方提供的品种快照。已知编号可直接使用完整键，如 `hk/fund.00823`。单独传入 `hk` 查询市场列表时解析为主板 31。
+`protocol.ParseInstrument` 做离线格式解析并返回 `{Exchange, Code}`。数字港股缺少协议编号时返回需要品种快照的错误，并列出候选编号。`protocol.ResolveInstrument(code, nil)` 可根据已导入或探测确认的归属离线解析五位数字港股简写。pull 处理配置和存储归属时也接受调用方提供的品种快照。已知编号可直接使用完整键，如 `hk/fund.00823`。单独传入 `hk` 查询市场列表时解析为主板 31。
 
 `Instrument.String()` 返回简称形式。`QueryCode()` 在多路由市场保留完整路由。`CodeKey()` 返回完整市场键形式，已声明品种键时带品种。`StorageCode()` 用于持久化，不能直接传给行情查询。
 
@@ -137,6 +137,18 @@ _ = quotes; _ = err
 统一门面覆盖上表市场；期权、外汇、新三板、其他扩展市场和 `pull` 自定义市场不因存在市场枚举而自动获得支持。复用现有协议格式的市场可以注册市场对象。见 [注册行情市场](#注册行情市场)。未接入统一路由的市场可使用既有 `SendFrame` 配合 `protocol.MEx.Frame*` 请求，并按响应类型取原始结构；不再有公开的 `Ex*` Client 行情业务方法。
 
 业务变量和参数使用 `Client` 接口。`NewClient()` 按需连接两类协议，标准 `Dial*` 返回 `*StConn`，`DialEx*` 返回 `*ExConn`。`Close()` 结束生命周期并停止重连，`SetTimeout()` 配置请求超时。原始 SendFrame、Write 系列及 Done／Closed／Err／GetKey 从具体连接使用，业务接口不包含这些能力。底层 Client、Wait、Logger／Event 及 Reset／Restart／Read 等入口不再公开；日志及重连使用构造选项配置。连接池工厂为 `func() (Client, error)`，Get/Put/Do/Go 均使用 `Client`；原始扩展全局请求须取得池中 `*ExConn` 后发送，HTTP/pull 已同步适配。完整迁移见 [v2 指南](v2-migration.md)。
+
+### 市场中间件
+
+市场中间件统一用 `MarketID.Use` 注册。建议在启动时配置一次，进程内所有客户端、连接池和 pull 服务共享。每次调用都要检查返回的错误。
+
+| 目的 | 调用示例 | 生效方式 |
+| --- | --- | --- |
+| [启用分钟处理](#分钟中间件) | `protocol.MarketSH.Use(protocol.SplitAuction, protocol.TradeFallback)` | 按顺序追加步骤 |
+| [跨重启复用港股归属](#港股归属表) | `protocol.MarketHK.Use(protocol.FileStore(dir))` | 读取文件，加载成功后替换内存表 |
+| 从已取得的名录补充归属 | `protocol.MarketHK.Use(protocol.WithInstruments(items))` | 合并本批记录，保留未出现的代码 |
+
+分钟步骤可以一次传入多个。存储和名录导入需各自单独调用 `Use`。两者都需要时先加载存储，再导入名录。只需要进程内共享港股归属时无须注册存储。
 
 ## 查询接口
 
@@ -168,7 +180,7 @@ _ = quotes; _ = err
 
 `MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由和调度资料。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供供调度使用的 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空，拉取任务由调用方配置更新边界。
 
-内置和应用市场通过同一条注册和校验路径接入。市场对象实现 `Info`、`Resolve`、`Rules` 三个方法。`Info` 返回路由、支持的品种键和快照参与范围等数据，`Resolve` 和 `Rules` 提供实际行为；`Rules` 返回的协议类型以路由声明为准，市场无需重复声明。持久化证券归属属于可选能力，只有需要它的市场（当前为港股）实现内部导入方法，其他市场无状态且不参与导入。通用解析层根据 `Resolve` 返回的快照候选加载数据，复用解析后的协议市场。`Trade.Nature` 声明分笔方向的编码类型。
+内置和应用市场通过同一条注册和校验路径接入。市场对象实现 `Info`、`Resolve`、`Rules` 三个方法。`Info` 返回路由、支持的品种键和快照参与范围等数据，`Resolve` 和 `Rules` 提供实际行为；`Rules` 返回的协议类型以路由声明为准，市场无需重复声明。所有市场键都有 `Use` 方法，注册时检查当前市场和品种支持的能力。通用解析层根据 `Resolve` 返回的快照候选加载数据，复用解析后的协议市场。`Trade.Nature` 声明分笔方向的编码类型。
 
 
 | 市场 | `TimeZone` | `CloseTime` |
@@ -225,22 +237,28 @@ resp, err := client.GetKlineMinuteUntil("sh.600000", stop)
 
 ```go
 for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
-    if err := id.UseMinute(protocol.SplitAuction, protocol.TradeFallback); err != nil {
+    if err := id.Use(protocol.SplitAuction, protocol.TradeFallback); err != nil {
         return err
     }
 }
 ```
 
-运行时配置按市场键生效，同一进程的所有客户端和 pull 共享，重启后须重新注册。市场配置先应用，品种配置随后应用。例如 `protocol.MarketSH` 覆盖沪市，`protocol.MarketID("sh/stock")` 仅覆盖沪市股票，简写和完整品种代码共用配置。
+**选择生效范围。** 市场步骤先执行，品种步骤随后执行。只想给沪市股票补线时，可以在启动时这样配置，沪市 ETF/LOF 仍然只拆竞价。
 
-| 方法 | 对当前键的作用 |
-| --- | --- |
-| `id.UseMinute(protocol.MinuteFunc(fn))` | 追加自定义函数，保留已有步骤 |
-| `id.SetMinuteMiddlewares(protocol.SplitAuction)` | 替换列表，仅拆竞价 |
-| `id.SetMinuteMiddlewares()` | 清空列表，屏蔽继承的步骤 |
-| `id.ResetMinuteMiddlewares()` | 撤销该键的配置，恢复市场定义或上级市场的设置 |
+```go
+if err := protocol.MarketSH.Use(protocol.SplitAuction); err != nil {
+    return err
+}
+if err := protocol.MarketID("sh/stock").Use(protocol.TradeFallback); err != nil {
+    return err
+}
+```
 
-这些方法返回 `error`。键未注册、函数为空或同一键的配置重复声明内置步骤时，原配置保留。用 `instrument.Rules()` 读取实际列表。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
+上面两段注册示例择一使用。同一市场键多次调用 `Use` 会依次追加步骤。同一个内置步骤在同一键重复注册会报错，在市场和品种两级都注册时只执行一次。动态组装列表时使用 `[]protocol.MarketMiddleware`，自定义步骤用 `protocol.MinuteFunc(fn)`。
+
+分钟步骤在进程内持续有效。`Use()` 空调用不改变配置。要减少步骤或缩小生效范围，修改启动配置后重启。未注册的键、不支持的内置步骤、空函数或重复的内置步骤会使整批注册失败，已生效的配置保持不变。
+
+用 `instrument.Rules()` 读取实际列表。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
 
 运行时注册的两个内置步骤仅应用于支持该交易时段的标准股票及基金，内置品种为沪深北股票和沪深 ETF/LOF。注册 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。普通客户端跳过 `TradeFallback`。注册后，[pull 拉取分钟线](../extend/pull/README.md#历史分笔兜底股票etflof) 时会自动按需补线。
 
@@ -324,11 +342,27 @@ func stockMinutes(c tdx.Client, code string, dates []string) (protocol.Klines, e
 
 通过 `Client.GetInstruments()` 获取扩展服务器可分页提供的全局品种表。MarketClient 自动使用扩展连接，标准连接返回不支持错误。pull 只在本轮 Update 内共享返回快照。扫描期间连接更换时，调用返回可重试的 `io.ErrUnexpectedEOF`，重试从查询总数开始。
 
-应用可在启动时调用 `protocol.LoadInstrumentMarkets(dir)` 加载已保存的证券归属。目录由应用指定，首次没有文件时从空表开始；目录和归属表是进程级共享数据，重复调用会替换所有 Client 共用的数据源，因此应在启动时配置一次。每次完整的 `GetInstruments()` 成功后，调用 `protocol.ImportInstruments(items)` 一次。只有实现内部导入能力的市场会接收数据（当前仅香港），其他市场不参与。
-
-当前由香港市场处理其中市场 31 和 49 的五位数字证券。相同代码以本次结果中最后一条归属为准，本次缺席的旧代码继续保留。变更原子写入 `dir/hk-instruments.json`，写入成功后才更新进程内的共享归属。所有 Client 都优先使用导入的归属，再使用内置代码表，仍未知时查询候选市场。显式传给 `ResolveInstrument` 的品种快照优先于这份共享归属。同一个目录由一个进程负责写入。
-
 当覆盖报告末尾的一页少于请求条数、下一页为空时，SDK 在同一连接复查最后读到的品种、首个空偏移、报告末条偏移和总数。复查通过后返回实际读取的品种，并在连接日志记录服务器、报告数和实读数。其他缺页、请求失败或复查矛盾仍返回错误。扩展市场的 `GetCodeAll`、`GetCode` 和 `GetCount` 使用这个可读列表。
+
+### 港股归属表
+
+同一进程的所有连接和连接池共享港股归属，默认只保存在内存中。要跨重启复用，在启动时通过 `MarketHK` 或 `MarketHKFund` 注册一次文件存储即可。两者共用同一张表。注册只读取本地文件，无需调用 `GetInstruments()`。
+
+```go
+if err := protocol.MarketHK.Use(protocol.FileStore("./output/markets")); err != nil {
+    return err
+}
+```
+
+港股指数、沪深北和美股等不支持归属配置的路由会返回错误。文件存储只写 `dir/hk.json`，内容是五位数字代码到协议市场编号的映射，例如 `{"00700":31,"02800":49}`。文件不保存报价、归属来源和过期时间。
+
+- 查询简写时，SDK 通过 `InstrumentLookup.Probe(ctx, check)` 合并同一代码的并发探测。唯一确认的归属立即供在线和离线查询使用。写盘失败会记录警告，保留内存结果。
+- 批量更新时，应用取得完整的 `GetInstruments()` 结果后调用 `protocol.MarketHK.Use(protocol.WithInstruments(items))`。香港市场接收 31 和 49 的五位数字代码。同一代码以本次最后一条记录为准，可纠正历史探测结果。未出现的代码继续保留。配置目录后，批量导入会先原子替换文件，成功后再更新内存。
+- 显式传入的品种快照优先于共享表，完整市场键直接指定路由。两者都不会修改共享归属。
+
+应用也可以实现 `protocol.AssignmentStore`，通过 `protocol.MarketHK.Use(protocol.WithStore(store))` 接入。加载时调用 `Load("hk")`，更新时 `Save` 收到整张表的副本。同一市场的存储调用串行执行，回调中不要再次更新该市场的归属。`WithStore(nil)` 会解除存储并清空内存表，保留原文件。
+
+同一目录由一个进程负责写入。重新加载会替换内存表，文件损坏时返回错误并保留旧表。首次升级没有 `hk.json` 时可[兼容读取旧归属文件](v2-migration.md)，下次确认新代码或导入有效港股记录时写入统一文件。
 
 ## 注册行情市场
 

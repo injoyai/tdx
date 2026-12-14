@@ -27,12 +27,6 @@ type Market interface {
 	Rules(instrument Instrument) (InstrumentRules, error)
 }
 
-// instrumentImporter is an optional capability for markets that persist a
-// discovered instrument assignment. Markets without local state need no import.
-type instrumentImporter interface {
-	Import(items []Instrument) error
-}
-
 // MarketInfo describes a logical market. Routes are in order of precedence,
 // with the default route first. Schedule fields do not interpret source timestamps.
 type MarketInfo struct {
@@ -160,7 +154,7 @@ func checkExchange(got, want Exchange) error {
 type registeredRoute struct {
 	RouteInfo
 	owner   *registeredMarket
-	minutes map[SecurityKind]minuteOverride
+	minutes map[SecurityKind]minuteRegistration
 }
 
 type registeredMarket struct {

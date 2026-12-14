@@ -254,17 +254,16 @@ func TestSharedHongKongCodeRequiresMarketEvidence(t *testing.T) {
 		{"00823", protocol.MarketHKFund},
 	} {
 		input := "hk." + tt.code
-		got, err := ParseCode(input)
+		if c, err := ParseCode(input); err == nil || !strings.Contains(err.Error(), "候选市场 31、49") {
+			t.Fatalf("ParseCode(%q) without market evidence = %v, %v", input, c, err)
+		}
+		got, err := ParseCodeWithSnapshot(input, hkTestSnapshot)
 		if err != nil || got.Market != tt.market || got.Code != tt.code || got.Key() != input {
-			t.Fatalf("ParseCode(%q) = %v, %v", input, got, err)
+			t.Fatalf("ParseCodeWithSnapshot(%q) = %v, %v", input, got, err)
 		}
 	}
 	if c, err := ParseCode("hk.99999"); err == nil || !strings.Contains(err.Error(), "候选市场 31、49") {
 		t.Fatal(c, err)
-	}
-	got, err := ParseCodeWithSnapshot("hk.00823", hkTestSnapshot)
-	if err != nil || got.Market != protocol.MarketHKFund || got.Code != "00823" {
-		t.Fatal(got, err)
 	}
 	duplicated := protocol.NewInstrumentSnapshot([]protocol.ExInstrument{
 		{Market: 31, Code: "00823"}, {Market: 49, Code: "00823"},
@@ -322,5 +321,38 @@ func TestKindKeysShareWireAndStorage(t *testing.T) {
 		if err != nil || full != short || full.Code != i.StorageCode() {
 			t.Fatal(full, short, err)
 		}
+	}
+}
+
+func TestHongKongProbedRouteAvailableOffline(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		if err := protocol.MarketHK.Use(protocol.WithStore(nil)); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
+		t.Fatal(err)
+	}
+	const code = "hk.98991"
+	l, ok := protocol.LookupInstrument(code)
+	if !ok {
+		t.Fatal("missing candidates")
+	}
+	if _, err := l.Probe(t.Context(), func(i protocol.Instrument) (bool, error) { return i.Exchange == protocol.ExchangeHKFund, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := ParseCode(code); err != nil || c.Market != protocol.MarketHKFund {
+		t.Fatal(c, err)
+	}
+	s := protocol.NewInstrumentSnapshot([]protocol.ExInstrument{{Market: 31, Code: "98991"}})
+	if c, err := ParseCodeWithSnapshot(code, s); err != nil || c.Market != protocol.MarketHK {
+		t.Fatal(c, err)
+	}
+	if c, err := ParseCode(code); err != nil || c.Market != protocol.MarketHKFund {
+		t.Fatal("snapshot overwrote shared table", c, err)
 	}
 }

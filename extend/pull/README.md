@@ -259,7 +259,7 @@ Codes: []string{
 
 内置市场统一使用 `protocol.ParseInstrument` 校验：扩展代码最多 9 字节，美股须含字母，期货合约须同时含字母和数字，期货类指数接受纯字母代码；`hk/index` 等完整市场键必须与实际市场匹配，非法输入在创建数据库前返回错误。同一证券的合法输入统一规范化为同一代码和存储文件名，自定义市场保留自身代码规则。
 
-服务建好后使用 `s.ParseCode` 复用同一快照得到查询存储所需的 `model.Code`。没有快照时，`ParseCode` 可以离线解析已导入或内置的五位数字港股，例如 `hk.00700`、`hk.00823` 和 `hk.02800`。未收录的代码需要用 `ParseCodeWithSnapshot` 并传入由 `protocol.NewInstrumentSnapshot` 建立的索引。传入快照时，以快照中的归属为准。
+服务建好后使用 `s.ParseCode` 复用同一快照得到查询存储所需的 `model.Code`。`pull.ParseCode` 离线解析 `hk.00700` 等五位数字简写时，可以复用行情连接已确认或批量导入的归属。调用 `protocol.MarketHK.Use(protocol.FileStore(dir))` 可从 `hk.json` 恢复归属。未找到归属时可使用完整键 `hk/stock.00700`、`hk/fund.02800`，或通过 `ParseCodeWithSnapshot` 传入由 `protocol.NewInstrumentSnapshot` 建立的索引。传入快照时，以快照中的归属为准。
 
 `model.Code.Key()` 对港股股票、基金和指数统一使用 `hk` 前缀，例如 `hk.00700`、`hk.02800`、`hk.HSI`。存储接口仍使用市场类别和代码主体来标识证券，如 `{hk/stock, 00700}` 和 `{hk/index, HSI}`。
 
@@ -313,12 +313,12 @@ SQLite 和实现 `storage.MinuteRangeStore` 的自定义存储按源年份核对
 内置市场默认没有分钟中间件。只要证券生效的中间件列表包含 `protocol.TradeFallback`，pull 拉取分钟线时就会按需补线。下面为沪市注册先拆竞价、再补线的处理顺序。
 
 ```go
-if err := protocol.MarketSH.UseMinute(protocol.SplitAuction, protocol.TradeFallback); err != nil {
+if err := protocol.MarketSH.Use(protocol.SplitAuction, protocol.TradeFallback); err != nil {
     return err
 }
 ```
 
-注册表由进程内各客户端和 pull 服务共享。只想保留拆竞价时，用 `protocol.MarketSH.SetMinuteMiddlewares(protocol.SplitAuction)` 替换沪市列表。若只需为某个品种启用补线，可在 `protocol.MarketID("sh/stock")` 上调用 `UseMinute(protocol.TradeFallback)`。
+分钟步骤由进程内各客户端和 pull 服务共享，启动时选择需要的步骤并注册一次。例如沪市只需拆竞价时，改用 `protocol.MarketSH.Use(protocol.SplitAuction)`。仅沪市股票需要补线时，再调用 `protocol.MarketID("sh/stock").Use(protocol.TradeFallback)`。步骤只能追加，缩小范围时修改启动配置后重启。
 
 补线时同一证券的各交易日共用本轮规则。普通分钟拉取期间如果相关配置发生变化，本批会在写入前报错，按重试配置重新拉取。变更中间件不会重写已入库的历史数据或重置覆盖标记。切换拆竞价口径前应核对旧数据，避免把已拆分的 09:30 和未拆分的 09:31 混用。
 

@@ -13,6 +13,7 @@ type (
 	MarketInfo       = market.MarketInfo
 	MarketDef        = market.Definition
 	InstrumentRules  = market.InstrumentRules
+	MarketMiddleware = market.Middleware
 	MinuteMiddleware = market.MinuteMiddleware
 	MinuteFunc       = market.MinuteFunc
 	MinuteContext    = market.MinuteContext

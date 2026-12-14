@@ -8,6 +8,7 @@ import (
 
 	"github.com/injoyai/tdx/v2"
 	"github.com/injoyai/tdx/v2/extend/model"
+	"github.com/injoyai/tdx/v2/internal/markettest"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -102,16 +103,11 @@ func TestMinuteMiddlewareSharedTrades(t *testing.T) {
 func TestMinuteRegistrationChangeDuringFetch(t *testing.T) {
 	enableTestMinutes(t, protocol.SplitAuction)
 	const id = protocol.MarketBJ
-	t.Cleanup(func() {
-		if err := id.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
 	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"bj.920001"}})
 	code := model.Code{Market: id, Code: "bj920001"}
 	now := time.Date(2025, 1, 6, 10, 0, 0, 0, protocol.Location())
 	_, err := pullMinutesResult(s, code, now, func(string) ([]*model.KlineMinute, error) {
-		if err := id.SetMinuteMiddlewares(); err != nil {
+		if err := id.Use(protocol.TradeFallback); err != nil {
 			t.Fatal(err)
 		}
 		return []*model.KlineMinute{{Time: "2025-01-06 09:31", Volume: 100}}, nil
@@ -127,21 +123,18 @@ func TestMinuteRegistrationChangeDuringFetch(t *testing.T) {
 func TestMinuteRegistrationFallbackSnapshot(t *testing.T) {
 	enableTestMinutes(t, protocol.SplitAuction, protocol.TradeFallback)
 	const id = protocol.MarketID("sz/stock")
-	t.Cleanup(func() {
-		if err := id.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
 	c := &minuteMiddlewareClient{requests: map[string]int{}}
 	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, Pool: fixedPool{c}})
 	var dates []string
-	if err := id.UseMinute(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+	if err := id.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
 		if len(day.Bars) != 241 {
 			return fmt.Errorf("中间件未收到完整合并结果 %s", day.Date)
 		}
 		dates = append(dates, day.Date)
 		if len(dates) == 1 {
-			return id.SetMinuteMiddlewares()
+			return id.Use(protocol.MinuteFunc(func(*protocol.MinuteContext) error {
+				return errors.New("本次查询不应执行中途追加的步骤")
+			}))
 		}
 		return nil
 	})); err != nil {
@@ -157,22 +150,18 @@ func TestMinuteRegistrationFallbackSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rules, ok := i.Rules(); !ok || len(rules.MinuteMiddlewares) != 0 {
+	if rules, ok := i.Rules(); !ok || len(rules.MinuteMiddlewares) != 4 {
 		t.Fatal("后续规则未更新")
 	}
 }
 
-func enableTestMinutes(t *testing.T, steps ...protocol.MinuteMiddleware) {
+func enableTestMinutes(t *testing.T, steps ...protocol.MarketMiddleware) {
 	t.Helper()
+	t.Cleanup(markettest.SnapshotMinutes())
 	for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
-		if err := id.SetMinuteMiddlewares(steps...); err != nil {
+		if err := id.Use(steps...); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if err := id.ResetMinuteMiddlewares(); err != nil {
-				t.Error(err)
-			}
-		})
 	}
 }
 
@@ -182,11 +171,7 @@ func (c *minuteMiddlewareClient) GetKlineMinuteUntil(code string, stop func(tdx.
 
 func TestUpdateScopesMinuteMiddlewares(t *testing.T) {
 	const id = protocol.MarketID("sz/stock")
-	t.Cleanup(func() {
-		if err := id.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(markettest.SnapshotMinutes())
 	c := &minuteMiddlewareClient{requests: map[string]int{}}
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	s := minuteTestService(t, Config{StartAt: "20250106", Minute: true, Codes: []string{code.Key()}, Pool: fixedPool{c}, Retry: 1})
@@ -208,7 +193,7 @@ func TestUpdateScopesMinuteMiddlewares(t *testing.T) {
 	}
 
 	// 同一服务、同一更新窗口，注册补线后必须重新检查之前的原生覆盖。
-	if err := id.UseMinute(protocol.SplitAuction, protocol.TradeFallback); err != nil {
+	if err := id.Use(protocol.SplitAuction, protocol.TradeFallback); err != nil {
 		t.Fatal(err)
 	}
 	update(2)

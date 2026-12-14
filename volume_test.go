@@ -47,7 +47,7 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 		}
 		return data
 	})
-	for _, code := range []string{"sz.000001", "sh.000001", "hk.00700", "us.AAPL", "cff.IF2609"} {
+	for _, code := range []string{"sz.000001", "sh.000001", "hk/stock.00700", "us.AAPL", "cff.IF2609"} {
 		quotes, err := c.GetQuote(code)
 		if err != nil {
 			t.Fatal(code, err)

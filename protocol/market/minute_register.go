@@ -5,31 +5,17 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/injoyai/tdx/v2/internal/markettest"
 )
 
-// minuteOverride 只在配置时复制。空品种键作用于整条路由，品种配置在其后应用。
-type minuteOverride struct {
-	replace  bool
+// 空品种键作用于整条路由，品种配置在其后应用。
+type minuteRegistration struct {
 	steps    MinuteMiddlewares
 	revision uint64
 }
 
-// UseMinute 在市场或品种的现有分钟中间件后追加步骤。
-func (m ID) UseMinute(steps ...MinuteMiddleware) error {
-	return m.updateMinute(&minuteOverride{steps: steps})
-}
-
-// SetMinuteMiddlewares 替换指定市场或品种的分钟中间件。无参数表示清空。
-func (m ID) SetMinuteMiddlewares(steps ...MinuteMiddleware) error {
-	return m.updateMinute(&minuteOverride{replace: true, steps: steps})
-}
-
-// ResetMinuteMiddlewares 撤销该键的运行时配置，恢复继承的规则。
-func (m ID) ResetMinuteMiddlewares() error {
-	return m.updateMinute(nil)
-}
-
-func (m ID) updateMinute(change *minuteOverride) error {
+func (m ID) appendMinutes(steps MinuteMiddlewares) error {
 	marketMu.Lock()
 	defer marketMu.Unlock()
 	meta, ok := marketRoutes[m]
@@ -41,40 +27,40 @@ func (m ID) updateMinute(change *minuteOverride) error {
 	if m != route.ID {
 		kind = productMarkets[m].Kind
 	}
-	old := route.minutes[kind]
-	if change == nil {
-		if !old.replace && len(old.steps) == 0 {
-			return nil
-		}
-		change = &minuteOverride{}
-	} else if change.replace {
-		change.steps = slices.Clone(change.steps)
-	} else {
-		if len(change.steps) == 0 {
-			return nil
-		}
-		change.replace = old.replace
-		change.steps = slices.Concat(old.steps, change.steps)
+	if len(steps) == 0 {
+		return nil
 	}
-	if err := change.steps.validate(); err != nil {
+	for _, step := range steps {
+		if name, ok := step.(minuteBuiltin); ok && !route.supportsMinuteBuiltin(kind) {
+			return fmt.Errorf("市场 %s 不支持分钟中间件 %s", m, name)
+		}
+	}
+	reg := route.minutes[kind]
+	reg.steps = slices.Concat(reg.steps, steps)
+	if err := reg.steps.validate(); err != nil {
 		return err
 	}
-	// 已取出的路由仍引用旧配置。恢复默认也递增版本，避免拉取时先改后还原漏检。
+	// 查询可能仍持有旧路由。校验整批通过后一次发布新配置。
 	route.minutes = maps.Clone(route.minutes)
 	if route.minutes == nil {
-		route.minutes = make(map[SecurityKind]minuteOverride)
+		route.minutes = make(map[SecurityKind]minuteRegistration)
 	}
-	change.revision = old.revision + 1
-	route.minutes[kind] = *change
+	reg.revision++
+	route.minutes[kind] = reg
 	exchangeRoutes[meta.Exchange] = route
 	return nil
+}
+
+// 空品种代表整条路由。取出单个证券的规则时仍按实际品种过滤。
+func (r registeredRoute) supportsMinuteBuiltin(kind SecurityKind) bool {
+	return r.Protocol == ProtocolStandard && r.Session.AuctionMinute() &&
+		(kind == "" || kind == SecurityStock || kind == SecurityFund)
 }
 
 func (r registeredRoute) applyMinutes(rules *InstrumentRules) {
 	steps := slices.Clone(rules.MinuteMiddlewares)
 	// 注册中间件只改变执行列表，不能改变同一市场内其他品种的协议和交易时段。
-	domestic := r.Protocol == ProtocolStandard && r.Session.AuctionMinute() &&
-		(rules.Security == SecurityStock || rules.Security == SecurityFund)
+	domestic := rules.Security != "" && r.supportsMinuteBuiltin(rules.Security)
 	base := r.minutes[""]
 	rules.MinuteRevision = base.revision
 	steps = base.apply(steps, domestic)
@@ -86,11 +72,8 @@ func (r registeredRoute) applyMinutes(rules *InstrumentRules) {
 	rules.MinuteMiddlewares = steps
 }
 
-func (o minuteOverride) apply(steps MinuteMiddlewares, domestic bool) MinuteMiddlewares {
-	if o.replace {
-		steps = nil
-	}
-	for _, step := range o.steps {
+func (reg minuteRegistration) apply(steps MinuteMiddlewares, domestic bool) MinuteMiddlewares {
+	for _, step := range reg.steps {
 		// 共享路由下，各品种支持的内置能力仍由市场定义决定。
 		if builtin, ok := step.(minuteBuiltin); ok && (!domestic || steps.Has(builtin)) {
 			continue
@@ -108,19 +91,13 @@ func (m ID) MinuteIdentity() string {
 		return ""
 	}
 	route, _ := routeFor(ex)
-	var groups map[SecurityKind][]string
-	for kind, override := range route.minutes {
-		if !override.replace && len(override.steps) == 0 {
-			continue
-		}
-		if groups == nil {
-			groups = make(map[SecurityKind][]string)
-		}
-		var steps []string
-		if override.replace {
-			steps = append(steps, "replace")
-		}
-		for _, step := range override.steps {
+	if len(route.minutes) == 0 {
+		return ""
+	}
+	groups := make(map[SecurityKind][]string, len(route.minutes))
+	for kind, reg := range route.minutes {
+		steps := make([]string, 0, len(reg.steps))
+		for _, step := range reg.steps {
 			if name, ok := step.(minuteBuiltin); ok {
 				steps = append(steps, string(name))
 			} else {
@@ -129,9 +106,27 @@ func (m ID) MinuteIdentity() string {
 		}
 		groups[kind] = steps
 	}
-	if len(groups) == 0 {
-		return ""
-	}
 	data, _ := json.Marshal(groups)
 	return string(data)
+}
+
+// 跨包测试仅恢复分钟注册。已发布的映射只读，保存其引用即可。
+func init() {
+	markettest.SnapshotMinutes = func() func() {
+		marketMu.RLock()
+		saved := make(map[Exchange]map[SecurityKind]minuteRegistration, len(exchangeRoutes))
+		for ex, route := range exchangeRoutes {
+			saved[ex] = route.minutes
+		}
+		marketMu.RUnlock()
+		return func() {
+			marketMu.Lock()
+			defer marketMu.Unlock()
+			for ex, minutes := range saved {
+				route := exchangeRoutes[ex]
+				route.minutes = minutes
+				exchangeRoutes[ex] = route
+			}
+		}
+	}
 }

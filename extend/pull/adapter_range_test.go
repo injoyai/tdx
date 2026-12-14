@@ -152,7 +152,7 @@ func TestMinuteRangeSnapshot(t *testing.T) {
 func TestMinuteRangeMiddleware(t *testing.T) {
 	for _, name := range []string{"split", "fallback"} {
 		t.Run(name, func(t *testing.T) {
-			steps := []protocol.MinuteMiddleware{protocol.SplitAuction}
+			steps := []protocol.MarketMiddleware{protocol.SplitAuction}
 			want := 2
 			if name == "fallback" {
 				steps = append(steps, protocol.TradeFallback)

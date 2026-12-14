@@ -212,7 +212,22 @@ func TestInstrumentsReportedTail(t *testing.T) {
 	}
 }
 
+func useTestHKStore(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		if err := protocol.MarketHK.Use(protocol.WithStore(nil)); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestHongKongMarketRouting(t *testing.T) {
+	useTestHKStore(t)
 	var quotes atomic.Int32
 	native := respondingTestClient(t, true, func(header, body []byte) []byte {
 		switch typ := binary.LittleEndian.Uint16(header[10:12]); typ {
@@ -221,7 +236,7 @@ func TestHongKongMarketRouting(t *testing.T) {
 			data := make([]byte, 150)
 			copy(data, body)
 			switch string(body[1:6]) {
-			case "99998":
+			case "00823", "02800", "99998":
 				if body[0] == 49 {
 					binary.LittleEndian.PutUint32(data[14:], 0x42200000) // 前收 40
 				}
@@ -250,7 +265,12 @@ func TestHongKongMarketRouting(t *testing.T) {
 	unified.dial[1] = func(context.Context) (protocolClient, error) {
 		return native.protocolClient, nil
 	}
-	// Compiled codes route directly, including on a cold connection.
+	// A cold lookup probes both markets. Context views and the unified client
+	// share the route but each quote must still fetch fresh data.
+	first, err := native.GetQuote("hk.00823")
+	if err != nil || len(first) != 1 || first[0].Instrument.Exchange != protocol.ExchangeHKFund || quotes.Load() != 2 {
+		t.Fatal(first, err, quotes.Load())
+	}
 	var workers sync.WaitGroup
 	inputs := []string{"hk.00823", "hk/fund.00823", "hk/fund.00823", "hk.00823", "hk.00823", "hk/fund.00823"}
 	for n, input := range inputs {
@@ -268,8 +288,8 @@ func TestHongKongMarketRouting(t *testing.T) {
 		})
 	}
 	workers.Wait()
-	if quotes.Load() != int32(len(inputs)) {
-		t.Fatalf("expected one quote request per compiled code, got %d", quotes.Load())
+	if quotes.Load() != int32(len(inputs)+2) {
+		t.Fatalf("expected one quote request per resolved code, got %d", quotes.Load())
 	}
 	bars, err := native.GetKlineDayAll("hk.99998")
 	if err != nil || len(bars.List) != 1 || bars.Instrument.Exchange != protocol.ExchangeHKFund {
@@ -287,7 +307,9 @@ func TestHongKongMarketRouting(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Instrument.Exchange != protocol.ExchangeHKFund {
 		t.Fatal(got, err)
 	}
-	if quotes.Load() != int32(len(inputs)+6) {
+	// Initial probes (2), concurrent quotes, 99998 day probes (2),
+	// 02800 probes and explicit quote (3), then one cached-route quote.
+	if quotes.Load() != int32(len(inputs)+8) {
 		t.Fatalf("expected two probes per unresolved query and one request per known quote, got %d", quotes.Load())
 	}
 	for _, tc := range []struct{ input, want string }{
@@ -302,21 +324,129 @@ func TestHongKongMarketRouting(t *testing.T) {
 	}
 }
 
-func TestHongKongImportedMarketRouting(t *testing.T) {
-	dir, emptyDir := t.TempDir(), t.TempDir()
-	t.Cleanup(func() {
-		if err := protocol.LoadInstrumentMarkets(emptyDir); err != nil {
-			t.Error(err)
+func TestHongKongRouteCache(t *testing.T) {
+	dir := useTestHKStore(t)
+	var requests atomic.Int32
+	var market atomic.Uint32
+	serve := func(h, b []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExQuote {
+			t.Errorf("unexpected request %x", h)
 		}
-	})
-	if err := protocol.LoadInstrumentMarkets(dir); err != nil {
+		requests.Add(1)
+		data := make([]byte, 150)
+		copy(data, b)
+		if uint32(b[0]) == market.Load() {
+			binary.LittleEndian.PutUint32(data[14:], 0x42200000)
+		}
+		return data
+	}
+	c := respondingTestClient(t, true, serve)
+	second := respondingTestClient(t, true, serve)
+	const code = "hk.98991"
+	if _, err := c.GetQuote(code); err == nil || requests.Load() != 2 {
+		t.Fatal("empty quotes must not confirm a market", err, requests.Load())
+	}
+	market.Store(31)
+	var wg sync.WaitGroup
+	for n := range 8 {
+		wg.Go(func() {
+			client := c.protocolClient
+			if n%2 == 1 {
+				client = second.protocolClient
+			}
+			view := WithContext(context.Background(), client)
+			got, err := view.GetQuote(code)
+			if err != nil || len(got) != 1 || got[0].Instrument.Exchange != 31 {
+				t.Error(got, err)
+			}
+		})
+	}
+	wg.Wait()
+	// Two misses, one pair of probes, then seven independent quotes.
+	if n := requests.Load(); n != 11 {
+		t.Fatalf("concurrent requests sent %d quotes, want 11", n)
+	}
+	if i, err := protocol.ResolveInstrument(code, nil); err != nil || i.Exchange != 31 {
+		t.Fatal("offline resolution missed probed route", i, err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != "hk.json" {
+		t.Fatal("expected one shared assignment file", files, err)
+	}
+	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
 		t.Fatal(err)
 	}
+	if i, err := protocol.ResolveInstrument(code, nil); err != nil || i.Exchange != 31 {
+		t.Fatal("reloaded route unavailable offline", i, err)
+	}
+
+	c.waitMu.Lock()
+	next := *c.writer
+	c.writer = &next
+	c.waitMu.Unlock()
+	got, err := c.GetQuote(code)
+	if err != nil || len(got) != 1 || got[0].Instrument.Exchange != 31 || requests.Load() != 12 {
+		t.Fatal("reconnect lost shared route", got, err, requests.Load())
+	}
+	if err := protocol.MarketHK.Use(protocol.WithInstruments([]protocol.ExInstrument{{Market: 49, Code: "98991"}})); err != nil {
+		t.Fatal(err)
+	}
+	market.Store(49)
+	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range []*testClient{c, second} {
+		got, err = client.GetQuote(code)
+		if err != nil || len(got) != 1 || got[0].Instrument.Exchange != 49 {
+			t.Fatal("import must override the cached market", got, err)
+		}
+	}
+	if requests.Load() != 14 {
+		t.Fatal("imported routes should not probe", requests.Load())
+	}
+}
+
+func TestHongKongImportDuringProbe(t *testing.T) {
+	dir := useTestHKStore(t)
+	var requests atomic.Int32
+	c := respondingTestClient(t, true, func(h, b []byte) []byte {
+		data := make([]byte, 150)
+		copy(data, b)
+		switch requests.Add(1) {
+		case 1:
+			binary.LittleEndian.PutUint32(data[14:], 0x42200000) // 31 有报价
+		case 2:
+			if err := protocol.MarketHK.Use(protocol.WithInstruments([]protocol.ExInstrument{{Market: 49, Code: "98991"}})); err != nil {
+				t.Error(err)
+			}
+		default:
+			binary.LittleEndian.PutUint32(data[14:], 0x41a00000) // 49 最新报价
+		}
+		return data
+	})
+	for n := range 2 {
+		if n == 1 {
+			if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := c.GetQuote("hk.98991")
+		if err != nil || len(got) != 1 || got[0].Instrument.Exchange != 49 ||
+			got[0].Extended.Market != 49 || got[0].PreClose != 20 {
+			t.Fatal("stale probe reused after import", got, err)
+		}
+	}
+	if requests.Load() != 4 {
+		t.Fatalf("want two probes and two quotes on the imported route, got %d", requests.Load())
+	}
+}
+
+func TestHongKongImportedMarketRouting(t *testing.T) {
+	dir, emptyDir := useTestHKStore(t), t.TempDir()
 	for _, items := range [][]protocol.ExInstrument{
 		{{Market: 31, Code: "98991"}, {Market: 31, Code: "98992"}},
 		{{Market: 49, Code: "98991"}, {Market: 31, Code: "98993"}, {Market: 49, Code: "98993"}, {Market: 74, Code: "98994"}},
 	} {
-		if err := protocol.ImportInstruments(items); err != nil {
+		if err := protocol.MarketHK.Use(protocol.WithInstruments(items)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,13 +464,13 @@ func TestHongKongImportedMarketRouting(t *testing.T) {
 	}
 	checkRoutes()
 
-	if err := protocol.LoadInstrumentMarkets(emptyDir); err != nil {
+	if err := protocol.MarketHK.Use(protocol.FileStore(emptyDir)); err != nil {
 		t.Fatal(err)
 	}
 	if i, err := protocol.ResolveInstrument("hk.98991", nil); err == nil {
 		t.Fatalf("expected the empty directory to clear learned routes: %+v", i)
 	}
-	if err := protocol.LoadInstrumentMarkets(dir); err != nil {
+	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
 		t.Fatal(err)
 	}
 	checkRoutes()
@@ -357,14 +487,14 @@ func TestHongKongImportedMarketRouting(t *testing.T) {
 		t.Fatal(quotes, err)
 	}
 
-	file := filepath.Join(dir, "hk-instruments.json")
+	file := filepath.Join(dir, "hk.json")
 	if err := os.Rename(file, file+".saved"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(file, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := protocol.ImportInstruments([]protocol.ExInstrument{{Market: 31, Code: "98991"}}); err == nil {
+	if err := protocol.MarketHK.Use(protocol.WithInstruments([]protocol.ExInstrument{{Market: 31, Code: "98991"}})); err == nil {
 		t.Fatal("expected the file replacement to fail")
 	}
 	checkRoutes()

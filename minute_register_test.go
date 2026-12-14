@@ -4,16 +4,13 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/injoyai/tdx/v2/internal/markettest"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
 func TestMinuteRegistrationSnapshot(t *testing.T) {
 	const id = protocol.MarketSH
-	t.Cleanup(func() {
-		if err := id.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(markettest.SnapshotMinutes())
 	c := respondingTestClient(t, false, func(_, b []byte) []byte {
 		if binary.LittleEndian.Uint16(b[12:]) != 0 {
 			return []byte{0, 0}
@@ -23,10 +20,16 @@ func TestMinuteRegistrationSnapshot(t *testing.T) {
 	stop := func(Kline) bool { return false }
 	calls := 0
 	// 回调中更新配置不应死锁，第二天仍使用本次查询开始处理时的规则。
-	err := id.UseMinute(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+	err := id.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
 		calls++
 		day.Bars[0].High = 42
-		return id.SetMinuteMiddlewares()
+		if calls == 1 {
+			return id.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+				day.Bars[0].High = 43
+				return nil
+			}))
+		}
+		return nil
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -40,19 +43,15 @@ func TestMinuteRegistrationSnapshot(t *testing.T) {
 		t.Fatal(got, err, calls)
 	}
 	got, err = c.GetKlineMinuteUntil("sh.600000", stop)
-	if err != nil || got.Count != 2 || calls != 2 || got.List[0].High != raw.List[0].High || got.List[1].High != raw.List[1].High {
+	if err != nil || got.Count != 2 || calls != 4 || got.List[0].High != 43 || got.List[1].High != 43 {
 		t.Fatal(got, err, calls)
 	}
 }
 
 func enableTestAuction(t *testing.T) {
 	t.Helper()
-	if err := protocol.MarketSZ.SetMinuteMiddlewares(protocol.SplitAuction); err != nil {
+	t.Cleanup(markettest.SnapshotMinutes())
+	if err := protocol.MarketSZ.Use(protocol.SplitAuction); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := protocol.MarketSZ.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
 }

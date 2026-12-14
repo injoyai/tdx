@@ -1,8 +1,10 @@
 package market
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -83,12 +85,18 @@ func (i Instrument) StorageCode() string {
 	return i.Code
 }
 
+// 在线探测和离线解析使用同一份市场归属。
+type instrumentAssignments interface {
+	knownExchange(string) (Exchange, bool)
+	probe(context.Context, InstrumentLookup, func() (Exchange, error)) (Exchange, error)
+}
+
 // InstrumentLookup describes a code that needs a unique match in a snapshot.
 type InstrumentLookup struct {
-	Code          string
-	Exchanges     []Exchange
-	Prefix        string
-	knownExchange Exchange
+	Code      string
+	Exchanges []Exchange
+	Prefix    string
+	owner     instrumentAssignments
 }
 
 func (l InstrumentLookup) String() string { return l.Prefix + "." + l.Code }
@@ -102,6 +110,50 @@ func (l InstrumentLookup) Candidates() string {
 	return strings.Join(numbers, "、")
 }
 
+// Probe resolves an online lookup using a unique valid quote. The market may
+// share the confirmed exchange across connections. check runs only on a miss.
+func (l InstrumentLookup) Probe(ctx context.Context, check func(Instrument) (bool, error)) (Instrument, error) {
+	if err := ctx.Err(); err != nil {
+		return Instrument{}, err
+	}
+	if check == nil {
+		return Instrument{}, errors.New("缺少候选市场报价查询")
+	}
+	l.Exchanges = slices.Clone(l.Exchanges)
+	probe := func() (Exchange, error) {
+		var found Exchange
+		matched := false
+		for _, ex := range l.Exchanges {
+			valid, err := check(Instrument{Exchange: ex, Code: l.Code})
+			if err != nil {
+				return 0, fmt.Errorf("%s 无法确认候选市场 %d: %w", l, ex, err)
+			}
+			if !valid {
+				continue
+			}
+			if matched {
+				return 0, fmt.Errorf("%s 同时在通达信市场 %d 和 %d 返回有效报价", l, found, ex)
+			}
+			found, matched = ex, true
+		}
+		if !matched {
+			return 0, fmt.Errorf("%s 未取得可确认市场的报价（候选市场 %s）", l, l.Candidates())
+		}
+		return found, nil
+	}
+	var ex Exchange
+	var err error
+	if l.owner != nil {
+		ex, err = l.owner.probe(ctx, l, probe)
+	} else {
+		ex, err = probe()
+	}
+	if err != nil {
+		return Instrument{}, err
+	}
+	return Instrument{Exchange: ex, Code: l.Code}, nil
+}
+
 // LookupInstrument finds the snapshot rule for an input, if any.
 func LookupInstrument(input string) (InstrumentLookup, bool) {
 	_, err := ParseInstrument(input)
@@ -113,7 +165,7 @@ func LookupInstrument(input string) (InstrumentLookup, bool) {
 }
 
 // ResolveInstrument asks the market to resolve the code. A nil loader uses the
-// market's imported and compiled assignments for codes that would otherwise need a snapshot.
+// market's known assignments for codes that would otherwise need a snapshot.
 func ResolveInstrument(input string, load func(InstrumentLookup) (InstrumentSnapshot, error)) (Instrument, error) {
 	i, err := ParseInstrument(input)
 	var required *snapshotRequired
@@ -130,8 +182,10 @@ func ResolveInstrument(input string, load func(InstrumentLookup) (InstrumentSnap
 		}
 	}
 	// A supplied snapshot takes precedence over the market's known assignments.
-	if !snapshot.Loaded() && lookup.knownExchange != 0 {
-		return Instrument{Exchange: lookup.knownExchange, Code: lookup.Code}, nil
+	if !snapshot.Loaded() && lookup.owner != nil {
+		if ex, ok := lookup.owner.knownExchange(lookup.Code); ok {
+			return Instrument{Exchange: ex, Code: lookup.Code}, nil
+		}
 	}
 	route, ok := routeFor(lookup.Exchanges[0])
 	if !ok {

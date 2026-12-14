@@ -26,6 +26,7 @@ type MinuteContext struct {
 
 // MinuteMiddleware 按市场声明的顺序处理分钟。通过 MinuteFunc 接入自定义函数。
 type MinuteMiddleware interface {
+	Middleware
 	apply(*MinuteContext, *minuteActions) error
 }
 

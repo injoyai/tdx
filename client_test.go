@@ -91,8 +91,8 @@ func TestMarketClientKlineRouting(t *testing.T) {
 	}{
 		{"sz.000001", 10000},
 		{"sh.000001", 1000000},
-		{"hk.00700", 45600},
-		{"hk.02800", 45600},
+		{"hk/stock.00700", 45600},
+		{"hk/fund.02800", 45600},
 		{"hk/fund.00823", 45600},
 		{"cff.IF2609", 456}, {"us.AAPL", 456},
 	} {
@@ -108,7 +108,7 @@ func TestMarketClientKlineRouting(t *testing.T) {
 			if k.Close != 10 || k.Amount == nil || *k.Amount != 1000 {
 				t.Fatal("standard prices/amount changed", k)
 			}
-		} else if tc.code == "hk.00700" || tc.code == "hk.02800" || tc.code == "hk/fund.00823" || tc.code == "us.AAPL" {
+		} else if tc.code == "hk/stock.00700" || tc.code == "hk/fund.02800" || tc.code == "hk/fund.00823" || tc.code == "us.AAPL" {
 			if k.Close != 10.5 || k.Amount == nil || *k.Amount != 478800 {
 				t.Fatal(tc.code, "daily amount missing or incorrect", k)
 			}
@@ -178,6 +178,7 @@ func testQuoteResponse(b []byte) []byte {
 }
 
 func TestMarketClientMixedQuotesAndMetadata(t *testing.T) {
+	useTestHKStore(t)
 	var codeRequests atomic.Int32
 	c := marketTestClient(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeCode {
@@ -192,6 +193,9 @@ func TestMarketClientMixedQuotesAndMetadata(t *testing.T) {
 	}, func(_ []byte, b []byte) []byte {
 		data := make([]byte, 150)
 		copy(data[:10], b)
+		if b[0] == protocol.ExchangeHKFund.Uint8() {
+			return data
+		}
 		binary.LittleEndian.PutUint32(data[30:34], math.Float32bits(500))
 		return data
 	})
@@ -335,7 +339,7 @@ func TestMarketClientTicks(t *testing.T) {
 		binary.LittleEndian.PutUint16(b[30:32], nature)
 		return b
 	})
-	for _, code := range []string{"sz.000001", "hk.00700", "hk.02800", "cff.IF2609", "us.AAPL"} {
+	for _, code := range []string{"sz.000001", "hk/stock.00700", "hk/fund.02800", "cff.IF2609", "us.AAPL"} {
 		for _, historical := range []bool{false, true} {
 			minute, err := c.GetMinute(code)
 			if historical {
@@ -349,7 +353,7 @@ func TestMarketClientTicks(t *testing.T) {
 				trade, err = c.GetHistoryTrade("20261009", code, 0, 1)
 			}
 			wantDirection := -1
-			if code == "us.AAPL" || code == "hk.02800" {
+			if code == "us.AAPL" || code == "hk/fund.02800" {
 				wantDirection = 0
 			}
 			if err != nil || trade.Count != 1 || trade.List[0].Direction != wantDirection ||
@@ -448,7 +452,7 @@ func TestMarketClientLazyLifecycleAndFailures(t *testing.T) {
 	f := marketTestClient(t, func(_ []byte, b []byte) []byte {
 		return testQuoteResponse(b)
 	}, func(_, _ []byte) []byte { return nil })
-	if r, err := f.GetQuote("sz.000001", "hk.00700"); err == nil || r != nil {
+	if r, err := f.GetQuote("sz.000001", "hk/stock.00700"); err == nil || r != nil {
 		t.Fatal("mixed failure returned partial quotes", r, err)
 	}
 	if err := f.Close(); err != nil {
@@ -507,7 +511,7 @@ func TestMarketClientMinuteCategories(t *testing.T) {
 		}
 		return make([]byte, 20)
 	})
-	for _, code := range []string{"sz.000001", "sh.000001", "hk.00700", "cff.IF2609", "us.AAPL"} {
+	for _, code := range []string{"sz.000001", "sh.000001", "hk/stock.00700", "cff.IF2609", "us.AAPL"} {
 		r, err := c.GetKlineMinute(code, 0, 1)
 		if err != nil || r.Count != 0 {
 			t.Fatal(code, r, err)
@@ -541,7 +545,7 @@ func TestMarketClientCapturedHKDay(t *testing.T) {
 		}
 		return data
 	})
-	r, err := c.GetKlineDay("hk.00700", 0, 1)
+	r, err := c.GetKlineDay("hk/stock.00700", 0, 1)
 	if err != nil || r.Count != 1 || r.List[0].Volume != 20422500 {
 		t.Fatal("captured Tencent cross-validation sample changed", r, err)
 	}
@@ -577,15 +581,15 @@ func TestMarketClientExtendedKlineAmount(t *testing.T) {
 		known    bool
 		volume   int64
 	}{
-		{"hk.00700", protocol.TypeKlineMinute, true, true, 45_600},
-		{"hk.00700", protocol.TypeKline5Minute, false, true, 45_600},
-		{"hk.00700", protocol.TypeKline15Minute, false, true, 45_600},
-		{"hk.00700", protocol.TypeKlineWeek, false, true, 4_560_000},
-		{"hk.00700", protocol.TypeKlineMonth, false, true, 4_560_000},
-		{"hk.00700", protocol.TypeKlineQuarter, false, true, 4_560_000},
-		{"hk.00700", protocol.TypeKlineYear, false, true, 4_560_000},
-		{"hk.02800", protocol.TypeKlineMinute, true, true, 45_600},
-		{"hk.02800", protocol.TypeKlineWeek, false, true, 4_560_000},
+		{"hk/stock.00700", protocol.TypeKlineMinute, true, true, 45_600},
+		{"hk/stock.00700", protocol.TypeKline5Minute, false, true, 45_600},
+		{"hk/stock.00700", protocol.TypeKline15Minute, false, true, 45_600},
+		{"hk/stock.00700", protocol.TypeKlineWeek, false, true, 4_560_000},
+		{"hk/stock.00700", protocol.TypeKlineMonth, false, true, 4_560_000},
+		{"hk/stock.00700", protocol.TypeKlineQuarter, false, true, 4_560_000},
+		{"hk/stock.00700", protocol.TypeKlineYear, false, true, 4_560_000},
+		{"hk/fund.02800", protocol.TypeKlineMinute, true, true, 45_600},
+		{"hk/fund.02800", protocol.TypeKlineWeek, false, true, 4_560_000},
 		{"us.AAPL", protocol.TypeKlineMinute2, true, true, 456},
 		{"us.AAPL", protocol.TypeKline30Minute, false, true, 456},
 		{"us.AAPL", protocol.TypeKline60Minute, false, true, 456},
@@ -636,7 +640,7 @@ func TestMarketClientKlinePagination(t *testing.T) {
 		}
 		return data
 	})
-	r, err := c.GetKlineUntil(9, "hk.00700", func(k Kline) bool { return k.Volume == 29900 })
+	r, err := c.GetKlineUntil(9, "hk/stock.00700", func(k Kline) bool { return k.Volume == 29900 })
 	if err != nil || r.Count != 701 || r.List[0].Volume != 29900 || r.List[700].Volume != 99900 || calls.Load() != 2 {
 		t.Fatal("pagination order/inclusive boundary changed", r, err)
 	}
@@ -1311,6 +1315,7 @@ func TestKlinesBeyondLegacyResponseCount(t *testing.T) {
 }
 
 func TestMarketClientCodeFormats(t *testing.T) {
+	useTestHKStore(t)
 	for _, tc := range []struct {
 		market byte
 		symbol string
@@ -1324,6 +1329,14 @@ func TestMarketClientCodeFormats(t *testing.T) {
 		for _, input := range tc.inputs {
 			t.Run(input, func(t *testing.T) {
 				c := marketTestClient(t, nil, func(h, b []byte) []byte {
+					if strings.HasPrefix(input, "hk.") && len(tc.symbol) == 5 && binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeExQuote {
+						data := make([]byte, 150)
+						copy(data, b)
+						if b[0] == tc.market {
+							binary.LittleEndian.PutUint32(data[30:], math.Float32bits(10))
+						}
+						return data
+					}
 					if binary.LittleEndian.Uint16(h[10:12]) != protocol.TypeExBars ||
 						b[0] != tc.market || strings.TrimRight(string(b[1:10]), "\x00") != tc.symbol {
 						t.Errorf("unexpected request type %x payload %x", h[10:12], b)

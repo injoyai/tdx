@@ -9,6 +9,7 @@ import (
 type (
 	InstrumentLookup   = market.InstrumentLookup
 	InstrumentSnapshot = market.InstrumentSnapshot
+	AssignmentStore    = market.AssignmentStore
 )
 
 // LookupInstrument reports whether the user input requires a snapshot.
@@ -16,6 +17,10 @@ func LookupInstrument(input string) (InstrumentLookup, bool) { return market.Loo
 
 // NewInstrumentSnapshot indexes the completed discovery result returned by GetInstruments.
 func NewInstrumentSnapshot(items []ExInstrument) InstrumentSnapshot {
+	return market.NewInstrumentSnapshot(snapshotInstruments(items))
+}
+
+func snapshotInstruments(items []ExInstrument) []Instrument {
 	var instruments []Instrument
 	for _, item := range items {
 		ex := Exchange(item.Market)
@@ -23,19 +28,19 @@ func NewInstrumentSnapshot(items []ExInstrument) InstrumentSnapshot {
 			instruments = append(instruments, Instrument{Exchange: ex, Code: item.Code})
 		}
 	}
-	return market.NewInstrumentSnapshot(instruments)
+	return instruments
 }
 
-// LoadInstrumentMarkets configures the directory and loads saved market assignments.
-func LoadInstrumentMarkets(dir string) error { return market.LoadInstrumentMarkets(dir) }
+// FileStore configures local assignment persistence in <dir>/<prefix>.json.
+func FileStore(dir string) MarketMiddleware { return market.FileStore(dir) }
 
-// ImportInstruments imports a completed GetInstruments result into the markets.
-func ImportInstruments(items []ExInstrument) error {
-	instruments := make([]Instrument, 0, len(items))
-	for _, item := range items {
-		instruments = append(instruments, Instrument{Exchange: Exchange(item.Market), Code: item.Code})
-	}
-	return market.ImportInstruments(instruments)
+// WithStore loads a custom assignment store. Passing nil resets the market
+// to an empty in-memory table.
+func WithStore(store AssignmentStore) MarketMiddleware { return market.WithStore(store) }
+
+// WithInstruments merges matching assignments from GetInstruments once.
+func WithInstruments(items []ExInstrument) MarketMiddleware {
+	return market.WithInstruments(snapshotInstruments(items))
 }
 
 // ResolveInstrument parses a code using a supplied snapshot or the market's known assignments.

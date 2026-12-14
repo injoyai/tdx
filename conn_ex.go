@@ -186,31 +186,28 @@ func (c *ExConn) instrumentWithQuote(code string) (protocol.Instrument, protocol
 }
 
 func (c *ExConn) probeInstrument(lookup protocol.InstrumentLookup) (protocol.Instrument, *protocol.ExQuote, error) {
-	var found protocol.Instrument
-	var quote *protocol.ExQuote
 	writer := c.currentWriter()
-	for _, exchange := range lookup.Exchanges {
-		i := protocol.Instrument{Exchange: exchange, Code: lookup.Code}
-		q, err := c.instrumentQuote(i)
+	var quote *protocol.ExQuote
+	i, err := lookup.Probe(c.requestContext(), func(candidate protocol.Instrument) (bool, error) {
+		q, err := c.instrumentQuote(candidate)
 		if err != nil {
-			return protocol.Instrument{}, nil, fmt.Errorf("%s 无法确认候选市场 %d: %w", lookup, exchange, err)
+			return false, err
 		}
 		if c.currentWriter() != writer {
-			return protocol.Instrument{}, nil, fmt.Errorf("%s 扩展行情连接在市场确认期间变更", lookup)
+			return false, errors.New("扩展行情连接在市场确认期间变更")
 		}
 		// 缺少行情的候选市场可能回显请求身份，其余字段全部为零。
-		if *q == (protocol.ExQuote{Market: exchange.Uint8(), Code: lookup.Code}) {
-			continue
+		if *q == (protocol.ExQuote{Market: candidate.Exchange.Uint8(), Code: candidate.Code}) {
+			return false, nil
 		}
-		if quote != nil {
-			return protocol.Instrument{}, nil, fmt.Errorf("%s 同时在通达信市场 %d 和 %d 返回有效报价", lookup, found.Exchange, exchange)
-		}
-		found, quote = i, q
+		quote = q
+		return true, nil
+	})
+	// 探测期间导入名录可能改变归属，不能复用其他市场的报价。
+	if err != nil || (quote != nil && quote.Market != i.Exchange.Uint8()) {
+		quote = nil
 	}
-	if quote == nil {
-		return protocol.Instrument{}, nil, fmt.Errorf("%s 未取得可确认市场的报价（候选市场 %s）", lookup, lookup.Candidates())
-	}
-	return found, quote, nil
+	return i, quote, err
 }
 
 func (c *ExConn) scanInstruments() ([]protocol.ExInstrument, error) {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/injoyai/tdx/v2"
@@ -29,6 +30,10 @@ func migrationPool(t *testing.T, extended, hasDaily bool) *tdx.Pool {
 			return
 		}
 		defer conn.Close()
+		instruments := []struct {
+			market byte
+			code   string
+		}{{74, "AAPL"}, {74, "MSFT"}, {74, "NVDA"}, {31, "00700"}, {49, "00823"}}
 		for {
 			h := make([]byte, 12)
 			if _, err := io.ReadFull(conn, h); err != nil {
@@ -58,15 +63,11 @@ func migrationPool(t *testing.T, extended, hasDaily bool) *tdx.Pool {
 				}
 			case protocol.TypeExCount:
 				data = make([]byte, 23)
-				binary.LittleEndian.PutUint32(data[19:], 5)
+				binary.LittleEndian.PutUint32(data[19:], uint32(len(instruments)))
 			case protocol.TypeExInstrument:
-				codes := []struct {
-					market byte
-					code   string
-				}{{74, "AAPL"}, {74, "MSFT"}, {74, "NVDA"}, {31, "00700"}, {49, "00823"}}
-				start := min(int(binary.LittleEndian.Uint32(b)), len(codes))
+				start := min(int(binary.LittleEndian.Uint32(b)), len(instruments))
 				count := int(binary.LittleEndian.Uint16(b[4:]))
-				codes = codes[start:min(start+count, len(codes))]
+				codes := instruments[start:min(start+count, len(instruments))]
 				data = make([]byte, 6+64*len(codes))
 				binary.LittleEndian.PutUint16(data[4:], uint16(len(codes)))
 				for n, code := range codes {
@@ -109,7 +110,12 @@ func migrationPool(t *testing.T, extended, hasDaily bool) *tdx.Pool {
 			case protocol.TypeExQuote:
 				data = make([]byte, 150)
 				copy(data, b)
-				binary.LittleEndian.PutUint32(data[30:34], math.Float32bits(10))
+				for _, item := range instruments {
+					if item.market == b[0] && item.code == strings.TrimRight(string(b[1:10]), "\x00") {
+						binary.LittleEndian.PutUint32(data[30:34], math.Float32bits(10))
+						break
+					}
+				}
 			case protocol.TypeExBarsRange:
 				data = make([]byte, 46)
 				binary.LittleEndian.PutUint16(data[12:], 1)

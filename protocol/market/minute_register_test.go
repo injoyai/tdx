@@ -3,17 +3,13 @@ package market
 import (
 	"sync"
 	"testing"
+
+	"github.com/injoyai/tdx/v2/internal/markettest"
 )
 
 func TestMarketMinuteRegistration(t *testing.T) {
 	const stock ID = "sh/stock"
-	for _, id := range []ID{MarketSH, stock} {
-		t.Cleanup(func() {
-			if err := id.ResetMinuteMiddlewares(); err != nil {
-				t.Error(err)
-			}
-		})
-	}
+	t.Cleanup(markettest.SnapshotMinutes())
 	check := func(code, want string) {
 		t.Helper()
 		i, err := ParseInstrument(code)
@@ -41,54 +37,47 @@ func TestMarketMinuteRegistration(t *testing.T) {
 	}
 	check("sh.600000", "")
 	check("sh.510300", "")
-	must(MarketSH.UseMinute(SplitAuction, TradeFallback))
-	check("sh.600000", "sf")
-	must(MarketSH.SetMinuteMiddlewares(TradeFallback))
-	check("sh.600000", "f")
-	check("sh.510300", "f")
+	input := []Middleware{SplitAuction}
+	must(MarketSH.Use(input...))
+	input[0] = nil
+	check("sh.600000", "s")
+	check("sh.510300", "s")
 	check("sh.000001", "")
 	check("sh.110075", "")
 	check("sz.000001", "")
+
 	fund := Instrument{Exchange: ExchangeSH, Code: "510300"}
 	before, _ := fund.Rules()
-	must(stock.SetMinuteMiddlewares())
+	must(stock.Use(TradeFallback))
 	if after, _ := fund.Rules(); before.MinuteRevision != after.MinuteRevision {
 		t.Fatal("股票配置影响了基金版本")
 	}
-	check("sh.600000", "")
-	check("sh.510300", "f")
-	must(stock.UseMinute(SplitAuction))
-	check("sh/stock.600000", "s")
-	must(stock.ResetMinuteMiddlewares())
-	check("sh.600000", "f")
-	input := []MinuteMiddleware{SplitAuction}
-	must(MarketSH.SetMinuteMiddlewares(input...))
-	input[0] = nil
-	if MarketSH.UseMinute(nil) == nil || MarketSH.SetMinuteMiddlewares(MinuteFunc(nil)) == nil ||
-		MarketSH.SetMinuteMiddlewares(SplitAuction, SplitAuction) == nil || ID("missing-market").SetMinuteMiddlewares() == nil {
-		t.Fatal("无效配置未被拒绝")
-	}
-	check("sh.600000", "s")
-	must(MarketSH.UseMinute(TradeFallback))
+	check("sh/stock.600000", "sf")
 	check("sh.600000", "sf")
-	must(MarketSH.SetMinuteMiddlewares())
-	check("sh.600000", "")
-	must(MarketSH.ResetMinuteMiddlewares())
-	check("sh.600000", "")
+	check("sh.510300", "s")
+
+	// 同一内置步骤在市场和品种同时注册时只执行一次。
+	must(MarketSH.Use(TradeFallback))
+	check("sh.600000", "sf")
+	check("sh.510300", "sf")
+	identity := MarketSH.MinuteIdentity()
+	must(MarketSH.Use())
+	if MarketSH.MinuteIdentity() != identity || MarketSH.Use(nil) == nil || MarketSH.Use(MinuteFunc(nil)) == nil ||
+		MarketSZ.Use(SplitAuction, SplitAuction) == nil || ID("missing-market").Use() == nil {
+		t.Fatal("空调用改变配置或无效配置未被拒绝")
+	}
+	check("sh.600000", "sf")
+	check("sz.000001", "")
 }
 
 func TestMarketMinuteConcurrentAppend(t *testing.T) {
 	const id ID = "sz/stock"
-	t.Cleanup(func() {
-		if err := id.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(markettest.SnapshotMinutes())
 	i, err := ParseInstrument("sz.000001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := id.UseMinute(SplitAuction); err != nil {
+	if err := id.Use(SplitAuction); err != nil {
 		t.Fatal(err)
 	}
 	fn := MinuteFunc(func(c *MinuteContext) error { c.Bars[0].Volume++; return nil })
@@ -96,7 +85,7 @@ func TestMarketMinuteConcurrentAppend(t *testing.T) {
 	var wg sync.WaitGroup
 	for range n {
 		wg.Go(func() {
-			if err := id.UseMinute(fn); err != nil {
+			if err := id.Use(fn); err != nil {
 				t.Error(err)
 			}
 			rules, _ := i.Rules()
@@ -111,17 +100,13 @@ func TestMarketMinuteConcurrentAppend(t *testing.T) {
 	}
 }
 
-func enableTestMinutes(t *testing.T, steps ...MinuteMiddleware) {
+func enableTestMinutes(t *testing.T, steps ...Middleware) {
 	t.Helper()
+	t.Cleanup(markettest.SnapshotMinutes())
 	for _, id := range []ID{MarketSH, MarketSZ, MarketBJ} {
-		if err := id.SetMinuteMiddlewares(steps...); err != nil {
+		if err := id.Use(steps...); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if err := id.ResetMinuteMiddlewares(); err != nil {
-				t.Error(err)
-			}
-		})
 	}
 }
 
@@ -137,6 +122,31 @@ func TestDefaultMinuteMiddlewaresEmpty(t *testing.T) {
 		}
 		if a, err := i.Auction(); a != nil || err != nil {
 			t.Fatal(code, a, err)
+		}
+	}
+}
+
+func TestMarketUseValidatesBatchBeforeAppend(t *testing.T) {
+	for _, id := range []ID{MarketHK, MarketUS, "sh/index", "sh/bond", "missing"} {
+		if err := id.Use(SplitAuction); err == nil {
+			t.Fatalf("%s accepted unsupported auction splitting", id)
+		}
+	}
+	const id ID = "sh/stock"
+	t.Cleanup(markettest.SnapshotMinutes())
+	var split MinuteMiddleware = SplitAuction
+	if err := id.Use(split); err != nil {
+		t.Fatal(err)
+	}
+	before := id.MinuteIdentity()
+	for _, steps := range [][]Middleware{
+		{TradeFallback, nil},
+		{TradeFallback, MinuteFunc(nil)},
+		{TradeFallback, SplitAuction},
+		{TradeFallback, WithStore(nil)},
+	} {
+		if err := id.Use(steps...); err == nil || id.MinuteIdentity() != before {
+			t.Fatal("invalid batch changed minute settings", err)
 		}
 	}
 }

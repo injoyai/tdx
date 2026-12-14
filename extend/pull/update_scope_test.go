@@ -9,6 +9,7 @@ import (
 	"github.com/injoyai/tdx/v2/extend/model"
 	"github.com/injoyai/tdx/v2/extend/storage"
 	"github.com/injoyai/tdx/v2/extend/storage/sqlite"
+	"github.com/injoyai/tdx/v2/internal/markettest"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -197,20 +198,15 @@ func TestMinuteUpdateKeyIsolation(t *testing.T) {
 	cfg.Day, cfg.Minute = true, false
 	days := minuteTestService(t, cfg)
 	sh, sz, day := minutes.updateKey("pull:sh"), minutes.updateKey("pull:sz"), days.updateKey("pull:sh")
-	if err := id.UseMinute(protocol.TradeFallback); err != nil {
+	restore := markettest.SnapshotMinutes()
+	t.Cleanup(restore)
+	if err := id.Use(protocol.TradeFallback); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := id.ResetMinuteMiddlewares(); err != nil {
-			t.Error(err)
-		}
-	})
 	if minutes.updateKey("pull:sh") == sh || minutes.updateKey("pull:sz") != sz || days.updateKey("pull:sh") != day {
 		t.Fatal("沪市注册补线应只影响沪市分钟任务")
 	}
-	if err := id.ResetMinuteMiddlewares(); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	if minutes.updateKey("pull:sh") != sh {
 		t.Fatal("恢复相同配置后应复用原任务标记")
 	}
