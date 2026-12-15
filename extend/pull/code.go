@@ -8,7 +8,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-// ParseCode resolves a market-qualified code such as us.ANT or cff.IF2609.
+// ParseCode resolves a market-qualified code or a domestic shorthand to its storage key.
 // Numeric HK codes may need a snapshot.
 func ParseCode(s string) (model.Code, error) {
 	return ParseCodeWithSnapshot(s, protocol.InstrumentSnapshot{})

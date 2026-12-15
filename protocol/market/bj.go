@@ -7,7 +7,7 @@ const (
 
 var bjProducts = productRules{
 	{ExchangeBJ, isBJIndex, standardSecurityInfo(SecurityIndex)},
-	{ExchangeBJ, isBJStock, standardSecurityInfo(SecurityStock)},
+	{ExchangeBJ, bj{}.isStock, standardSecurityInfo(SecurityStock)},
 }
 
 type bj struct{}
@@ -36,8 +36,10 @@ func (bj) Rules(i Instrument) (InstrumentRules, error) {
 	return bjProducts.domesticRules(i, ExchangeBJ)
 }
 
+func (bj) isStock(code string) bool { return len(code) == 6 && code[:2] == "92" }
+
 func init() {
-	registerMarket(bj{})
+	registerDomestic(bj{})
 	// 通达信没有单独的北交所指数名录接口，tdxbjmore.cfg 也未完整收录指数。
 	// 默认名录和应用导入走同一入口，报表已有的记录优先。
 	if err := ID("bj/index").Use(WithCodes([]CodeEntry{

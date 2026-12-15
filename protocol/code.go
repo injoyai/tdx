@@ -3,7 +3,7 @@ package protocol
 import "github.com/injoyai/tdx/v2/protocol/market"
 
 // DecodeCode 返回协议市场编号和证券代码主体。支持市场.代码和已注册的完整市场键.代码。
-// 市场键不区分大小写。沪深北还支持简称直接拼接六位数字，如 SH600000。
+// 市场键不区分大小写。沪深北支持简称直拼六位数字，也支持省略股票前缀，如 600000。
 // 与 ParseInstrument 相比，DecodeCode 也支持尚未接入统一 Client 的原始协议市场。
 func DecodeCode(code string) (Exchange, string, error) { return market.DecodeCode(code) }
 

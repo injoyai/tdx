@@ -271,7 +271,7 @@ Codes: []string{
 
 `model.Code.Key()` 对港股股票、基金和指数统一使用 `hk` 前缀，例如 `hk.00700`、`hk.02800`、`hk.HSI`。存储接口仍使用市场类别和代码主体来标识证券，如 `{hk/stock, 00700}` 和 `{hk/index, HSI}`。
 
-> 平安银行用 `sz.000001`，上证指数用 `sh.000001`。裸代码会报错。
+> 沪深北股票可直接输入六位数字。平安银行用 `000001` 或 `sz.000001`，上证指数用 `sh.000001`。
 > 其余港股指数（HZ50xx/CESxxx 等）用完整键指定，如 `hk/index.CES120`。香港基金的存储目录为 `hk/fund`。
 
 ---
@@ -519,4 +519,4 @@ go test ./extend/pull/... -count=1
 
 > 存储/合并/单位换算均有单测（离线）；全市场拉取需联网，见 `examples/pull`。
 
-协议市场与 `protocol.ParseInstrument` 共用解析规则。查询时，市场简称、完整市场键和应用专有 Unit 名称均不区分大小写。自定义 Unit 保留注册名称和代码主体的大小写。品种键不增加 Unit 或调度配置。仅 `sh`、`sz`、`bj` 支持简称直接拼接六位数字。`SH600000`、`sh.600000`、`Sh/Stock.600000` 均使用 `sh` 的调度及 `sh/day/sh600000.db`。通过 `pull.ParseCode` 获取存储标识，跨市场再次查询时用 `Instrument.QueryCode()`。
+协议市场与 `protocol.ParseInstrument` 共用解析规则。查询时，市场简称、完整市场键和应用专有 Unit 名称均不区分大小写。自定义 Unit 保留注册名称和代码主体的大小写。品种键不增加 Unit 或调度配置。仅 `sh`、`sz`、`bj` 支持简称直接拼接六位数字。`600000`、`SH600000`、`sh.600000`、`Sh/Stock.600000` 均使用 `sh` 的调度及 `sh/day/sh600000.db`。通过 `pull.ParseCode` 获取存储标识，跨市场再次查询时用 `Instrument.QueryCode()`。

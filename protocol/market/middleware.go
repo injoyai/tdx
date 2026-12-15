@@ -11,14 +11,17 @@ func (minuteBuiltin) marketMiddleware()        {}
 func (MinuteFunc) marketMiddleware()           {}
 func (assignmentMiddleware) marketMiddleware() {}
 func (codeMiddleware) marketMiddleware()       {}
+func (codeFormat) marketMiddleware()           {}
 
 // Use appends a batch of minute steps or applies one market configuration.
 // Register minute steps at startup. They are shared by all clients for the
 // lifetime of the process. An empty call leaves the configuration unchanged.
-// Storage, instrument assignments and code imports each require a separate call.
+// Each non-minute configuration requires a separate call.
 func (m ID) Use(steps ...Middleware) error {
 	if len(steps) == 1 {
 		switch step := steps[0].(type) {
+		case codeFormat:
+			return step.apply(m)
 		case codeMiddleware:
 			return step.apply(m)
 		case assignmentMiddleware:

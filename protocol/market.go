@@ -40,6 +40,8 @@ type (
 var DomesticSession = market.DomesticSession
 
 const (
+	CompactCode              = market.CompactCode
+	BareStock                = market.BareStock
 	SplitAuction             = market.SplitAuction
 	TradeFallback            = market.TradeFallback
 	TradeNeutral             = market.TradeNeutral
@@ -137,7 +139,8 @@ func StandardExchanges() []Exchange { return market.StandardExchanges() }
 // ParseExchange parses an exchange abbreviation, name, or wire identifier.
 func ParseExchange(s string) (Exchange, error) { return market.ParseExchange(s) }
 
-// ParseInstrument parses the exchange and bare code of a security.
+// ParseInstrument resolves a market-qualified code or a registered shorthand
+// such as SH600000 or 600000 to its exchange and symbol.
 func ParseInstrument(s string) (Instrument, error) { return market.ParseInstrument(s) }
 
 func standardMarketInfo(code string) InstrumentRules {

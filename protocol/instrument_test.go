@@ -60,6 +60,8 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 	}{
 		{"SH.600000", ExchangeSH, "600000"}, {"Sh.600000", ExchangeSH, "600000"},
 		{"SH600000", ExchangeSH, "600000"}, {"Sz000001", ExchangeSZ, "000001"}, {"BJ899050", ExchangeBJ, "899050"},
+		{"600000", ExchangeSH, "600000"}, {"000001", ExchangeSZ, "000001"}, {"920000", ExchangeBJ, "920000"},
+		{" 301001 ", ExchangeSZ, "301001"}, {"688001", ExchangeSH, "688001"}, {"sh000001", ExchangeSH, "000001"},
 		{"SH/INDEX.000001", ExchangeSH, "000001"}, {"HK/Stock.00700", ExchangeHK, "00700"},
 		{"us/Stock.AAPL", ExchangeUS, "AAPL"}, {"US.BRK.B", ExchangeUS, "BRK.B"},
 		{"CfF.IF2609", ExchangeCFF, "IF2609"}, {"CFF.if2609", ExchangeCFF, "if2609"},
@@ -87,7 +89,8 @@ func TestParseInstrumentMarketPriority(t *testing.T) {
 
 func TestInstrumentRejectsInvalidMarketForms(t *testing.T) {
 	for _, input := range []string{
-		"600000", "000001", "上海600000", "上海.600000",
+		"00001", "6000000", "60000A", "６０００００", "92000-", "0.00001", "上海600000", "上海.600000",
+		"399001", "899050", "510300", "159915", "110075", "123126", "880001", "999999", "400001",
 		"sh60000", "sz0000010", "bj89905A", "sh/stock600000", "hk000001", "us123456", "wi123456",
 		"1.600000", "600000.sh", "600000.SH", "600000.1", "000001.sh/index", "SH/INDEX.600000",
 		"HK00700", "00700", "00700.31", "hk00700", "HKL", "HSI", "HSI.hk/index", "香港基金02800", "02800.香港基金",

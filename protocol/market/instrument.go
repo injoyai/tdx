@@ -218,16 +218,15 @@ func (m ID) ParseInstrument(body string) (Instrument, error) {
 }
 
 // ParseInstrument matches the market prefix or full key before the first dot case-insensitively.
-// Only sh, sz and bj may omit the dot before a six-digit symbol.
+// Inputs without a dot use the registered CompactCode and BareStock formats.
 func ParseInstrument(s string) (Instrument, error) { return parseInstrument(s, false) }
 
 func parseInstrument(s string, allowRaw bool) (Instrument, error) {
 	prefix, body, ok := strings.Cut(strings.TrimSpace(s), ".")
 	prefix = marketNameKey(prefix)
-	if !ok && len(prefix) == 8 {
-		switch id := ID(prefix[:2]); id {
-		case MarketSH, MarketSZ, MarketBJ:
-			return id.ParseInstrument(prefix[2:])
+	if !ok {
+		if id, symbol := matchCode(prefix); id != "" {
+			return id.ParseInstrument(symbol)
 		}
 	}
 	if !ok || prefix == "" || body == "" {

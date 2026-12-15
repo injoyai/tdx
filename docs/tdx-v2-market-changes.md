@@ -67,7 +67,7 @@ go test ./...
 
 **基线**：`WIX.US` 被解释为市场 12 的 `X.US`；`USB.US` 被解释为市场 74 的 `B.US`。`600000.257` 与 `600000.-255` 都因 uint8 回绕而进入上海。
 
-**当前规则** 市场简称和完整市场键不区分大小写，首个点之后为代码主体。仅 `sh`、`sz`、`bj` 后接六位数字时可省略点。`MarketInfo.Products` 按交易所和品种注册，完整键按 `Instrument.Kind()` 校验。`protocol.Products()` 枚举品种，`protocol.Markets()` 仍按代码来源和存储路由枚举。SDK、pull 和 HTTP 都拒绝裸代码和市场后缀。
+**当前规则** 市场简称和完整市场键不区分大小写，首个点之后为代码主体。沪深北通过 `CompactCode` 支持简称直拼六位数字，通过 `BareStock` 接受唯一匹配股票号段的六位裸码。`MarketInfo.Products` 按交易所和品种注册，完整键按 `Instrument.Kind()` 校验。`protocol.Products()` 枚举品种，`protocol.Markets()` 仍按代码来源和存储路由枚举。SDK、pull 和 HTTP 都拒绝其他裸代码和市场后缀。
 
 **验收** `us.WIX`、`us.USB` 和 `us.BRK.B` 保留完整主体。`sh/index.000001` 与 `sh.000001` 使用同一条路由，`sh/index.600000` 在发包前失败。
 

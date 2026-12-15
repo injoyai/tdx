@@ -1,10 +1,43 @@
 package protocol_test
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/injoyai/tdx/v2/protocol"
 )
+
+func TestCodeFormatMiddleware(t *testing.T) {
+	for _, id := range []protocol.MarketID{"sh/index", "sz/fund", "hk/stock", "us", "missing"} {
+		if id.Use(protocol.CompactCode) == nil || id.Use(protocol.BareStock) == nil {
+			t.Fatalf("%s accepted domestic stock formats", id)
+		}
+	}
+	const stock protocol.MarketID = "sh/stock"
+	if stock.Use(protocol.CompactCode) == nil || protocol.MarketSH.Use(protocol.BareStock) == nil ||
+		protocol.MarketSH.Use(protocol.CompactCode, protocol.SplitAuction) == nil {
+		t.Fatal("accepted a format at the wrong scope or in a mixed batch")
+	}
+
+	// Reapplying defaults concurrently must preserve the unique stock route.
+	var wg sync.WaitGroup
+	for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
+		wg.Go(func() {
+			if err := id.Use(protocol.CompactCode); err != nil {
+				t.Error(err)
+			}
+			if err := (id + "/stock").Use(protocol.BareStock); err != nil {
+				t.Error(err)
+			}
+			for _, input := range []string{"600000", "SH600000"} {
+				if i, err := protocol.ParseInstrument(input); err != nil || i.CodeKey() != "sh/stock.600000" {
+					t.Errorf("%s: %v, %v", input, i, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
 
 type assignmentStore struct {
 	loads, saves int

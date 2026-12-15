@@ -91,27 +91,6 @@ func IsBJStock(code string) bool {
 	return ex == ExchangeBJ && kind == SecurityStock
 }
 
-func isSHStock(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return code[:1] == "6"
-}
-
-func isSZStock(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return code[:1] == "0" || code[:2] == "30"
-}
-
-func isBJStock(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return code[:2] == "92"
-}
-
 func IsETF(code string) bool {
 	ex, kind := standardKind(code)
 	return (ex == ExchangeSH || ex == ExchangeSZ) && kind == SecurityFund
@@ -171,17 +150,17 @@ func isBJIndex(code string) bool {
 	return code[:3] == "899"
 }
 
-// AddPrefix is an explicit conversion helper. Query parsers never infer a market.
+// AddPrefix also infers prefixes for non-stock products, unlike BareStock.
 func AddPrefix(code string) string {
 	if len(code) != 6 || !isDigits(code) {
 		return code
 	}
 	switch {
-	case isSZStock(code), isSZETF(code), isSZIndex(code), isSZBond(code):
+	case sz{}.isStock(code), isSZETF(code), isSZIndex(code), isSZBond(code):
 		return "sz." + code
-	case isSHStock(code), isSHETF(code), isSHIndex(code), isBlock(code), isSHBond(code):
+	case sh{}.isStock(code), isSHETF(code), isSHIndex(code), isBlock(code), isSHBond(code):
 		return "sh." + code
-	case isBJStock(code), isBJIndex(code):
+	case bj{}.isStock(code), isBJIndex(code):
 		return "bj." + code
 	}
 	return code

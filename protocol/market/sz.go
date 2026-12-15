@@ -9,7 +9,7 @@ var szProducts = productRules{
 	{ExchangeSZ, isSZETF, fundRules()},
 	{ExchangeSZ, isSZIndex, standardSecurityInfo(SecurityIndex)},
 	{ExchangeSZ, isSZBond, standardSecurityInfo(SecurityBond)},
-	{ExchangeSZ, isSZStock, standardSecurityInfo(SecurityStock)},
+	{ExchangeSZ, sz{}.isStock, standardSecurityInfo(SecurityStock)},
 }
 
 type sz struct{}
@@ -35,4 +35,8 @@ func (sz) Rules(i Instrument) (InstrumentRules, error) {
 	return szProducts.domesticRules(i, ExchangeSZ)
 }
 
-func init() { registerMarket(sz{}) }
+func (sz) isStock(code string) bool {
+	return len(code) == 6 && (code[0] == '0' || code[:2] == "30")
+}
+
+func init() { registerDomestic(sz{}) }

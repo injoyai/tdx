@@ -10,7 +10,7 @@ var shProducts = productRules{
 	{ExchangeSH, isSHETF, fundRules()},
 	{ExchangeSH, isSHIndex, standardSecurityInfo(SecurityIndex)},
 	{ExchangeSH, isSHBond, standardSecurityInfo(SecurityBond)},
-	{ExchangeSH, isSHStock, standardSecurityInfo(SecurityStock)},
+	{ExchangeSH, sh{}.isStock, standardSecurityInfo(SecurityStock)},
 }
 
 type sh struct{}
@@ -36,4 +36,6 @@ func (sh) Rules(i Instrument) (InstrumentRules, error) {
 	return shProducts.domesticRules(i, ExchangeSH)
 }
 
-func init() { registerMarket(sh{}) }
+func (sh) isStock(code string) bool { return len(code) == 6 && code[0] == '6' }
+
+func init() { registerDomestic(sh{}) }

@@ -28,12 +28,12 @@ func TestGbbqHTTPEffectiveDay(t *testing.T) {
 func TestGbbqHTTPCodeForms(t *testing.T) {
 	at := time.Date(2026, 10, 19, 0, 0, 0, 0, protocol.Location())
 	g := fetchTestGbbq(t, []*protocol.Gbbq{{Code: "sz.000001", Time: at, Category: 5, C3: 100, C4: 200}})
-	for _, code := range []string{"sz.000001", "sz/stock.000001", "SZ000001", "Sz.000001", "SZ/Stock.000001"} {
+	for _, code := range []string{"000001", "sz.000001", "sz/stock.000001", "SZ000001", "Sz.000001", "SZ/Stock.000001"} {
 		if got := g.GetEquity(code, at); got == nil || got.Float != 100 {
 			t.Fatalf("%s: %+v", code, got)
 		}
 	}
-	for _, code := range []string{"hk.00001", "invalid", "", "000001.SZ", "000001", "sz/index.000001"} {
+	for _, code := range []string{"hk.00001", "invalid", "", "000001.SZ", "00001", "sz/index.000001"} {
 		if got := g.GetEquity(code, at); got != nil {
 			t.Fatalf("invalid code %s: %+v", code, got)
 		}

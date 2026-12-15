@@ -492,7 +492,7 @@ func TestMarketClientValidationBeforeDial(t *testing.T) {
 			t.Errorf("validation %d passed", j)
 		}
 	}
-	for _, code := range []string{"ANT", "SHOP", "BRK.B", "usANT", "cff/IF2609", "CSI000300", "sh/index.600000", "sh/stock.000001", "600000", "hk00700", "SH/INDEX.600000", "600000.sh", "600000.1", "00700.31"} {
+	for _, code := range []string{"ANT", "SHOP", "BRK.B", "usANT", "cff/IF2609", "CSI000300", "sh/index.600000", "sh/stock.000001", "00001", "399001", "hk00700", "SH/INDEX.600000", "600000.sh", "600000.1", "00700.31"} {
 		if _, err := c.GetQuote(code); err == nil {
 			t.Errorf("GetQuote(%q) accepted an invalid security code", code)
 		}
@@ -1340,6 +1340,37 @@ func TestKlinesBeyondLegacyResponseCount(t *testing.T) {
 	}
 }
 
+func TestMarketClientDomesticCodeFormats(t *testing.T) {
+	for _, tc := range []struct {
+		market protocol.Exchange
+		symbol string
+		index  bool
+		inputs []string
+	}{
+		{protocol.ExchangeSZ, "000001", false, []string{"000001", "SZ000001", "sz.000001", "sz/stock.000001"}},
+		{protocol.ExchangeSH, "600000", false, []string{"600000", "sh600000", "sh.600000", "sh/stock.600000"}},
+		{protocol.ExchangeBJ, "920000", false, []string{"920000", "bj920000", "bj.920000", "bj/stock.920000"}},
+		{protocol.ExchangeSH, "000001", true, []string{"sh000001", "sh.000001", "sh/index.000001"}},
+	} {
+		want := protocol.Instrument{Exchange: tc.market, Code: tc.symbol}
+		t.Run(want.String(), func(t *testing.T) {
+			c := marketTestClient(t, func(h, b []byte) []byte {
+				if binary.LittleEndian.Uint16(h[10:12]) != protocol.TypeKline || len(b) < 8 ||
+					binary.LittleEndian.Uint16(b) != uint16(tc.market) || string(b[2:8]) != tc.symbol {
+					t.Errorf("unexpected request type %x payload %x", h[10:12], b)
+				}
+				return testStandardBar(tc.index)
+			}, nil)
+			for _, input := range tc.inputs {
+				r, err := c.GetKlineDay(input, 0, 1)
+				if err != nil || r.Count != 1 || r.Instrument != want {
+					t.Fatalf("GetKlineDay(%q): %v, %v", input, r, err)
+				}
+			}
+		})
+	}
+}
+
 func TestMarketClientCodeFormats(t *testing.T) {
 	useTestHKStore(t)
 	for _, tc := range []struct {
@@ -1441,11 +1472,16 @@ func (standardRouteMarket) Rules(protocol.Instrument) (protocol.InstrumentRules,
 	return r, nil
 }
 
-func TestNamelessMarketRejectsBareCodes(t *testing.T) {
+func TestNamelessMarketDoesNotCaptureBareCodes(t *testing.T) {
 	const id protocol.MarketID = "emptyex"
 	check := func() {
 		t.Helper()
-		for _, code := range []string{"600000", "000001", "899050", "HKL"} {
+		for code, want := range map[string]string{"600000": "sh.600000", "000001": "sz.000001", "920000": "bj.920000"} {
+			if i, err := protocol.ParseInstrument(code); err != nil || i.QueryCode() != want {
+				t.Errorf("bare code %q resolved to %v, %v, want %s", code, i, err, want)
+			}
+		}
+		for _, code := range []string{"899050", "HKL"} {
 			if i, err := protocol.ParseInstrument(code); err == nil {
 				t.Errorf("bare code %q resolved to %v", code, i)
 			}

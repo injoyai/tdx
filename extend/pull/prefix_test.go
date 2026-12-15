@@ -19,8 +19,9 @@ func TestMarketPrefixForms(t *testing.T) {
 		market protocol.MarketID
 		code   string
 	}{
-		{[]string{"sh600000", "SH600000", "sh.600000", "SH.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
-		{[]string{"sz000001", "sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
+		{[]string{"600000", "sh600000", "SH600000", "sh.600000", "SH.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
+		{[]string{"000001", "sz000001", "sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
+		{[]string{"920000", "bj920000", "bj.920000", "bj/stock.920000"}, protocol.MarketBJ, "bj920000"},
 		{[]string{"bj920001", "bj.920001", "bj/stock.920001"}, protocol.MarketBJ, "bj920001"},
 		{[]string{"sh000001", "sh.000001", "sh/index.000001"}, protocol.MarketSH, "sh000001"},
 		{[]string{"sz.399001", "sz/index.399001"}, protocol.MarketSZ, "sz399001"},
@@ -96,7 +97,8 @@ func TestBuiltinParsersAgree(t *testing.T) {
 func TestParseCodeRejectsInvalidMarketForms(t *testing.T) {
 	registerMockOnce.Do(func() { Register(&mockUnit{name: "test"}) })
 	for _, input := range []string{
-		"HK00700", "hk00700", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "Aa12.TESTEX",
+		"HK00700", "hk00700", "00001", "399001", "899050", "510300", "110075", "880001",
+		"600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "Aa12.TESTEX",
 		"sh/index.600000", "sh/stock.000001", "sz/block.880001", "bj/fund.920001", "sh/other.019001",
 		"ANT", "SHOP", "BRK.B", "usANT", "usBRK.B", "us/stockAAPL",
 		"cffIF2609", "cff/IF2609", "CSI000300", "WIA_IXIC", "hk/indexHSI", "TESTone", "test/one", "test.", "hi.HSI",
