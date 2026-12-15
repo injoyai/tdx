@@ -14,16 +14,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-type snapshotPool struct{ tdx.Client }
-
-func (p snapshotPool) DoContext(ctx context.Context, fn func(tdx.Client) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return fn(p.Client)
-}
-
-type snapshotSource struct{ tdx.Client }
+type snapshotSource struct{ tdx.StClient }
 
 func (snapshotSource) GetCodeAll(ex protocol.Exchange) (*tdx.CodeResp, error) {
 	if ex != 238 && ex != 239 {
@@ -67,7 +58,7 @@ func TestFetchCodesKeepsStandardRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := pull.New(&pull.Config{Pool: snapshotPool{snapshotSource{}}, Retry: 1})
+	s, err := pull.New(&pull.Config{Pool: singlePool[tdx.StClient]{snapshotSource{}}, Retry: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

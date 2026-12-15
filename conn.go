@@ -128,7 +128,7 @@ func (cn *conn) Close() error {
 	return cn.native.Close()
 }
 
-// Done 在当前连接断开时关闭；重连后须重新取得信号。
+// Done 在客户端运行循环结束时关闭。自动重连期间保持打开。
 func (cn *conn) Done() <-chan struct{} { return cn.native.Done() }
 
 // Closed 报告当前连接是否已断开，不表示是否允许自动重连。

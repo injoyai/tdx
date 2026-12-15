@@ -15,6 +15,44 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
+type contextClient struct {
+	Client
+	ctx context.Context
+}
+
+func (c *contextClient) WithContext(ctx context.Context) Client {
+	return &contextClient{Client: c.Client, ctx: ctx}
+}
+
+func TestWithContextCustomClient(t *testing.T) {
+	base := &contextClient{Client: NewClient()}
+	defer base.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	view := WithContext[Client](ctx, base).(*contextClient)
+	if view.ctx != ctx || base.ctx != nil {
+		t.Fatal("custom request view not bound independently")
+	}
+	if WithContext(ctx, base) != base {
+		t.Fatal("custom hook returning Client cannot provide a concrete request view")
+	}
+	plain := &struct{ Client }{base}
+	if WithContext(ctx, plain) != plain {
+		t.Fatal("client without a context hook was replaced")
+	}
+}
+
+func TestWithContextNil(t *testing.T) {
+	c := NewClient()
+	defer c.Close()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("nil request context accepted")
+		}
+	}()
+	WithContext(nil, c)
+}
+
 func TestContextCancellationKeepsSharedTransport(t *testing.T) {
 	received, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -173,7 +211,7 @@ func TestContextCancelsInitialDialAndGateWait(t *testing.T) {
 	c := newMarketClient()
 	defer c.Close()
 	entered := make(chan struct{})
-	c.dial[0] = func(ctx context.Context) (protocolClient, error) { close(entered); <-ctx.Done(); return nil, ctx.Err() }
+	c.standard.dial = func(ctx context.Context) (*StConn, error) { close(entered); <-ctx.Done(); return nil, ctx.Err() }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)

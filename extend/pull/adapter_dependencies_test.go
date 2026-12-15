@@ -11,18 +11,30 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-type adapterPool struct {
-	tdx.ClientPool
-	c      tdx.Client
-	closed bool
+func testPool[T tdx.CommonClient](t *testing.T, c T) *tdx.Pool[T] {
+	t.Helper()
+	p, err := tdx.NewPool(func() (T, error) { return c, nil }, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close() })
+	return p
 }
 
-func (p *adapterPool) DoContext(ctx context.Context, f func(tdx.Client) error) error {
+type fixedPool[T tdx.CommonClient] struct{ c T }
+
+func (p fixedPool[T]) DoContext(ctx context.Context, f func(T) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return f(p.c)
+	return f(tdx.WithContext(ctx, p.c))
 }
+
+type adapterPool struct {
+	fixedPool[tdx.StClient]
+	closed bool
+}
+
 func (p *adapterPool) Close() error { p.closed = true; return nil }
 
 type metadataCodes struct {
@@ -32,7 +44,7 @@ type metadataCodes struct {
 
 func (c *metadataCodes) Close() error { c.closed = true; return nil }
 
-type adapterClient struct{ tdx.Client }
+type adapterClient struct{ tdx.StClient }
 
 func (*adapterClient) GetKlineUntil(uint8, string, func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	return &tdx.KlineResp{List: []tdx.Kline{
@@ -46,7 +58,7 @@ func (*adapterClient) GetBlockDataWithIndex(string) ([]*protocol.Block, error) {
 }
 
 func TestDirectMetadataDependencies(t *testing.T) {
-	pool := &adapterPool{c: &adapterClient{}}
+	pool := &adapterPool{fixedPool: fixedPool[tdx.StClient]{&adapterClient{}}}
 	index, err := metadata.NewCodes(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +161,7 @@ func TestMissingStandardDependencies(t *testing.T) {
 }
 
 func TestSpecifiedMinuteNeedsOnlyPool(t *testing.T) {
-	pool := &adapterPool{c: &unifiedClient{}}
+	pool := fixedPool[tdx.StClient]{&unifiedClient{}}
 	s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20260101",
 		Codes: []string{"sz.000001"}, Minute: true, Pool: pool})
 	if err != nil {

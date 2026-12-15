@@ -35,11 +35,11 @@ func (u *instrumentTestUnit) Codes(s *Service) ([]model.Code, error) {
 }
 
 type failOnceInstrumentPool struct {
-	tdx.ClientPool
+	tdx.ClientPool[tdx.ExClient]
 	fail bool
 }
 
-func (p *failOnceInstrumentPool) DoContext(ctx context.Context, fn func(tdx.Client) error) error {
+func (p *failOnceInstrumentPool) DoContext(ctx context.Context, fn func(tdx.ExClient) error) error {
 	if p.fail {
 		p.fail = false
 		return errors.New("instrument discovery failed")
@@ -128,7 +128,7 @@ func TestInstrumentsSharedOnlyWithinUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.SetTimeout(time.Second)
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
+	p, err := tdx.NewPool(func() (tdx.ExClient, error) { return c, nil }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

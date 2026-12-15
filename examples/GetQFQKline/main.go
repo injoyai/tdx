@@ -25,7 +25,7 @@ func main() {
 func run() error {
 	code := flag.String("code", "sh.600519", "标准股票代码")
 	flag.Parse()
-	pool, err := tdx.NewPool(func() (tdx.Client, error) { return tdx.DialDefault(tdx.WithRedial(false)) }, 1)
+	pool, err := tdx.NewPool(func() (tdx.StClient, error) { return tdx.DialDefault(tdx.WithRedial(false)) }, 1)
 	if err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func run() error {
 		return err
 	}
 	var result *tdx.KlineResp
-	err = pool.Do(func(c tdx.Client) error { var err error; result, err = c.GetKlineDayAll(*code); return err })
+	err = pool.Do(func(c tdx.StClient) error { var err error; result, err = c.GetKlineDayAll(*code); return err })
 	if err != nil {
 		return err
 	}

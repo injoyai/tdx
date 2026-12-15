@@ -35,7 +35,7 @@ err := downloader.PullYear(ctx, 2025, "sz.000001")
 pull.Service ──编排──> Unit(市场) ──拉取──> 通达信服务器
      │                    │
      │                    └── a_stock / index / etf_lof / block (7709, 走 Pool)
-     │                    └── future / hk / us          (7727, 走 tdx.ClientPool)
+     │                    └── future / hk / us          (7727, 走 ExPool)
      │
      └──存储──> Store（调用方提供）
 ```
@@ -47,6 +47,8 @@ pull.Service ──编排──> Unit(市场) ──拉取──> 通达信服�
 
 ## 🚀 快速开始
 
+标准池的工厂声明为 `func() (tdx.StClient, error)`，返回 `tdx.DialDefault()` 的结果。扩展池对应 `tdx.ExClient` 和 `tdx.DialExDefault()`。两种池都由创建者关闭，完整示例见 [examples/pull](../../examples/pull/main.go)。
+
 ```go
 import (
     "context"
@@ -55,7 +57,7 @@ import (
     "github.com/injoyai/tdx/v2/extend/storage/sqlite"
 )
 
-func syncExample(ctx context.Context, pool tdx.ClientPool) error {
+func syncExample(ctx context.Context, pool tdx.ClientPool[tdx.StClient]) error {
     backend, err := sqlite.New("./output/pull")
     if err != nil { return err }
     defer backend.Close()
@@ -166,8 +168,8 @@ fmt.Println(info.Protocol, info.Day.Category, volume)
 | `OnEvent` | 串行日线／分钟阶段及市场终态回调 | 无 |
 | `UniverseVersion` | 自动证券池版本，变化后允许同窗口补拉 | 空 |
 | `Schedules` | 按路由键或自定义 `Unit.Name()` 覆盖 TimeZone、CloseTime 和 Delay | 使用市场时区和收盘时间，香港市场默认延迟 20 分钟，其他市场默认延迟 5 分钟。未声明调度的市场须显式配置 |
-| `Pool` | 标准行情(7709)连接池 | 无（std 行情拉取需要） |
-| `ExPool` | 扩展行情(7727)连接池 | 无（ex 市场需要） |
+| `Pool` | 标准行情(7709)连接池 `tdx.ClientPool[tdx.StClient]` | 无（std 行情拉取需要） |
+| `ExPool` | 扩展行情(7727)连接池 `tdx.ClientPool[tdx.ExClient]` | 无（ex 市场需要） |
 | `ListCodes` | 标准证券自动发现回调，每轮只调用一次；指定 Codes 时跳过 | 无 |
 
 配置全部通过代码参数传入（本库作为第三方引用，不写配置文件）。`New` 会保存配置快照，后续修改原始 `Config` 不影响已创建的服务。
@@ -374,11 +376,11 @@ if err := protocol.MarketSH.Use(protocol.SplitAuction, protocol.TradeFallback); 
 
 ### 执行与资源释放
 
-同一个 `Service.Update` 中，港股、港股指数、美股和期货共享 `Client.GetInstruments()` 返回的可读品种列表，再各自过滤市场代码。SDK 负责协议分页和[报告总数与实读数的尾部核验](../../docs/unified-client.md#扩展品种发现)。成功的空列表也仅缓存到本轮结束，失败不缓存。下一轮更新重新查询，不跨 Service 或连接池共享。同一轮并发发现共用在途结果，等待可响应本轮 context 取消；发现失败后后续调用可重试。状态锁不覆盖连接池等待或协议请求；独立查询捕获自己的 context，其迟到结果不会发布到后来的更新轮次。在 `Update` 之外调用 `Service.GetInstruments()` 时重新查询；返回切片可修改，不影响其他市场的快照。同一个 Service 的并发 `Update` 调用顺序执行，仍按市场完成标记去重。
+同一个 `Service.Update` 中，港股、港股指数、美股和期货共享 `ExClient.GetInstruments()` 返回的可读品种列表，再各自过滤市场代码。SDK 负责协议分页和[报告总数与实读数的尾部核验](../../docs/unified-client.md#扩展品种发现)。成功的空列表也仅缓存到本轮结束，失败不缓存。下一轮更新重新查询，不跨 Service 或连接池共享。同一轮并发发现共用在途结果，等待可响应本轮 context 取消；发现失败后后续调用可重试。状态锁不覆盖连接池等待或协议请求；独立查询捕获自己的 context，其迟到结果不会发布到后来的更新轮次。在 `Update` 之外调用 `Service.GetInstruments()` 时重新查询；返回切片可修改，不影响其他市场的快照。同一个 Service 的并发 `Update` 调用顺序执行，仍按市场完成标记去重。
 
 `Update(must ...bool)` 同步执行一次拉取，等待所有已调度任务结束后返回；不再接受 `context.Context`。
 超时、连接中断等瞬时错误，以及日线尾记录、分钟范围快照或分钟中间件版本冲突，按 `Retry` 配置重试。自定义错误可实现 `Temporary() bool` 并返回 true。配置、数据校验等其他错误直接返回。退避初始为 RetryDelay，默认五秒，倍增至最多三十秒；等待可取消。耗尽后返回错误，该市场不会标记完成。
-标准行情直接复用根包 `GetKlineUntil`、`GetKlineMinuteUntil`，保存统一结果中的量价和源时间；行情、元数据和分笔统一通过 `ClientPool.DoContext` 借用连接。`UpdateContext(ctx, must...)` 支持取消连接等待；原生 SDK 的请求视图也会取消响应等待和后续分页、逐日查询。自定义 Client 可实现 WithContext(context.Context) tdx.Client，否则其单次请求仍须有超时。取消后不继续提交行情或完成标记。
+标准行情直接复用根包 `GetKlineUntil`、`GetKlineMinuteUntil`，保存统一结果中的量价和源时间；行情、元数据和分笔统一通过 `ClientPool.DoContext` 借用连接。`UpdateContext(ctx, must...)` 支持取消连接等待；原生 SDK 的请求视图也会取消响应等待和后续分页、逐日查询。自定义池须在 `DoContext` 内为回调绑定请求上下文，pull 不重复绑定。使用 `tdx.Pool[T]` 时，自定义客户端可实现 `WithContext(context.Context) T`，其中 `T` 与池的类型参数一致。没有匹配方法时，单次请求仍须有超时。取消后不继续提交行情或完成标记。
 
 同一 Service 的更新仍串行执行。等待前一轮 Update 的 UpdateContext 也可被 context 取消或超时，不必等活动任务结束，且不会替换活动任务的 context。
 

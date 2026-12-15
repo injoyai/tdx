@@ -182,7 +182,7 @@ func TestHKFundMinuteRuleIsolation(t *testing.T) {
 	}
 	defer store.Close()
 	s, err := pull.New(&pull.Config{
-		Store: store, ExPool: singlePool{c: c}, StartAt: "20260101", Minute: true,
+		Store: store, ExPool: singlePool[tdx.ExClient]{c}, StartAt: "20260101", Minute: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -208,8 +208,11 @@ func TestHKFundMinuteRuleIsolation(t *testing.T) {
 	}
 }
 
-type singlePool struct{ c tdx.Client }
+type singlePool[T tdx.CommonClient] struct{ c T }
 
-func (p singlePool) DoContext(ctx context.Context, f func(tdx.Client) error) error {
+func (p singlePool[T]) DoContext(ctx context.Context, f func(T) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return f(tdx.WithContext(ctx, p.c))
 }

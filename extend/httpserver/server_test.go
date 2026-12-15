@@ -17,13 +17,6 @@ import (
 	"github.com/injoyai/tdx/v2"
 )
 
-type closeTestClient struct {
-	tdx.Client
-	closeFn func() error
-}
-
-func (c *closeTestClient) Close() error { return c.closeFn() }
-
 func TestNewFailureClosesPool(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -98,19 +91,30 @@ func TestNewOnlyCreatesConfiguredConnections(t *testing.T) {
 
 func TestCloseReleasesPools(t *testing.T) {
 	var closed atomic.Int32
-	newPool := func() *tdx.Pool {
-		p, err := tdx.NewPool(func() (tdx.Client, error) {
-			c := client.New(nil)
-			c.Closer.Reset()
-			c.SetCloseFunc(func(error) error { closed.Add(1); return nil })
-			return &closeTestClient{closeFn: c.Close}, nil
-		}, 2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p
+	dial := func(context.Context) (ios.ReadWriteCloser, string, error) {
+		c, peer := net.Pipe()
+		go func() {
+			defer peer.Close()
+			io.Copy(io.Discard, peer)
+		}()
+		return c, "offline", nil
 	}
-	s := &Server{pool: newPool(), exPool: newPool(), server: &http.Server{}}
+	onClose := client.WithDisconnect(func(*client.Client, error) { closed.Add(1) })
+	pool, err := tdx.NewPool(func() (tdx.StClient, error) {
+		return tdx.DialWith(dial, tdx.WithRedial(false), onClose)
+	}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	exPool, err := tdx.NewPool(func() (*tdx.ExConn, error) {
+		return tdx.DialExWith(dial, tdx.WithRedial(false), onClose)
+	}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { exPool.Close() })
+	s := &Server{pool: pool, exPool: exPool, server: &http.Server{}}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

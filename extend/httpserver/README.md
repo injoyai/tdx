@@ -1,6 +1,6 @@
 # tdx HTTP Server
 
-将通达信(tdx)行情数据通过 HTTP API 对外开放。本包基于 `tdx.Client` 实现,以 RESTful GET 接口暴露股票、指数、扩展行情等数据。
+通过 HTTP GET 查询股票、指数和扩展行情。标准池借出 `tdx.StClient`，扩展池借出 `*tdx.ExConn`。公共查询按市场路由，`/ex/count` 和 `/ex/instruments` 保留扩展服务器的全市场总数和全局分页偏移。请求取消时可中止连接等待和原生行情查询。
 
 ## 独立代码与股本服务
 
@@ -11,6 +11,8 @@
 客户端使用 `httpclient.New(address, client)`，再显式调用 `FetchCodes(ctx)` 或 `FetchGbbq(ctx)`。应用安排刷新、发布查询快照，取消通过请求 context 传播。路由按路径匹配，允许携带查询参数。实现见 [服务端入口](metadata.go) 和 [元数据客户端](../metadata/httpclient/client.go)。
 
 ## 快速开始
+
+默认配置使用 `s, err := httpserver.Default()`，自动开启断线重连。需要指定连接池大小或启用扩展行情时，可按下面的示例直接创建一个自定义服务。
 
 ```go
 package main
@@ -23,27 +25,24 @@ import (
 )
 
 func main() {
-	// 方式一: 默认配置(开启断线重连)
-	s, err := httpserver.Default()
-	if err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
 
-	// 方式二: 自定义配置
-	s, err = httpserver.New(
+func run() error {
+	s, err := httpserver.New(
 		httpserver.WithAddr(":8080"),
 		httpserver.WithPoolSize(2),
-		httpserver.WithExHosts(tdx.ExHosts...), // 可选,启用统一接口的扩展市场查询
+		httpserver.WithExHosts(tdx.ExHosts...),
 		httpserver.WithClientOptions(tdx.WithRedial()),
 	)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+	defer s.Close()
 
-	log.Println("服务启动,监听 :8080")
-	if err := s.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return s.Run()
 }
 ```
 
@@ -59,8 +58,6 @@ func main() {
 | `WithExHosts(hosts...)` | 扩展行情服务器列表,为空则不启用扩展行情 | 无 |
 | `WithExPoolSize(n)` | 扩展连接池大小 | `1` |
 | `WithClientOptions(opts...)` | 通达信连接选项,如 `tdx.WithDebug()`、`tdx.WithRedial()` | 无 |
-
-> `Default()` 会自动添加 `tdx.WithRedial()` 断线重连选项。
 
 使用完成后调用 `s.Close()`，同时关闭 HTTP 服务及其标准、扩展行情连接池。初始化失败会释放已创建的连接池。启动时只创建配置的连接池，不再初始化全局 `全局代码缓存`、元数据数据库或额外定时任务；报价所需的精度元数据由标准连接按需获取。
 
@@ -225,7 +222,7 @@ F10 分类和扩展行情原始记录使用 Go 字段名，例如 `Filename`、`
 | `count` | 获取数量(数字) | `100` |
 | `date` | 日期,格式 `YYYYMMDD`(如 `20240101`) | `20240101` |
 | `market` | 扩展行情市场代码(数字) | `47` |
-| `category` | 扩展行情类别(数字) | `1` |
+| `category` | 批量报价类别，按市场填写。港股为 `2`，期货为 `3` | `3`（中金所 `market=47`） |
 | `file` | 板块/报表文件名 | `block_gn.dat` |
 | `filename` | F10 公司信息文件名 | `300052.txt` |
 | `length` | 长度(数字) | `5000` |

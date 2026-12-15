@@ -3,23 +3,26 @@ package tdx
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 
 	"github.com/injoyai/base/safe"
 )
 
-type ClientPool interface {
-	// DoContext 取消连接等待；原生客户端的请求视图也支持取消，不关闭共享生命周期。
-	DoContext(context.Context, func(Client) error) error
+// ClientPool 借出的客户端类型与连接池工厂的返回类型相同。
+type ClientPool[T CommonClient] interface {
+	// DoContext 支持取消借用等待，负责将 ctx 绑定到回调使用的请求视图。
+	// 回调不得保留或关闭视图，也不得修改共享超时。
+	DoContext(context.Context, func(T) error) error
 }
 
-// NewPool 简易版本的连接池
-func NewPool(dial func() (Client, error), number int) (*Pool, error) {
+// NewPool 调用 dial 创建固定数量的客户端，由池负责关闭。
+func NewPool[T CommonClient](dial func() (T, error), number int) (*Pool[T], error) {
 	if number <= 0 {
 		number = 1
 	}
-	ch := make(chan Client, number)
-	p := &Pool{ch: ch, Closer: safe.NewCloser()}
+	ch := make(chan T, number)
+	p := &Pool[T]{ch: ch, Closer: safe.NewCloser()}
 	p.SetCloseFunc(func(error) error {
 		p.mu.Lock()
 		close(ch)
@@ -36,8 +39,9 @@ func NewPool(dial func() (Client, error), number int) (*Pool, error) {
 			_ = p.Close()
 			return nil, err
 		}
-		c = clientOrNil(c)
-		if c == nil {
+		// 工厂可能返回 nil 接口，也可能返回包装了空指针的接口。
+		v := reflect.ValueOf(c)
+		if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
 			_ = p.Close()
 			return nil, errors.New("连接工厂返回空客户端")
 		}
@@ -46,45 +50,46 @@ func NewPool(dial func() (Client, error), number int) (*Pool, error) {
 	return p, nil
 }
 
-type Pool struct {
-	ch chan Client
+type Pool[T CommonClient] struct {
+	ch chan T
 	mu sync.Mutex // 归还与关闭 channel 互斥；借用中的连接归还后再关闭。
 	*safe.Closer
 }
 
-func (p *Pool) Get() (Client, error) {
+func (p *Pool[T]) Get() (T, error) {
 	return p.GetContext(context.Background())
 }
 
-// GetContext 等待空闲连接；取消后不再借用连接。
-func (p *Pool) GetContext(ctx context.Context) (Client, error) {
+// GetContext 只在等待借用时使用 ctx，调用者须用 Put 归还原客户端。
+func (p *Pool[T]) GetContext(ctx context.Context) (T, error) {
+	var zero T
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return zero, err
 	}
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return zero, ctx.Err()
 	case <-p.Done():
-		return nil, p.Err()
+		return zero, p.Err()
 	case c, ok := <-p.ch:
 		if !ok {
-			return nil, p.Err()
+			return zero, p.Err()
 		}
 		if err := ctx.Err(); err != nil {
 			p.Put(c)
-			return nil, err
+			return zero, err
 		}
 		select {
 		case <-p.Done():
 			_ = c.Close()
-			return nil, p.Err()
+			return zero, p.Err()
 		default:
 			return c, nil
 		}
 	}
 }
 
-func (p *Pool) Put(c Client) {
+func (p *Pool[T]) Put(c T) {
 	p.mu.Lock()
 	// 已关闭时不能进入发送分支，即使 select 同时发现两个就绪分支。
 	select {
@@ -103,12 +108,12 @@ func (p *Pool) Put(c Client) {
 	}
 }
 
-func (p *Pool) Do(fn func(c Client) error) error {
+func (p *Pool[T]) Do(fn func(T) error) error {
 	return p.DoContext(context.Background(), fn)
 }
 
-// DoContext passes a request view to fn; the original connection is returned to the pool.
-func (p *Pool) DoContext(ctx context.Context, fn func(c Client) error) error {
+// DoContext 把请求视图交给 fn，结束后归还原客户端。回调不得关闭、保留视图或修改共享超时。
+func (p *Pool[T]) DoContext(ctx context.Context, fn func(T) error) error {
 	c, err := p.GetContext(ctx)
 	if err != nil {
 		return err
@@ -120,12 +125,12 @@ func (p *Pool) DoContext(ctx context.Context, fn func(c Client) error) error {
 	return fn(WithContext(ctx, c))
 }
 
-func (p *Pool) Go(fn func(c Client)) error {
+func (p *Pool[T]) Go(fn func(T)) error {
 	c, err := p.Get()
 	if err != nil {
 		return err
 	}
-	go func(c Client) {
+	go func(c T) {
 		defer p.Put(c)
 		fn(c)
 	}(c)

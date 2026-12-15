@@ -18,7 +18,7 @@ import (
 
 const stPort = "7709"
 
-// StConn 是绑定标准行情协议的业务连接，实现 Client，复用内部 conn 的收发、超时和重连管理。
+// StConn 是绑定标准行情协议的业务连接，实现 StClient，复用内部 conn 的收发、超时和重连管理。
 // Dial* 直接返回该类型，不需要再包装通用连接。
 type StConn struct {
 	*conn
@@ -942,15 +942,6 @@ func newStConn(core *conn) *StConn {
 	c := &StConn{conn: core, quoteState: &quoteState{quoteGate: make(chan struct{}, 1), quoteDecimals: make(map[protocol.Exchange]map[string]int8)}}
 	c.queries = &queries{source: c}
 	return c
-}
-func (*StConn) protocol() protocol.MarketProtocol { return protocol.ProtocolStandard }
-
-func (*StConn) GetInstruments() ([]protocol.ExInstrument, error) {
-	return nil, errors.New("全局品种列表需要扩展连接")
-}
-
-func (*StConn) GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error) {
-	return nil, errors.New("市场行情列表需要扩展连接")
 }
 
 // DialDefault 默认连接方式

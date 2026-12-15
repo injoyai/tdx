@@ -70,14 +70,14 @@ func (s *Service) GetInstruments() ([]protocol.ExInstrument, error) {
 	return append([]protocol.ExInstrument(nil), out...), err
 }
 
-func fetchInstruments(ctx context.Context, p tdx.ClientPool) ([]protocol.ExInstrument, error) {
+func fetchInstruments(ctx context.Context, p tdx.ClientPool[tdx.ExClient]) ([]protocol.ExInstrument, error) {
 	if isNil(p) {
 		return nil, fmt.Errorf("pull: 需要配置 ExPool（扩展行情7727连接池）")
 	}
 	var out []protocol.ExInstrument
-	err := p.DoContext(ctx, func(c tdx.Client) error {
+	err := p.DoContext(ctx, func(c tdx.ExClient) error {
 		var err error
-		out, err = tdx.WithContext(ctx, c).GetInstruments()
+		out, err = c.GetInstruments()
 		return err
 	})
 	if err != nil {

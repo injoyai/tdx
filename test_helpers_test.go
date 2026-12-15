@@ -25,8 +25,6 @@ func (c *testClient) Close() error { return c.protocolClient.Close() }
 
 func (c *testClient) SetTimeout(t time.Duration) { c.protocolClient.SetTimeout(t) }
 
-func (c *testClient) Done() <-chan struct{} { return c.conn.Done() }
-
 func testDialWith(dial ios.DialFunc, ex bool, options ...client.Option) (*testClient, error) {
 	var c protocolClient
 	var err error
@@ -112,6 +110,16 @@ func respondingTestClient(t *testing.T, ex bool, data func([]byte, []byte) []byt
 			}
 		}
 	})
+}
+
+func respondingStConn(t *testing.T, data func([]byte, []byte) []byte) *StConn {
+	t.Helper()
+	return respondingTestClient(t, false, data).protocolClient.(*StConn)
+}
+
+func respondingExConn(t *testing.T, data func([]byte, []byte) []byte) *ExConn {
+	t.Helper()
+	return respondingTestClient(t, true, data).protocolClient.(*ExConn)
 }
 
 func (c *strictCloseConn) Close() error {

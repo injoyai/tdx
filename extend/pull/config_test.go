@@ -19,8 +19,8 @@ func TestServiceRejectsTypedNilDependencies(t *testing.T) {
 		name string
 		set  func(*Config)
 	}{
-		{"Pool", func(c *Config) { c.Pool = (*tdx.Pool)(nil) }},
-		{"ExPool", func(c *Config) { c.ExPool = (*tdx.Pool)(nil) }},
+		{"Pool", func(c *Config) { c.Pool = (*tdx.Pool[tdx.StClient])(nil) }},
+		{"ExPool", func(c *Config) { c.ExPool = (*tdx.Pool[tdx.ExClient])(nil) }},
 		{"Store", func(c *Config) { c.Store = (*sqlite.PullStore)(nil) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

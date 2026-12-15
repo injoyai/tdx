@@ -88,7 +88,7 @@ func run() error {
 	defer store.Close()
 	cfg.Store = store
 	if needsSt {
-		pool, err := tdx.NewPool(func() (tdx.Client, error) {
+		pool, err := tdx.NewPool(func() (tdx.StClient, error) {
 			return tdx.DialDefault(tdx.WithRedial(false))
 		}, 1)
 		if err != nil {
@@ -102,7 +102,7 @@ func run() error {
 		cfg.ListCodes = func(context.Context) ([]model.Code, error) { return universe, nil }
 	}
 	if needsEx {
-		ex, err := tdx.NewPool(func() (tdx.Client, error) {
+		ex, err := tdx.NewPool(func() (tdx.ExClient, error) {
 			return tdx.DialExDefault(tdx.WithRedial(false))
 		}, 1)
 		if err != nil {

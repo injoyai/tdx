@@ -878,14 +878,14 @@ func TestExtendedKlineRangeContinuationDeadline(t *testing.T) {
 					}
 					return completionRange()
 				})
-				var client Client = c.protocolClient
+				var client CommonClient = c.protocolClient
 				if tc.dial > 0 {
 					market := newMarketClient()
 					t.Cleanup(func() { _ = market.Close() })
-					market.dial[1] = func(ctx context.Context) (protocolClient, error) {
+					market.extended.dial = func(ctx context.Context) (*ExConn, error) {
 						select {
 						case <-time.After(tc.dial):
-							return c.protocolClient, nil
+							return c.protocolClient.(*ExConn), nil
 						case <-ctx.Done():
 							return nil, ctx.Err()
 						}
@@ -1635,7 +1635,7 @@ func TestUnifiedTradePaging(t *testing.T) {
 	}
 	c := newMarketClient()
 	defer c.Close()
-	c.dial[0] = func(context.Context) (protocolClient, error) { return nil, io.ErrClosedPipe }
+	c.standard.dial = func(context.Context) (*StConn, error) { return nil, io.ErrClosedPipe }
 	if r, err := c.GetTradeAll("sz.000001"); r != nil || !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal("partial result returned", r, err)
 	}

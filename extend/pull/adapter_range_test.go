@@ -75,7 +75,7 @@ func TestMinuteRangeBackfill(t *testing.T) {
 		{Time: "2025-01-01 23:59", Close: 20},
 		{Time: "2025-01-02 00:00", Close: 99},
 	}}
-	s := minuteTestService(t, Config{Codes: []string{"us.AAPL"}, ExPool: fixedPool{c}, StartAt: "20241231", EndAt: "20250101"})
+	s := minuteTestService(t, Config{Codes: []string{"us.AAPL"}, ExPool: fixedPool[tdx.ExClient]{c}, StartAt: "20241231", EndAt: "20250101"})
 	code := model.Code{Market: protocol.MarketUS, Code: "AAPL"}
 	first := []*model.KlineMinute{{Time: "2024-12-30 23:59", Close: 1}, {Time: "2024-12-31 00:00", Close: 2}, {Time: "2024-12-31 12:34", Close: 3}}
 	last := []*model.KlineMinute{{Time: "2025-01-02 00:00", Close: 4}}
@@ -165,7 +165,7 @@ func TestMinuteRangeMiddleware(t *testing.T) {
 				{Time: "2025-01-06 09:31", Open: 10, High: 12, Low: 10, Close: 11, Volume: 600, Amount: &a},
 				{Time: "2025-01-07 09:31", Volume: 600},
 			}}
-			s := minuteTestService(t, Config{Codes: []string{"sz.000001"}, Pool: fixedPool{c}, Minute: true, StartAt: "20250106", EndAt: "20250106"})
+			s := minuteTestService(t, Config{Codes: []string{"sz.000001"}, Pool: fixedPool[tdx.StClient]{c}, Minute: true, StartAt: "20250106", EndAt: "20250106"})
 			code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 			u := stdUnit{name: code.Market}
 			result, err := u.FetchMinuteResult(s, code)
@@ -197,7 +197,7 @@ func TestMinuteAuctionLayoutChange(t *testing.T) {
 				{Time: "2025-01-06 09:31", Open: 10, High: 12, Low: 10, Close: 11, Volume: 600, Amount: &amount},
 			}}
 			code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
-			cfg := Config{Store: minuteTestStore(t), Codes: []string{code.Key()}, Pool: fixedPool{client}, Minute: true, StartAt: "20250106", EndAt: "20250106"}
+			cfg := Config{Store: minuteTestStore(t), Codes: []string{code.Key()}, Pool: fixedPool[tdx.StClient]{client}, Minute: true, StartAt: "20250106", EndAt: "20250106"}
 			open := func() *Service {
 				s, err := New(&cfg)
 				if err != nil {

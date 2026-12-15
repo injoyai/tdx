@@ -18,7 +18,7 @@ func (u *exUnit) Identity() string { return u.name.Identity() }
 func (u *exUnit) Name() string { return u.name.String() }
 
 // pool 取扩展行情连接池；未配置返回错误。
-func (u *exUnit) pool(s *Service) (tdx.ClientPool, error) {
+func (u *exUnit) pool(s *Service) (tdx.ClientPool[tdx.ExClient], error) {
 	p := s.ExPool()
 	if p == nil {
 		return nil, fmt.Errorf("pull: 市场 %s 需要配置 ExPool（扩展行情7727连接池）", u.name)
@@ -68,8 +68,7 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 	rules, _ := i.Rules()
 	wholeDay := protocol.IsIntraday(category) && rules.MinuteClockWraps()
 	var out []tdx.Kline
-	err = p.DoContext(s.Context(), func(c tdx.Client) error {
-		c = tdx.WithContext(s.Context(), c)
+	err = p.DoContext(s.Context(), func(c tdx.ExClient) error {
 		var parseErr error
 		stop := func(k tdx.Kline) bool {
 			layout := protocol.TimeLayout
@@ -155,7 +154,7 @@ func (u *exUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, er
 			if err != nil {
 				return nil, err
 			}
-			return s.fetchMinuteRange(pool, i, info, nil)
+			return fetchMinuteRange(s, pool, i, info, nil)
 		}
 		bars, err := u.bars(s, code, info.Minute.Category, from)
 		if err != nil {

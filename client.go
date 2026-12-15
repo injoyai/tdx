@@ -128,10 +128,9 @@ type MarketClient struct {
 // marketState is shared by request views; connection ownership stays with the client.
 type marketState struct {
 	mu         sync.Mutex
-	dialGate   [2]chan struct{}
 	dialing    sync.WaitGroup
-	links      [2]protocolClient
-	dial       [2]func(context.Context) (protocolClient, error)
+	standard   connectionSlot[*StConn]
+	extended   connectionSlot[*ExConn]
 	lifecycle  context.Context
 	cancel     context.CancelFunc
 	timeout    time.Duration
@@ -141,6 +140,17 @@ type marketState struct {
 	closeErr   error
 }
 
+// 每种协议单独串行建连，缓存原连接，请求视图只在借用时创建。
+type connectionSlot[T interface {
+	*StConn | *ExConn
+	protocolClient
+	WithContext(context.Context) T
+}] struct {
+	gate chan struct{}
+	dial func(context.Context) (T, error)
+	link T
+}
+
 // NewClient 不立即联网；首次访问某类市场时连接，对应错误由查询方法返回。
 // options 应用于两类底层连接，例如 WithRedial(false)、WithLevel(LevelNone)。
 func NewClient(options ...client.Option) Client {
@@ -148,19 +158,22 @@ func NewClient(options ...client.Option) Client {
 }
 
 func newMarketClient(options ...client.Option) *MarketClient {
-	op := append([]client.Option(nil), options...)
+	op := append([]client.Option{WithRedial()}, options...)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &MarketClient{
 		marketState: &marketState{
 			lifecycle: ctx,
-			dialGate:  [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)},
 			cancel:    cancel,
-			dial: [2]func(context.Context) (protocolClient, error){
-				func(initial context.Context) (protocolClient, error) {
-					return dialStContexts(ctx, initial, NewRangeDial(hostAddrs(Hosts, Hosts, stPort)), append([]client.Option{WithRedial()}, op...)...)
+			standard: connectionSlot[*StConn]{
+				gate: make(chan struct{}, 1),
+				dial: func(initial context.Context) (*StConn, error) {
+					return dialStContexts(ctx, initial, NewRangeDial(hostAddrs(Hosts, Hosts, stPort)), op...)
 				},
-				func(initial context.Context) (protocolClient, error) {
-					return dialExContexts(ctx, initial, NewRangeDial(hostAddrs(ExHosts, ExHosts, ExPort)), append([]client.Option{WithRedial()}, op...)...)
+			},
+			extended: connectionSlot[*ExConn]{
+				gate: make(chan struct{}, 1),
+				dial: func(initial context.Context) (*ExConn, error) {
+					return dialExContexts(ctx, initial, NewRangeDial(hostAddrs(ExHosts, ExHosts, ExPort)), op...)
 				},
 			},
 			closeDone: make(chan struct{}),
@@ -179,17 +192,38 @@ func (c *MarketClient) connection(ex protocol.Exchange) (protocolClient, error) 
 }
 
 func (c *MarketClient) connectionForProtocol(kind protocol.MarketProtocol) (protocolClient, error) {
-	index := 0
-	if kind == protocol.ProtocolExtended {
-		index = 1
+	var link protocolClient
+	var err error
+	switch kind {
+	case protocol.ProtocolStandard:
+		link, err = c.standardConn()
+	case protocol.ProtocolExtended:
+		link, err = c.extendedConn()
+	default:
+		return nil, fmt.Errorf("不支持的行情协议 %q", kind)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return link, nil
+}
+
+func (c *MarketClient) standardConn() (*StConn, error) {
+	return c.standard.get(c, protocol.ProtocolStandard)
+}
+
+func (c *MarketClient) extendedConn() (*ExConn, error) {
+	return c.extended.get(c, protocol.ProtocolExtended)
+}
+
+func (s *connectionSlot[T]) get(c *MarketClient, kind protocol.MarketProtocol) (T, error) {
 	ctx := c.requestContext()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	select {
-	case c.dialGate[index] <- struct{}{}:
-		defer func() { <-c.dialGate[index] }()
+	case s.gate <- struct{}{}:
+		defer func() { <-s.gate }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.lifecycle.Done():
@@ -200,19 +234,19 @@ func (c *MarketClient) connectionForProtocol(kind protocol.MarketProtocol) (prot
 		c.mu.Unlock()
 		return nil, net.ErrClosed
 	}
-	if link := c.links[index]; link != nil {
+	if link := s.link; link != nil {
 		c.mu.Unlock()
-		return WithContext(ctx, link).(protocolClient), nil
+		return link.WithContext(ctx), nil
 	}
 	// 注册与关闭标记共用锁，Close 开始等待后不会再新增建连任务。
 	c.dialing.Add(1)
 	c.mu.Unlock()
 	defer c.dialing.Done()
-	link, err := c.dial[index](ctx)
+	link, err := s.dial(ctx)
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		if clientOrNil(link) != nil {
+		if link != nil {
 			closeErr := link.Close()
 			c.mu.Lock()
 			c.closeErr = errors.Join(c.closeErr, closeErr)
@@ -224,17 +258,14 @@ func (c *MarketClient) connectionForProtocol(kind protocol.MarketProtocol) (prot
 	if err != nil {
 		return nil, fmt.Errorf("%s 行情连接: %w", kind, err)
 	}
-	if clientOrNil(link) == nil || (link.protocol() == protocol.ProtocolExtended) != (index == 1) {
-		if clientOrNil(link) != nil {
-			_ = link.Close()
-		}
-		return nil, fmt.Errorf("%s 行情连接协议不匹配或为空", kind)
+	if link == nil {
+		return nil, fmt.Errorf("%s 行情连接为空", kind)
 	}
 	if c.timeoutSet {
 		link.SetTimeout(c.timeout)
 	}
-	c.links[index] = link
-	return WithContext(ctx, link).(protocolClient), nil
+	s.link = link
+	return link.WithContext(ctx), nil
 }
 
 // SetTimeout 同时设置已有连接和后续新建连接的请求超时。
@@ -243,10 +274,11 @@ func (c *MarketClient) SetTimeout(t time.Duration) {
 	defer c.mu.Unlock()
 	c.timeout = t
 	c.timeoutSet = true
-	for _, link := range c.links {
-		if link != nil {
-			link.SetTimeout(t)
-		}
+	if c.standard.link != nil {
+		c.standard.link.SetTimeout(t)
+	}
+	if c.extended.link != nil {
+		c.extended.link.SetTimeout(t)
 	}
 }
 
@@ -261,13 +293,14 @@ func (c *MarketClient) Close() error {
 	}
 	c.closed = true
 	c.cancel()
-	links := c.links
+	st, ex := c.standard.link, c.extended.link
 	c.mu.Unlock()
 	var err error
-	for _, link := range links {
-		if link != nil {
-			err = errors.Join(err, link.Close())
-		}
+	if st != nil {
+		err = st.Close()
+	}
+	if ex != nil {
+		err = errors.Join(err, ex.Close())
 	}
 	c.dialing.Wait()
 	c.mu.Lock()
@@ -412,15 +445,14 @@ func (c *MarketClient) GetQuote(codes ...string) ([]Quote, error) {
 
 // GetQuoteList 按扩展市场分页查询列表，与按指定证券查询的 GetQuote 分开。
 func (c *MarketClient) GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error) {
-	ex, err := quoteListRoute(market, category)
+	if err := checkQuoteList(market, category); err != nil {
+		return nil, err
+	}
+	link, err := c.extendedConn()
 	if err != nil {
 		return nil, err
 	}
-	link, err := c.connection(ex)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetQuoteList(market, category, start, count)
+	return link.getQuoteList(market, category, start, count)
 }
 
 func (c *MarketClient) minutePage(date, code string) (*MinuteResp, error) {
@@ -465,7 +497,7 @@ func (c *MarketClient) GetCodeAll(ex protocol.Exchange) (*CodeResp, error) {
 
 // GetInstruments 通过扩展连接获取全局品种表，不触发标准连接。
 func (c *MarketClient) GetInstruments() ([]protocol.ExInstrument, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolExtended)
+	link, err := c.extendedConn()
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +515,7 @@ func (c *MarketClient) GetCount(ex protocol.Exchange) (int, error) {
 
 // GetMarkets 合并内置标准市场和扩展服务器市场表；扩展发现失败时返回错误。
 func (c *MarketClient) GetMarkets() ([]Exchange, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolExtended)
+	link, err := c.extendedConn()
 	if err != nil {
 		return nil, err
 	}
@@ -506,8 +538,17 @@ func (c *MarketClient) GetKlineRange(code, startDate, endDate string) (*KlineRes
 	return link.GetKlineRange(code, startDate, endDate)
 }
 
+func standardCall[R any](c *MarketClient, query func(*StConn) (R, error)) (R, error) {
+	st, err := c.standardConn()
+	if err != nil {
+		var zero R
+		return zero, err
+	}
+	return query(st)
+}
+
 func (c *MarketClient) GetBlockData(file string) ([]*protocol.Block, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +556,7 @@ func (c *MarketClient) GetBlockData(file string) ([]*protocol.Block, error) {
 }
 
 func (c *MarketClient) GetBlockDataWithIndex(file string) ([]*protocol.Block, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -523,7 +564,7 @@ func (c *MarketClient) GetBlockDataWithIndex(file string) ([]*protocol.Block, er
 }
 
 func (c *MarketClient) GetBlockFileRaw(file string) ([]byte, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -534,7 +575,7 @@ func (c *MarketClient) GetCallAuction(code string) (*protocol.CallAuctionResp, e
 	if _, err := standardInstrument(code); err != nil {
 		return nil, err
 	}
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -545,7 +586,7 @@ func (c *MarketClient) GetCompanyCategory(code string) ([]protocol.CompanyCatego
 	if _, err := standardInstrument(code); err != nil {
 		return nil, err
 	}
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +597,7 @@ func (c *MarketClient) GetCompanyContent(code, filename string, start, length ui
 	if _, err := standardInstrument(code); err != nil {
 		return "", err
 	}
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return "", err
 	}
@@ -564,18 +605,14 @@ func (c *MarketClient) GetCompanyContent(code, filename string, start, length ui
 }
 
 func (c *MarketClient) GetETFCodeAll() ([]string, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetETFCodeAll()
+	return standardCall(c, (*StConn).GetETFCodeAll)
 }
 
 func (c *MarketClient) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
 	if _, err := protocol.MFinance.ParseInstrument(code); err != nil {
 		return nil, err
 	}
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -586,7 +623,7 @@ func (c *MarketClient) GetGbbq(code string) (*protocol.GbbqResp, error) {
 	if _, err := standardInstrument(code); err != nil {
 		return nil, err
 	}
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -594,23 +631,15 @@ func (c *MarketClient) GetGbbq(code string) (*protocol.GbbqResp, error) {
 }
 
 func (c *MarketClient) GetGbbqAll() (map[string][]*protocol.Gbbq, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetGbbqAll()
+	return standardCall(c, (*StConn).GetGbbqAll)
 }
 
 func (c *MarketClient) GetIndexCodeAll() ([]string, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetIndexCodeAll()
+	return standardCall(c, (*StConn).GetIndexCodeAll)
 }
 
 func (c *MarketClient) GetReportFile(file string) ([]byte, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
+	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
@@ -618,75 +647,39 @@ func (c *MarketClient) GetReportFile(file string) ([]byte, error) {
 }
 
 func (c *MarketClient) GetSpBlock() ([]*protocol.SpBlock, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetSpBlock()
+	return standardCall(c, (*StConn).GetSpBlock)
 }
 
 func (c *MarketClient) GetStockCodeAll() ([]string, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetStockCodeAll()
+	return standardCall(c, (*StConn).GetStockCodeAll)
 }
 
 func (c *MarketClient) GetTdxBk() ([]*protocol.TdxBk, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetTdxBk()
+	return standardCall(c, (*StConn).GetTdxBk)
 }
 
 func (c *MarketClient) GetTdxHy() ([]*protocol.TdxHy, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetTdxHy()
+	return standardCall(c, (*StConn).GetTdxHy)
 }
 
 func (c *MarketClient) GetTdxStat() ([]*protocol.TdxStat, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetTdxStat()
+	return standardCall(c, (*StConn).GetTdxStat)
 }
 
 func (c *MarketClient) GetTdxStat2() ([]*protocol.TdxStat2, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetTdxStat2()
+	return standardCall(c, (*StConn).GetTdxStat2)
 }
 
 func (c *MarketClient) GetTdxZs() ([]*protocol.TdxZs, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetTdxZs()
+	return standardCall(c, (*StConn).GetTdxZs)
 }
 
 func (c *MarketClient) GetXgsg() ([]*protocol.TdxXgsg, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetXgsg()
+	return standardCall(c, (*StConn).GetXgsg)
 }
 
 func (c *MarketClient) GetZHBFiles() (map[string][]byte, error) {
-	link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-	if err != nil {
-		return nil, err
-	}
-	return link.GetZHBFiles()
+	return standardCall(c, (*StConn).GetZHBFiles)
 }
 
 func standardKline(k *protocol.Kline) Kline {

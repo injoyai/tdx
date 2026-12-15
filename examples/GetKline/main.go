@@ -54,7 +54,7 @@ func run() error {
 	return nil
 }
 
-func query(c tdx.Client, category uint8, code string, start, count uint16, all bool, before time.Time) (*tdx.KlineResp, error) {
+func query(c tdx.CommonClient, category uint8, code string, start, count uint16, all bool, before time.Time) (*tdx.KlineResp, error) {
 	if !before.IsZero() {
 		boundary := before.Format(protocol.TimeLayout)
 		if !protocol.IsIntraday(category) {

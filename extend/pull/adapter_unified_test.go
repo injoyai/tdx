@@ -75,13 +75,8 @@ func TestUnitsStoreUnifiedKlines(t *testing.T) {
 		t.Run(tc.input, func(t *testing.T) {
 			amount := 9876.54321
 			c := &unifiedClient{amount: &amount}
-			pool, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer pool.Close()
 			cfg := &Config{Store: testStore(t.TempDir()), StartAt: "20260101", Codes: []string{tc.input},
-				Pool: pool, ExPool: pool}
+				Pool: testPool[tdx.StClient](t, c), ExPool: testPool[tdx.ExClient](t, c)}
 			if tc.input == "wi.A_IXIC" {
 				if s, err := New(cfg); err == nil || !strings.Contains(err.Error(), "显式配置 Schedule") {
 					if s != nil {

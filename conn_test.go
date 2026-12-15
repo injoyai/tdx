@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/injoyai/base/maps/wait"
@@ -31,7 +32,7 @@ func TestProtocolConnOwnership(t *testing.T) {
 		t.Fatal("extended dial did not bind its business implementation")
 	}
 	for _, core := range []*conn{standard.conn, extended.conn} {
-		if _, ok := any(core).(Client); ok {
+		if _, ok := any(core).(CommonClient); ok {
 			t.Fatal("transport implements Client")
 		}
 	}
@@ -330,6 +331,48 @@ func TestCloseAllStopsReconnection(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("read loop kept retrying after CloseAll")
 	}
+}
+
+func TestCloseWhileWaitingForResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var id uint32
+		c := pipeTestClient(t, false, func(s net.Conn) {
+			for id == 0 {
+				h, _, err := readTestFrame(s)
+				if err != nil {
+					return
+				}
+				id = protocol.Uint32(h[1:5])
+			}
+			// 已读完业务帧，保留连接但不发送响应。
+		}, WithRedial())
+		c.SetTimeout(time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var requestErr error
+		go func() { _, requestErr = WithContext(ctx, c.protocolClient).GetCount(protocol.ExchangeSZ) }()
+		synctest.Wait()
+		key := conv.String(id)
+		if id == 0 || len(c.pending) != 1 || !c.wait.IsWait(key) {
+			t.Fatal("request did not reach the response wait")
+		}
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-c.Done():
+		default:
+			t.Fatal("reconnect loop still active after Close")
+		}
+		cancel()
+		synctest.Wait()
+		if !errors.Is(requestErr, context.Canceled) && !errors.Is(requestErr, net.ErrClosed) {
+			t.Fatal("request did not stop on close or cancellation", requestErr)
+		}
+		if len(c.pending) != 0 || c.wait.IsWait(key) {
+			t.Fatal("closed connection retained the pending request")
+		}
+	})
 }
 
 func TestNilDialReturnsError(t *testing.T) {

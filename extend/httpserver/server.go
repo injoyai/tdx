@@ -55,8 +55,8 @@ func WithClientOptions(opts ...client.Option) Option {
 
 // Server HTTP 服务
 type Server struct {
-	pool   *tdx.Pool
-	exPool *tdx.Pool
+	pool   *tdx.Pool[tdx.StClient]
+	exPool *tdx.Pool[*tdx.ExConn]
 	server *http.Server
 }
 
@@ -71,7 +71,7 @@ func New(opts ...Option) (*Server, error) {
 		opt(cfg)
 	}
 
-	pool, err := tdx.NewPool(func() (tdx.Client, error) {
+	pool, err := tdx.NewPool(func() (tdx.StClient, error) {
 		return tdx.DialHostsRange(cfg.hosts, cfg.options...)
 	}, cfg.poolSize)
 	if err != nil {
@@ -91,7 +91,7 @@ func New(opts ...Option) (*Server, error) {
 		if cfg.exPoolSize <= 0 {
 			cfg.exPoolSize = 1
 		}
-		exPool, err := tdx.NewPool(func() (tdx.Client, error) {
+		exPool, err := tdx.NewPool(func() (*tdx.ExConn, error) {
 			return tdx.DialExHosts(cfg.exHosts, cfg.options...)
 		}, cfg.exPoolSize)
 		if err != nil {

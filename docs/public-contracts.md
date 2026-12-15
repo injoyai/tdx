@@ -26,6 +26,11 @@
 - `Identity` 非空、稳定、区分数据集且不含凭证；同一数据集的连接使用相同身份。Store 由应用关闭。
 - 事务边界为单次保存，不保证多个年份、多个证券或行情与市场完成标记整体回滚，也不提供跨进程任务锁。
 
+## 行情连接池
+
+- `pull.Config.Pool` 和 `pull.Trade.Pool` 接收 `tdx.ClientPool[tdx.StClient]`，`pull.Config.ExPool` 接收 `tdx.ClientPool[tdx.ExClient]`。创建者负责关闭池。
+- `DoContext` 负责取消等待、为借用方绑定一次请求上下文，以及在回调结束后归还原客户端。回调不得保留或关闭请求视图，也不得修改共享超时。自定义客户端的取消约定见[统一 Client](unified-client.md#连接池与取消)。
+
 ## Fetch 与 Unit
 
 `Service.FetchCodes/FetchGbbq/FetchWorkdays` 仅获取并校验快照，不持久化、不自动发布、不关闭注入的资源；应用明确决定保存或使用。任一错误返回零快照，不能把部分返回当作完整替换依据。支持 context 取消及现有瞬时错误重试。
@@ -70,6 +75,7 @@ err := service.UpdateWithOptions(ctx, pull.UpdateOptions{
 
 ## 本次兼容影响
 
+- **连接池类型有源码不兼容变更**。旧池的工厂、回调和测试替身按[迁移指南](v2-migration.md#client-接口与单协议连接)调整。此项不改变行情字段、单位或存储格式。
 - `BarStore`、`Unit`、`Progress` 和旧更新方法的签名保持不变。新增更新入口、可选结果接口及 `Config.OnEvent`；Config 请用带字段名的结构字面量，无字段名构造须调整。
 - SQLite 改用 `source-time-v2`，为解决大小写不敏感文件系统的证券碰撞。**不兼容旧数据目录**：旧 `source-time-v1`、Unix 格式或未标记的旧库拒绝打开，不迁移、覆盖或清理，须使用新目录。字段、源时间和量价语义不变。
 - 路径各段只保留小写 ASCII 字母、数字、`-_.`，其余 UTF-8 字节编码成 `~hh`，包括大写和 `~` 本身。期货按市场键和合约主体存储。例如 `cff.IF2609` 的日线路径为 `cff/day/~49~462609.db`，与 `cff.if2609` 使用不同文件；自定义市场名同样编码，避免 Unicode 规范化碰撞。

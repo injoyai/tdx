@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/injoyai/tdx/v2"
 	"github.com/injoyai/tdx/v2/extend/model"
 	"github.com/injoyai/tdx/v2/extend/storage/sqlite"
 	"github.com/injoyai/tdx/v2/protocol"
@@ -35,7 +36,6 @@ func TestRegisteredMarketPull(t *testing.T) {
 		}
 	}
 	client := &customClient{}
-	pool := &adapterPool{c: client}
 	for _, mode := range []string{"disabled", "discover", "explicit", "missing schedule", "bounded"} {
 		t.Run(mode, func(t *testing.T) {
 			store, err := sqlite.NewPull(t.TempDir(), 3)
@@ -44,7 +44,7 @@ func TestRegisteredMarketPull(t *testing.T) {
 			}
 			defer store.Close()
 			cfg := &Config{
-				Store: store, Pool: pool, ExPool: pool, StartAt: "20260101",
+				Store: store, Pool: fixedPool[tdx.StClient]{client}, ExPool: fixedPool[tdx.ExClient]{client}, StartAt: "20260101",
 				ListCodes: func(context.Context) ([]model.Code, error) { return nil, nil },
 			}
 			if mode == "discover" || mode == "explicit" || mode == "bounded" {

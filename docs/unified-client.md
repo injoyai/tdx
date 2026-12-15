@@ -1,6 +1,6 @@
 # 统一行情 Client
 
-`tdx.NewClient()` 返回统一业务接口 `tdx.Client`，默认实现为 `*tdx.MarketClient`。一个业务对象按证券代码自动选择标准行情或扩展行情，返回同一组统一结果类型。标准与拓展连接分别由 `*tdx.StConn`、`*tdx.ExConn` 实现业务接口；原 `Conn` 已移除，连接池使用 `Client`；单连接的基础行情、全部 K线便捷方法及完整分笔查询统一为同名 `Get*` 和统一返回类型。公开 `ExQuote/ExBars/ExMinute/ExHistMinute/ExTrade/ExHistTrade` 已移除，`ExQuoteList` 改名为 `GetQuoteList`；代码列表与数量使用统一 `GetCode/GetCodeAll/GetCount`，`ExMarkets` 改为 `GetMarkets`，`ExBarsRange` 收敛为 `GetKlineRange`，指数 K线查询并入 `GetKline*`；HTTP 查询直接返回同一套统一模型，见 [HTTP 服务](../extend/httpserver/README.md)。
+`tdx.NewClient()` 返回统一业务接口 `tdx.Client`，默认实现为 `*tdx.MarketClient`。一个业务对象按证券代码自动选择标准行情或扩展行情，返回同一组统一结果类型。单协议连接使用相同的 `Get*` 方法名、参数和返回结构。公开 `ExQuote/ExBars/ExMinute/ExHistMinute/ExTrade/ExHistTrade` 已移除，`ExQuoteList` 改名为 `GetQuoteList`；代码列表与数量使用统一 `GetCode/GetCodeAll/GetCount`，`ExMarkets` 改为 `GetMarkets`，`ExBarsRange` 收敛为 `GetKlineRange`，指数 K线查询并入 `GetKline*`；HTTP 查询直接返回同一套统一模型，见 [HTTP 服务](../extend/httpserver/README.md)。
 
 ## 使用
 
@@ -34,11 +34,32 @@ defer cancel()
 bars, err := tdx.WithContext(ctx, c).GetKlineDayAll("sz.000001")
 ```
 
-`WithContext` 共享原客户端的连接，不修改原对象的 context、请求超时或重连生命周期。`Pool.DoContext` 自动为回调提供这种视图，归还池中的仍是原连接；回调不得关闭视图。取消会停止等待和后续分页，不返回部分快照。等待响应时取消会清理该请求并忽略迟到响应；发送中断可能留下半帧，会关闭当次传输以避免协议污染。自定义 Client 可实现 `WithContext(context.Context) tdx.Client`，未实现时仍由其单次请求超时控制。只需要单页 K 线的消费者可以依赖 `tdx.KlineReader`；原 `Client` 方法集不变。
+`tdx.WithContext(ctx, c)` 返回与 `c` 同类型的请求视图，共享连接、超时设置和重连生命周期。原对象的上下文不变。取消会停止等待和后续分页，不返回部分快照。等待响应时取消会清理该请求并忽略迟到响应。发送中断可能留下半帧，此时会关闭当次传输以避免协议污染。关闭视图也会关闭原客户端。
 
 ETF、可转债等标准报价需要价格精度元数据时，使用同一连接取得所属交易所代码表，仅缓存在该连接的 `StConn` 实现中，不依赖全局缓存、数据库或额外连接。已缓存代码复用精度，缺少代码时重新读取对应市场；缺失精度信息会返回错误，不猜测价格。
 
 标准连接通过可取消的报价门控保护各证券的 Decimal 缓存；并发查询等待门控时可由自己的 context 取消，不影响当前报价请求。缓存按交易所刷新并保留其他市场精度；不保存完整扩展代码索引。扩展证券索引另见 [`extend/metadata`](../extend/metadata/README.md)，入口为 metadata.NewCodes。核心 SDK 不导入扩展包。
+
+## 连接池与取消
+
+`tdx.NewPool` 从工厂返回值推断 `T`。下面创建 `*tdx.Pool[tdx.ExClient]`，在回调里直接调用扩展方法。
+
+```go
+pool, err := tdx.NewPool(func() (tdx.ExClient, error) {
+    return tdx.DialExDefault()
+}, 2)
+if err != nil { return err }
+defer pool.Close()
+return pool.DoContext(ctx, func(c tdx.ExClient) error {
+    _, err := c.GetQuoteList(protocol.ExchangeHK.Uint8(), 2, 0, 10)
+    return err
+})
+```
+
+- `ClientPool[T]` 只要求 `DoContext(context.Context, func(T) error) error`。池负责等待空闲连接和绑定请求上下文，回调结束后归还原对象。自定义池也应履行这项约定。
+- 回调不得保留或关闭请求视图，也不得修改共享超时。池关闭时释放空闲连接，借出的连接归还时关闭。
+- 手动借用时，`GetContext(ctx)` 只控制等待。用 `defer pool.Put(c)` 归还原对象，查询时再调用 `tdx.WithContext(ctx, c)`。
+- 自定义客户端可实现 `WithContext(context.Context) T`，返回类型要与传入的静态类型 `T` 一致。未匹配时沿用原对象，请求由客户端自己的超时控制。详见[迁移指南](v2-migration.md#client-接口与单协议连接)。
 
 ## 日志
 
@@ -66,30 +87,41 @@ WithLevel(LevelNone) 关闭通讯日志，LevelAll 允许全部通讯记录，In
 
 ## 协议实现
 
-源码按职责集中：`client_interface.go` 定义统一接口；`client.go` 集中 `MarketClient` 门面、市场路由、统一返回模型和标准结果转换，对应测试放在 `client_test.go`。`conn_st.go` 包含标准连接、建连入口、业务请求和解码；`conn_ex.go` 对应拓展连接。内部 `conn.go` 仅负责收发、请求关联和生命周期；`query.go` 及 `conn_query.go` 保存共享业务算法及校验。内部传输不实现 `Client`，业务查询不经传输层转发到门面。
+源码按职责集中：`client_interface.go` 按协议能力定义业务接口；`client.go` 集中 `MarketClient` 门面、市场路由、统一返回模型和标准结果转换，对应测试放在 `client_test.go`。`conn_st.go` 包含标准连接、建连入口、业务请求和解码；`conn_ex.go` 对应拓展连接。内部 `conn.go` 仅负责收发、请求关联和生命周期；`query.go` 及 `conn_query.go` 保存共享业务算法及校验。内部传输不实现 `Client`，业务查询不经传输层转发到门面。
 
 根目录保留需要访问包内实现的测试：`client_test.go` 验证统一门面、接口和结果转换；`conn_test.go` 验证共享传输及连接生命周期；`conn_query_test.go` 验证标准/扩展业务查询、代码列表和报表文件；`query_test.go` 验证分页、停止条件及历史日期检查。`dial_test.go`、`hosts_test.go`、`pool_test.go` 分别覆盖拨号、服务器地址和连接池。两类协议共用的表驱动用例保持在同一个文件中，管道模拟和协议收发辅助函数集中在 `test_helpers_test.go`；`conn_live_test.go` 集中实连测试及限流辅助函数，仍须通过原有环境变量显式启用。
 
 只依赖公开接口的跨包契约、元数据资源归属及数据一致性测试位于 [`tests/integration/`](../tests/integration/README.md)，使用 `go test ./tests/...` 运行，`go test .` 不包含这部分测试。manage 已删除，数据同步、存储与纯内存查询的职责见[架构说明](data-architecture.md)。
 
-`StConn`、`ExConn` 分别实现 `Client`，`MarketClient` 通过同一接口选择两者。混合报价仍保持原输入顺序，标准品种合并请求、拓展品种逐个请求。共享分页、停止条件和历史交易日期检查直接调用绑定业务对象的基本查询。
+### 选择客户端
+
+| 函数参数类型 | 可用方法 | 可传入的原生客户端 |
+| --- | --- | --- |
+| `tdx.CommonClient` | 47 个公共查询，以及 `Close` 和 `SetTimeout` | `NewClient()`、`*StConn`、`*ExConn` |
+| `tdx.StClient` | 公共方法及 21 个标准专用方法，包括财务、F10、除权和板块 | `NewClient()`、`*StConn` |
+| `tdx.ExClient` | 公共方法及 `GetInstruments`、`GetQuoteList` | `NewClient()`、`*ExConn` |
+| `tdx.Client` | 全部 72 个方法 | `NewClient()` |
+
+只读单页 K 线时，参数也可用 `tdx.KlineReader`。接口决定能调用哪些方法，实际传入的客户端决定能否跨协议查询。
+
+`MarketClient` 按证券代码或交易所的市场定义选协议。比如 `GetKlineDay("sz.000001", 0, 100)` 走标准连接，换成 `"hk.00700"` 就走扩展连接。混合 `GetQuote` 按协议分组，扩展品种逐个查询，标准品种合并请求，最后按原顺序和重复次数返回。财务等标准专用查询直接使用标准连接，扩展品种表和批量报价列表直接使用扩展连接。
 
 通常只需 `NewClient()`。需要单协议连接时直接建连：
 
 ```go
 standard, err := tdx.DialDefault(tdx.WithRedial(false))
 if err != nil { return err }
-var c tdx.Client = standard
+var c tdx.StClient = standard
 defer c.Close()
-quotes, err := c.GetQuote("sz.000001")
-_ = quotes; _ = err
+_, err = c.GetQuote("sz.000001")
+return err
 ```
 
 拓展连接使用 `DialExDefault()`。两种连接各自指定握手、心跳、默认超时和解码，共享内部传输实现；不再使用 `NewStConn(conn)` / `NewExConn(conn)` 包装，也不对外暴露通用 `Conn`。通过建连入口取得可用对象，零值不用于查询。
 
 标准和扩展连接按消息 ID 和命令配对响应。命令不符时，当前请求在业务解码前返回错误，同一连接仍可继续查询。`GetGbbq` 校验响应头中的市场和代码，逐条核对记录身份。没有证券信息的全零空响应仍返回空列表。
 
-标准客户端不支持扩展证券和行情分页列表；扩展客户端不支持标准证券及财务、F10、除权、板块、报表等标准专用接口，均在发送前报错。实现同一接口不代表服务器的数据能力相同。
+对 `*StConn` 调用 `GetInstruments()` 或对 `*ExConn` 调用 `GetFinanceInfo(...)` 会编译失败。`standard.GetQuote("hk.00700")` 用的是公共方法，编译器无法判断字符串中的市场，运行时会在发包前返回协议不匹配错误。
 
 财务和 F10 使用统一证券代码，如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。`GetTdxHy()` 读取全市场行业归属，无需传入证券代码。
 
@@ -140,7 +172,7 @@ _ = quotes; _ = err
 
 统一门面覆盖上表市场；期权、外汇、新三板、其他扩展市场和 `pull` 自定义市场不因存在市场枚举而自动获得支持。复用现有协议格式的市场可以注册市场对象。见 [注册行情市场](#注册行情市场)。未接入统一路由的市场可使用既有 `SendFrame` 配合 `protocol.MEx.Frame*` 请求，并按响应类型取原始结构；不再有公开的 `Ex*` Client 行情业务方法。
 
-业务变量和参数使用 `Client` 接口。`NewClient()` 按需连接两类协议，标准 `Dial*` 返回 `*StConn`，`DialEx*` 返回 `*ExConn`。`Close()` 结束生命周期并停止重连，`SetTimeout()` 配置请求超时。原始 SendFrame、Write 系列及 Done／Closed／Err／GetKey 从具体连接使用，业务接口不包含这些能力。底层 Client、Wait、Logger／Event 及 Reset／Restart／Read 等入口不再公开；日志及重连使用构造选项配置。连接池工厂为 `func() (Client, error)`，Get/Put/Do/Go 均使用 `Client`；原始扩展全局请求须取得池中 `*ExConn` 后发送，HTTP/pull 已同步适配。完整迁移见 [v2 指南](v2-migration.md)。
+`Close()` 结束生命周期并停止重连，`SetTimeout()` 配置请求超时。原始 SendFrame、Write 系列及 Done／Closed／Err／GetKey 从具体连接使用，业务接口不包含这些能力。底层 Client、Wait、Logger／Event 及 Reset／Restart／Read 等入口不再公开；日志及重连使用构造选项配置。完整迁移见 [v2 指南](v2-migration.md)。
 
 ### 市场中间件
 
@@ -348,7 +380,7 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 以下示例按交易日顺序合成沪深股票的分钟线。传入的 `dates` 应来自已确认的交易日历。
 
 ```go
-func stockMinutes(c tdx.Client, code string, dates []string) (protocol.Klines, error) {
+func stockMinutes(c tdx.StClient, code string, dates []string) (protocol.Klines, error) {
     var bars protocol.Klines
     for _, date := range dates {
         resp, err := c.GetHistoryTradeDay(date, code)
@@ -373,7 +405,7 @@ func stockMinutes(c tdx.Client, code string, dates []string) (protocol.Klines, e
 
 ### 扩展品种发现
 
-通过 `Client.GetInstruments()` 获取扩展服务器可分页提供的全局品种表。查询不会自动更新[港股归属表](#港股归属表)。MarketClient 自动使用扩展连接，标准连接返回不支持错误。`pull.Service.GetInstruments()` 仅在本轮更新内共享查询结果。分页扫描时检测到连接更换会返回可重试的 `io.ErrUnexpectedEOF`，重试从查询总数开始。
+通过 `Client.GetInstruments()` 获取扩展服务器可分页提供的全局品种表。查询不会自动更新[港股归属表](#港股归属表)。`MarketClient` 自动使用扩展连接，也可以直接调用 `ExConn.GetInstruments()`。`pull.Service.GetInstruments()` 仅在本轮更新内共享查询结果。分页扫描时检测到连接更换会返回可重试的 `io.ErrUnexpectedEOF`，重试从查询总数开始。
 
 当覆盖报告末尾的一页少于请求条数、下一页为空时，SDK 在同一连接复查最后读到的品种、首个空偏移、报告末条偏移和总数。复查通过后返回实际读取的品种，并在连接日志记录服务器、报告数和实读数。其他缺页、请求失败或复查矛盾仍返回错误。扩展市场的 `GetCodeAll`、`GetCode` 和 `GetCount` 使用这个可读列表。
 
@@ -454,7 +486,7 @@ info := protocol.MarketInfo{
 - 标准原始 `Kline.Time`／`Gbbq.Time`、本地文件及同花顺适配沿用 `protocol.Location()` 的固定东八区约定；原始日线的 15:00／00:00 是内部日期标签。pull 按源日期时分保存和查询，扩展不再按东八区生成 Unix。新存储格式及接口变更见 [迁移说明](v2-migration.md#源时间交易日与真实时刻)。
 - K 线和股本事件解码校验报文中的原始日期，日内 K 线同时校验分钟数。无效记录使整页返回错误。直接调用 `protocol.GetTime` 解析无效编码时得到零值。
 
-`Dial*` 返回的单协议连接 与 `NewClient()` 门面共享基础行情与代码查询的名称、参数和返回结构。单连接绑定建连时的协议，查询另一类品种会返回协议不匹配错误，不会额外建连；混合市场查询使用 `NewClient()`。K线全部周期及 `All/Until`、完整分笔查询均返回统一类型；指数 K线自动选择解码，独立 `GetIndex*` K线入口已移除。`Until` 回调接收 `Kline`，标准跨页昨收保留在原始 `Standard.Last`。财务、除权、公司资料、集合竞价、板块及报表等标准能力已接入业务接口，门面自动选择标准连接；扩展品种和扩展单连接不支持这些接口。它们使用标准返回类型。`GetFinanceInfo` 的财务金额按千元转元，股本按万股转换，股东户数保留原值。统一结果不是 `protocol.Klines`，不能直接传给现有指标、复权或存储方法；需要原始协议响应时调用 `StandardResponse()`；它保留标准协议的解码价格、时间和原始量单位，不转换扩展数据，并检查旧 uint16 数量上限。指标和本地文件编码使用下述 `Klines()` 整数手适配。K 线、分时和分笔都提供该方法；Count 按实际 List 长度生成，缺少 Standard 原始记录时返回错误。
+`Dial*` 返回的单协议连接与 `NewClient()` 门面共享基础行情与代码查询的名称、参数和返回结构。单连接绑定建连时的协议，查询另一类品种会返回协议不匹配错误，不会额外建连；混合市场查询使用 `NewClient()`。K线全部周期及 `All/Until`、完整分笔查询均返回统一类型；指数 K线自动选择解码，独立 `GetIndex*` K线入口已移除。`Until` 回调接收 `Kline`，标准跨页昨收保留在原始 `Standard.Last`。财务、除权、公司资料、集合竞价、板块及报表等标准能力已接入业务接口，门面自动选择标准连接，传入扩展品种时返回错误。这些方法只在 `StClient` 和 `Client` 中声明，使用标准返回类型。`GetFinanceInfo` 的财务金额按千元转元，股本按万股转换，股东户数保留原值。统一结果不是 `protocol.Klines`，不能直接传给现有指标、复权或存储方法；需要原始协议响应时调用 `StandardResponse()`；它保留标准协议的解码价格、时间和原始量单位，不转换扩展数据，并检查旧 uint16 数量上限。指标和本地文件编码使用下述 `Klines()` 整数手适配。K 线、分时和分笔都提供该方法；Count 按实际 List 长度生成，缺少 Standard 原始记录时返回错误。
 
 ## 指标与本地文件的量单位适配
 
@@ -490,6 +522,6 @@ go test ./examples/... -run '^$'
 
 验证产物和发布版本固定样本对照保存在 `output/unified-client/`，该目录不提交。
 
-连接池新增 `GetContext(ctx)` 与 `DoContext(ctx, fn)`，可取消等待空闲连接；具体 Pool 保留 Get/Do 便利方法，ClientPool 接口统一只要求 DoContext，自定义连接池须实现取消等待。HTTP 标准和扩展行情路由都传入请求上下文，取消后不会继续排队或在借到连接后开始新查询。已开始的行情查询仍由客户端请求超时控制。
+HTTP 标准和扩展行情路由都把请求上下文传给连接池，支持取消借用等待、响应等待和后续分页。
 
 跨日完整分笔在一轮查询中共用日线日期集合；没有对应日线的日期仍跳过，日线校验失败仍返回错误。独立历史分笔查询继续进行日期校验。行情完成标记通过 `storage.BarStore.SaveUpdate` 保存，`LoadUpdate` 只查询、不创建占位行，见[存储接口说明](storage.md)。

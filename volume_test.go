@@ -528,7 +528,7 @@ func TestUnclassifiedDomesticQueries(t *testing.T) {
 		requests.Add(1)
 		return nil
 	}
-	for _, c := range []Client{marketTestClient(t, nil, nil), respondingTestClient(t, false, serve).protocolClient} {
+	for _, c := range []CommonClient{marketTestClient(t, nil, nil), respondingTestClient(t, false, serve).protocolClient} {
 		check := func(err error) {
 			t.Helper()
 			if err == nil || !strings.Contains(err.Error(), "成交量倍率") {

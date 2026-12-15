@@ -16,7 +16,7 @@
 
 行情完成标记也由 storage.BarStore 的 LoadUpdate/SaveUpdate 保存，不再单独注入 Tracker。pull 按任务配置和市场生成标记键、计算市场更新边界，只有该市场全部任务成功才保存本轮开始时选定的更新窗口边界（Unix 秒），避免跨界结束的旧任务认证下一窗口；lib/update 只负责定时执行。
 
-`tdx.Client` 继续负责协议调用。没有新增通用任务引擎、全局管理器、数据库子模块或生产依赖。
+`pull` 分别通过 `tdx.ClientPool[tdx.StClient]` 和 `tdx.ClientPool[tdx.ExClient]` 查询标准、扩展行情。`tdx` 和 `protocol` 独立于 `extend`。没有新增通用任务引擎、全局管理器、数据库子模块或生产依赖。
 
 ## 数据流
 
@@ -40,7 +40,7 @@
 
 行情使用内置 SQLite 时只需 Config.Store。其他行情后端实现 storage.BarStore，包含行情查询、增量写入、分钟覆盖和任务状态；标准证券自动发现通过 ListCodes(ctx) 提供本轮列表，不要求数据库。自定义元数据保存方式由应用决定，pull 不要求额外接口。
 
-SQLite 元数据方法使用 context；行情接口沿用源时间查询契约。UpdateContext 在代码和重试边界检查取消，同步入口通过 tdx.WithContext 为借用的原生 Client 建立独立请求视图，支持取消响应等待、分页和逐日查询，不修改共享连接生命周期。发送中断可能留下半帧时关闭当次传输；等待响应时取消保留连接。自定义 Client 可实现 WithContext(context.Context) tdx.Client；未实现时仍须有有限单次请求超时，并在返回后检查取消。
+SQLite 元数据方法使用 context；行情接口沿用源时间查询契约。UpdateContext 在代码和重试边界检查取消，`Pool.DoContext` 为借用的原生客户端建立独立请求视图，支持取消响应等待、分页和逐日查询，不修改共享连接生命周期。发送中断可能留下半帧时关闭当次传输；等待响应时取消保留连接。自定义池负责绑定请求上下文。自定义客户端可实现 `WithContext(context.Context) T`，返回类型与池的 `T` 一致。未匹配时仍须有有限单次请求超时，并在返回后检查取消。
 
 同一 Service 的 UpdateContext 串行执行，等待前一轮更新时即可响应取消或超时。尚未取得执行权的调用不会修改活动任务的 context。品种发现只在访问本轮缓存状态时持锁，连接池等待和协议分页在锁外执行；同轮请求共享结果并支持取消等待，独立查询和旧轮次的迟到结果不会污染后续轮次缓存。
 

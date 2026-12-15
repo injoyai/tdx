@@ -24,7 +24,7 @@ func NewTrade(dir string) *Trade {
 // Trade 按交易日下载历史分笔并导出 CSV；注入组件由调用方维护和关闭。
 type Trade struct {
 	Dir     string
-	Pool    tdx.ClientPool
+	Pool    tdx.ClientPool[tdx.StClient]
 	Workday interface {
 		RangeYear(int, func(time.Time) bool)
 	}
@@ -117,8 +117,7 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		date := t.Format("20060102")
 
 		var resp *tdx.TradeResp
-		err = p.Pool.DoContext(ctx, func(c tdx.Client) error {
-			c = tdx.WithContext(ctx, c)
+		err = p.Pool.DoContext(ctx, func(c tdx.StClient) error {
 			r, err := c.GetHistoryTradeDay(date, code)
 			if err != nil {
 				return err

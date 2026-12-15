@@ -6,19 +6,28 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-// WithContext returns a request view sharing c's connections and ownership.
-// Native clients honor cancellation during requests and between pages without
-// changing the original client or reconnect lifecycle. Custom clients may implement
-// WithContext(context.Context) Client; otherwise their own request timeouts apply.
-// Closing a view closes the shared client; pool borrowers must not close it.
-func WithContext(ctx context.Context, c Client) Client {
+// WithContext 返回类型仍为 T 的请求视图。取消时停止等待和后续分页，
+// 中断写入可能留下半帧，此时会关闭当次传输。
+// 视图共享连接和重连生命周期，关闭视图会关闭原客户端，池内借用方不得关闭。
+// 自定义客户端可实现 WithContext(context.Context) T，返回类型须与传入的静态类型一致。
+// 未实现时返回原对象，由客户端自己的单次请求超时控制。
+func WithContext[T CommonClient](ctx context.Context, c T) T {
 	if ctx == nil {
 		panic("tdx: nil context")
 	}
-	if bound, ok := c.(interface{ WithContext(context.Context) Client }); ok {
-		return bound.WithContext(ctx)
+	// 接口持有原生连接时，方法返回具体指针而非接口 T。视图的动态类型与原对象相同。
+	switch v := any(c).(type) {
+	case *MarketClient:
+		return any(v.WithContext(ctx)).(T)
+	case *StConn:
+		return any(v.WithContext(ctx)).(T)
+	case *ExConn:
+		return any(v.WithContext(ctx)).(T)
+	case interface{ WithContext(context.Context) T }:
+		return v.WithContext(ctx)
+	default:
+		return c
 	}
-	return c
 }
 
 func requestContext(ctx context.Context) context.Context {
@@ -28,7 +37,7 @@ func requestContext(ctx context.Context) context.Context {
 	return context.Background()
 }
 
-func (c *MarketClient) WithContext(ctx context.Context) Client {
+func (c *MarketClient) WithContext(ctx context.Context) *MarketClient {
 	if ctx == nil {
 		panic("tdx: nil context")
 	}
@@ -38,7 +47,7 @@ func (c *MarketClient) WithContext(ctx context.Context) Client {
 }
 func (c *MarketClient) requestContext() context.Context { return requestContext(c.requestCtx) }
 
-func (c *StConn) WithContext(ctx context.Context) Client {
+func (c *StConn) WithContext(ctx context.Context) *StConn {
 	if ctx == nil {
 		panic("tdx: nil context")
 	}
@@ -51,7 +60,7 @@ func (c *StConn) SendFrame(f *protocol.Frame, cache ...any) (any, error) {
 	return c.conn.SendFrameContext(c.requestContext(), f, cache...)
 }
 
-func (c *ExConn) WithContext(ctx context.Context) Client {
+func (c *ExConn) WithContext(ctx context.Context) *ExConn {
 	if ctx == nil {
 		panic("tdx: nil context")
 	}

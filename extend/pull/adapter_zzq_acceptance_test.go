@@ -1,7 +1,6 @@
 package pull
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 )
 
 type zzqPullClient struct {
-	tdx.Client
+	tdx.StClient
 	days, minutes, trades int
 }
 
@@ -34,12 +33,6 @@ func (c *zzqPullClient) GetHistoryTradeDay(string, string) (*tdx.TradeResp, erro
 	return nil, errors.New("只开竞价能力时不应请求分笔")
 }
 
-type fixedPool struct{ c tdx.Client }
-
-func (p fixedPool) DoContext(ctx context.Context, f func(tdx.Client) error) error {
-	return f(tdx.WithContext(ctx, p.c))
-}
-
 // TestZZQAuctionWithoutTradeFallback 验证拆竞价与分笔补线相互独立：
 // 市场只声明 SplitAuction 时，pull 不会另行请求分笔补线。
 func TestZZQAuctionWithoutTradeFallback(t *testing.T) {
@@ -53,7 +46,7 @@ func TestZZQAuctionWithoutTradeFallback(t *testing.T) {
 	defer store.Close()
 	c := &zzqPullClient{}
 	s, err := New(&Config{
-		Store: store, Pool: fixedPool{c}, StartAt: "20260101", Minute: true,
+		Store: store, Pool: fixedPool[tdx.StClient]{c}, StartAt: "20260101", Minute: true,
 	})
 	if err != nil {
 		t.Fatal(err)

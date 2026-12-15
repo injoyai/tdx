@@ -22,7 +22,7 @@ import (
 // TestQuoteListValidationShared 固定两个批量报价入口使用相同的协议与布局校验顺序，
 // 且校验失败时不建立连接、不发送请求。
 func TestQuoteListValidationShared(t *testing.T) {
-	ex := respondingTestClient(t, true, func(h, b []byte) []byte {
+	ex := respondingExConn(t, func(h, b []byte) []byte {
 		t.Error("校验失败后仍发送批量报价请求", h)
 		return nil
 	})
@@ -50,6 +50,23 @@ func TestQuoteListValidationShared(t *testing.T) {
 	}
 }
 
+func TestMarketClientQuoteListUsesExtendedConnection(t *testing.T) {
+	want := protocol.MEx.FrameQuoteList(31, 7, 1)
+	c := marketTestClient(t, nil, func(h, b []byte) []byte {
+		if protocol.Uint16(h[10:]) != want.Type || !bytes.Equal(b, want.Data) {
+			t.Errorf("unexpected quote list request: %x %x", h, b)
+		}
+		data := make([]byte, 2+300)
+		data[0], data[2] = 1, 31
+		copy(data[3:], "00700")
+		return data
+	})
+	rows, err := c.GetQuoteList(31, 2, 7, 1)
+	if err != nil || len(rows) != 1 || rows[0].Market != 31 || rows[0].Code != "00700" {
+		t.Fatal(rows, err)
+	}
+}
+
 func TestCodeListsAndReports(t *testing.T) {
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
@@ -70,7 +87,7 @@ func TestCodeListsAndReports(t *testing.T) {
 	exchanges := make(chan uint16, 10)
 	var archive atomic.Value
 	archive.Store(append([]byte(nil), buf.Bytes()...))
-	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+	c := respondingStConn(t, func(h, b []byte) []byte {
 		switch binary.LittleEndian.Uint16(h[10:]) {
 		case protocol.TypeBlockInfo:
 			raw := archive.Load().([]byte)
@@ -194,7 +211,7 @@ func TestProtocolClientQueries(t *testing.T) {
 					return nil
 				}
 			})
-			var api Client = native.protocolClient
+			var api CommonClient = native.protocolClient
 			quotes, err := api.GetQuote(code, code)
 			if err != nil || len(quotes) != 2 || quotes[0].Instrument != quotes[1].Instrument {
 				t.Fatal("quote order/duplicates changed", quotes, err)
@@ -218,14 +235,6 @@ func TestProtocolClientQueries(t *testing.T) {
 			} {
 				if err := call(); err == nil {
 					t.Fatal("other protocol accepted")
-				}
-			}
-			if extended {
-				if _, err := api.GetFinanceInfo("sz.000001"); err == nil {
-					t.Fatal("extended client accepted finance")
-				}
-				if _, err := api.GetReportFile("a"); err == nil {
-					t.Fatal("extended client accepted standard report")
 				}
 			}
 			if requests.Load() != beforeRequests {
@@ -380,7 +389,7 @@ func TestBjRejectsEmptyReport(t *testing.T) {
 }
 
 func TestBjIndexQueryWithoutReport(t *testing.T) {
-	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+	c := respondingStConn(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeKline || b[0] != protocol.ExchangeBJ.Uint8() {
 			t.Error("unexpected index request", h, b)
 			return nil
@@ -483,7 +492,7 @@ func TestClientReportCodeMissingMember(t *testing.T) {
 	if err = z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c := respondingTestClient(t, false, func(_, _ []byte) []byte {
+	c := respondingStConn(t, func(_, _ []byte) []byte {
 		return append(protocol.Bytes(uint32(buf.Len())), buf.Bytes()...)
 	})
 	_, err = c.GetCount(protocol.ExchangeBJ)
@@ -622,7 +631,7 @@ func TestClientUnifiedCodes(t *testing.T) {
 func TestBlockDownloadIntegrity(t *testing.T) {
 	for _, mode := range []string{"complete", "empty", "truncated", "oversized"} {
 		t.Run(mode, func(t *testing.T) {
-			c := respondingTestClient(t, false, func(h, b []byte) []byte {
+			c := respondingStConn(t, func(h, b []byte) []byte {
 				if binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeBlockMeta {
 					return protocol.Bytes(uint32(16))
 				}
@@ -748,23 +757,22 @@ func TestClientUnifiedQueries(t *testing.T) {
 			if requests.Load() != before {
 				t.Fatal("protocol mismatch sent a request")
 			}
-			if _, ok := any(c.transport()).(Client); ok {
+			if _, ok := any(c.transport()).(CommonClient); ok {
 				t.Fatal("transport still implements the business interface")
 			}
 
-			list, err := c.GetQuoteList(31, 2, 0, 1)
-			if extended && (err != nil || len(list) != 0) {
-				t.Fatal("GetQuoteList migration failed", list, err)
-			}
-			if !extended && err == nil {
-				t.Fatal("standard connection accepted an extended quote list")
+			if extended {
+				list, err := c.protocolClient.(*ExConn).GetQuoteList(31, 2, 0, 1)
+				if err != nil || len(list) != 0 {
+					t.Fatal("GetQuoteList migration failed", list, err)
+				}
 			}
 		})
 	}
 }
 
 func TestFileChunkLengthValidation(t *testing.T) {
-	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+	c := respondingStConn(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeBlockMeta {
 			return protocol.Bytes(uint32(30001))
 		}
@@ -781,7 +789,7 @@ func TestFileChunkTermination(t *testing.T) {
 	for _, size := range []int{0, 17, 30000, 30017} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			want := bytes.Repeat([]byte{7}, size)
-			c := respondingTestClient(t, false, func(h, b []byte) []byte {
+			c := respondingStConn(t, func(h, b []byte) []byte {
 				if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeBlockMeta {
 					return protocol.Bytes(uint32(size))
 				}
@@ -804,7 +812,7 @@ func TestFileChunkTermination(t *testing.T) {
 		})
 	}
 	// 已知大小的文件不能将提前遇到空块当作成功 EOF。
-	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+	c := respondingStConn(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeBlockMeta {
 			return protocol.Bytes(uint32(17))
 		}
@@ -834,7 +842,7 @@ func TestGetBlockDataPropagatesParseErrors(t *testing.T) {
 				binary.LittleEndian.PutUint16(data[395:], uint16(tc.components))
 				copy(data[399:], "1600000")
 			}
-			c := respondingTestClient(t, false, func(h, request []byte) []byte {
+			c := respondingStConn(t, func(h, request []byte) []byte {
 				if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeBlockMeta {
 					return protocol.Bytes(uint32(len(data)))
 				}

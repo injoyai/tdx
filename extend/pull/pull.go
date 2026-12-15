@@ -261,7 +261,7 @@ func (s *Service) Config() Config {
 func (s *Service) Start() time.Time { return s.start }
 
 // Pool 返回标准行情(7709)连接池；未配置返回 nil。
-func (s *Service) Pool() tdx.ClientPool { return s.cfg.Pool }
+func (s *Service) Pool() tdx.ClientPool[tdx.StClient] { return s.cfg.Pool }
 
 // Context returns the active synchronization context. Standalone helpers use Background.
 func (s *Service) Context() context.Context {
@@ -299,7 +299,7 @@ func (s *Service) loadCodes() ([]model.Code, error) {
 }
 
 // ExPool 返回扩展行情(7727)连接池；未配置返回 nil。
-func (s *Service) ExPool() tdx.ClientPool { return s.cfg.ExPool }
+func (s *Service) ExPool() tdx.ClientPool[tdx.ExClient] { return s.cfg.ExPool }
 
 // Update 按各市场的调度窗口执行一次拉取，每个市场每天成功一次。
 // must=true 可提前拉取，仍保留市场级去重；提前拉取不会阻止收盘后的更新。

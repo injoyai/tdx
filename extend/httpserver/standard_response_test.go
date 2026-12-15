@@ -11,7 +11,7 @@ import (
 )
 
 type responseClient struct {
-	tdx.Client
+	tdx.StClient
 	missing bool
 }
 

@@ -41,7 +41,7 @@ func (u *stdUnit) Codes(s *Service) ([]model.Code, error) {
 	return out, nil
 }
 
-func (u *stdUnit) pool(s *Service) (tdx.ClientPool, error) {
+func (u *stdUnit) pool(s *Service) (tdx.ClientPool[tdx.StClient], error) {
 	p := s.Pool()
 	if p == nil {
 		return nil, fmt.Errorf("pull: 市场 %s 需要配置 Pool（标准行情7709连接池）", u.name)
@@ -49,7 +49,7 @@ func (u *stdUnit) pool(s *Service) (tdx.ClientPool, error) {
 	return p, nil
 }
 
-func (u *stdUnit) dayUntil(c tdx.Client, code, from string) ([]tdx.Kline, error) {
+func (u *stdUnit) dayUntil(c tdx.CommonClient, code, from string) ([]tdx.Kline, error) {
 	i, err := protocol.ParseInstrument(code)
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func (u *stdUnit) dayUntil(c tdx.Client, code, from string) ([]tdx.Kline, error)
 	return resp.List, nil
 }
 
-func (u *stdUnit) minUntil(c tdx.Client, code string, from string) ([]tdx.Kline, error) {
+func (u *stdUnit) minUntil(c tdx.CommonClient, code string, from string) ([]tdx.Kline, error) {
 	resp, err := c.GetKlineMinuteUntil(code, func(k tdx.Kline) bool { return k.Time <= from })
 	if err != nil {
 		return nil, err
@@ -94,9 +94,9 @@ func (u *stdUnit) FetchDayResult(s *Service, code model.Code) (FetchResult, erro
 	}
 	return pullDaysResult(s, code, func(from string) ([]tdx.Kline, error) {
 		var ks []tdx.Kline
-		err := pool.DoContext(s.Context(), func(c tdx.Client) error {
+		err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
 			var err error
-			ks, err = u.dayUntil(tdx.WithContext(s.Context(), c), i.QueryCode(), from)
+			ks, err = u.dayUntil(c, i.QueryCode(), from)
 			return err
 		})
 		return ks, err
@@ -130,8 +130,7 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 			first: make(map[string]tdx.Kline),
 			days: func(from time.Time) ([]tdx.Kline, error) {
 				var days []tdx.Kline
-				err := pool.DoContext(s.Context(), func(c tdx.Client) error {
-					c = tdx.WithContext(s.Context(), c)
+				err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
 					var err error
 					days, err = u.dayUntil(c, query, from.Format(time.DateOnly))
 					return err
@@ -140,8 +139,7 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 			},
 			trades: func(day time.Time) (*tdx.TradeResp, error) {
 				var trades *tdx.TradeResp
-				err := pool.DoContext(s.Context(), func(c tdx.Client) error {
-					c = tdx.WithContext(s.Context(), c)
+				err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
 					var err error
 					trades, err = minuteTrades(c, query, day.Format("20060102"))
 					return err
@@ -152,11 +150,10 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 	}
 	return pullMinutesResult(s, code, time.Now(), func(from string) ([]*model.KlineMinute, error) {
 		if !s.end.IsZero() {
-			return s.fetchMinuteRange(pool, i, info, fallback)
+			return fetchMinuteRange(s, pool, i, info, fallback)
 		}
 		var ks []tdx.Kline
-		err := pool.DoContext(s.Context(), func(c tdx.Client) error {
-			c = tdx.WithContext(s.Context(), c)
+		err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
 			var err error
 			if fallback != nil {
 				// 延后到逐日补线时再拆竞价，避免同一天的分笔请求两次。

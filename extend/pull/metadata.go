@@ -15,7 +15,7 @@ import (
 
 // metadataCall checks cancellation between bounded client operations. The caller owns
 // client timeouts; cancellation never closes a client borrowed from a shared pool.
-func (s *Service) metadataCall(ctx context.Context, call func(tdx.Client) error) error {
+func (s *Service) metadataCall(ctx context.Context, call func(tdx.StClient) error) error {
 	if ctx == nil {
 		return errors.New("pull: nil context")
 	}
@@ -29,14 +29,14 @@ func (s *Service) metadataCall(ctx context.Context, call func(tdx.Client) error)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		fn := func(c tdx.Client) error {
+		fn := func(c tdx.StClient) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if isNil(c) {
 				return errors.New("pull: pool returned a nil client")
 			}
-			return call(tdx.WithContext(ctx, c))
+			return call(c)
 		}
 		err := s.cfg.Pool.DoContext(ctx, fn)
 		if ctx.Err() != nil {
@@ -67,7 +67,7 @@ func (s *Service) FetchCodes(ctx context.Context, exchanges ...protocol.Exchange
 	}
 	for _, ex := range exchanges {
 		var response *tdx.CodeResp
-		err := s.metadataCall(ctx, func(c tdx.Client) error {
+		err := s.metadataCall(ctx, func(c tdx.StClient) error {
 			var err error
 			response, err = c.GetCodeAll(ex)
 			return err
@@ -118,7 +118,7 @@ func (s *Service) FetchGbbq(ctx context.Context, inputs []string) (model.GbbqSna
 	}
 	for _, code := range out.Codes {
 		var response *protocol.GbbqResp
-		err := s.metadataCall(ctx, func(c tdx.Client) error { var err error; response, err = c.GetGbbq(code); return err })
+		err := s.metadataCall(ctx, func(c tdx.StClient) error { var err error; response, err = c.GetGbbq(code); return err })
 		if err != nil {
 			return model.GbbqSnapshot{}, err
 		}
@@ -153,7 +153,7 @@ func (s *Service) FetchGbbq(ctx context.Context, inputs []string) (model.GbbqSna
 func (s *Service) FetchWorkdays(ctx context.Context) (model.WorkdaySnapshot, error) {
 	out := model.WorkdaySnapshot{Market: protocol.MarketSH, Source: "tdx:sh000001", FetchedAt: time.Now().UTC()}
 	var response *tdx.KlineResp
-	err := s.metadataCall(ctx, func(c tdx.Client) error { var err error; response, err = c.GetKlineDayAll("sh.000001"); return err })
+	err := s.metadataCall(ctx, func(c tdx.StClient) error { var err error; response, err = c.GetKlineDayAll("sh.000001"); return err })
 	if err != nil {
 		return model.WorkdaySnapshot{}, err
 	}

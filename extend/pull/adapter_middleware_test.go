@@ -56,7 +56,7 @@ func (c *minuteMiddlewareClient) GetHistoryTradeDay(date, code string) (*tdx.Tra
 func TestMinuteMiddlewareSharedTrades(t *testing.T) {
 	enableTestMinutes(t, protocol.SplitAuction, protocol.TradeFallback)
 	c := &minuteMiddlewareClient{requests: map[string]int{}}
-	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, Pool: fixedPool{c}})
+	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, Pool: fixedPool[tdx.StClient]{c}})
 	u := stdUnit{name: protocol.MarketSZ}
 	code := model.Code{Market: u.name, Code: "sz000001"}
 	wantErr := errors.New("history unavailable")
@@ -146,7 +146,7 @@ func TestMinuteRegistrationChangeRetry(t *testing.T) {
 			c := &changingMinuteClient{&minuteMiddlewareClient{requests: map[string]int{}}, continuous}
 			cfg := Config{
 				StartAt: "20250106", Minute: true, Codes: []string{code.Key()},
-				Pool: fixedPool{c}, Retry: 3, RetryDelay: time.Millisecond,
+				Pool: fixedPool[tdx.StClient]{c}, Retry: 3, RetryDelay: time.Millisecond,
 			}
 			var event Event
 			if !continuous {
@@ -180,7 +180,7 @@ func TestMinuteRegistrationFallbackSnapshot(t *testing.T) {
 	enableTestMinutes(t, protocol.SplitAuction, protocol.TradeFallback)
 	const id = protocol.MarketID("sz/stock")
 	c := &minuteMiddlewareClient{requests: map[string]int{}}
-	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, Pool: fixedPool{c}})
+	s := minuteTestService(t, Config{StartAt: "20250106", Codes: []string{"sz.000001"}, Pool: fixedPool[tdx.StClient]{c}})
 	var dates []string
 	if err := id.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
 		if len(day.Bars) != 241 {
@@ -230,7 +230,7 @@ func TestUpdateScopesMinuteMiddlewares(t *testing.T) {
 	t.Cleanup(markettest.SnapshotMinutes())
 	c := &minuteMiddlewareClient{requests: map[string]int{}}
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
-	s := minuteTestService(t, Config{StartAt: "20250106", Minute: true, Codes: []string{code.Key()}, Pool: fixedPool{c}, Retry: 1})
+	s := minuteTestService(t, Config{StartAt: "20250106", Minute: true, Codes: []string{code.Key()}, Pool: fixedPool[tdx.StClient]{c}, Retry: 1})
 	now := time.Date(2026, 1, 15, 17, 0, 0, 0, protocol.Location())
 	update := func(calls int) {
 		t.Helper()

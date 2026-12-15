@@ -9,7 +9,7 @@ import (
 )
 
 type fakeClient struct {
-	tdx.Client
+	tdx.CommonClient
 	t      *testing.T
 	all    bool
 	called bool

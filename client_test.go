@@ -21,16 +21,19 @@ import (
 func marketTestClient(t *testing.T, std, ex func([]byte, []byte) []byte) *MarketClient {
 	t.Helper()
 	c := newMarketClient()
-	for j, serve := range []func([]byte, []byte) []byte{std, ex} {
-		index, respond := j, serve
-		c.dial[index] = func(_ context.Context) (protocolClient, error) {
-			if respond == nil {
-				t.Error("unexpected connection")
-				return nil, errors.New("unexpected connection")
-			}
-			native := respondingTestClient(t, index == 1, respond)
-			return native, nil
+	c.standard.dial = func(context.Context) (*StConn, error) {
+		if std == nil {
+			t.Error("unexpected standard connection")
+			return nil, io.ErrClosedPipe
 		}
+		return respondingStConn(t, std), nil
+	}
+	c.extended.dial = func(context.Context) (*ExConn, error) {
+		if ex == nil {
+			t.Error("unexpected extended connection")
+			return nil, io.ErrClosedPipe
+		}
+		return respondingExConn(t, ex), nil
 	}
 	t.Cleanup(func() { c.Close() })
 	return c
@@ -420,9 +423,9 @@ func TestMarketClientCodesFilterGlobalPages(t *testing.T) {
 func TestMarketClientLazyLifecycleAndFailures(t *testing.T) {
 	c := newMarketClient()
 	var dials atomic.Int32
-	std := respondingTestClient(t, false, func(_, _ []byte) []byte { return []byte{5, 0} })
-	c.dial[0] = func(_ context.Context) (protocolClient, error) { dials.Add(1); return std, nil }
-	c.dial[1] = func(_ context.Context) (protocolClient, error) {
+	std := respondingStConn(t, func(_, _ []byte) []byte { return []byte{5, 0} })
+	c.standard.dial = func(context.Context) (*StConn, error) { dials.Add(1); return std, nil }
+	c.extended.dial = func(context.Context) (*ExConn, error) {
 		t.Error("unused extended protocol was connected")
 		return nil, io.ErrClosedPipe
 	}
@@ -458,10 +461,10 @@ func TestMarketClientLazyLifecycleAndFailures(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, link := range f.links {
-		if link == nil {
-			t.Fatal("mixed request did not reach both connections")
-		}
+	if f.standard.link == nil || f.extended.link == nil {
+		t.Fatal("mixed request did not reach both connections")
+	}
+	for _, link := range []*conn{f.standard.link.conn, f.extended.link.conn} {
 		select {
 		case <-link.Done():
 		default:
@@ -521,9 +524,9 @@ func TestMarketClientMinuteCategories(t *testing.T) {
 
 func TestMarketClientDialFailureDoesNotPoisonOtherProtocol(t *testing.T) {
 	c := newMarketClient()
-	std := respondingTestClient(t, false, func(_, _ []byte) []byte { return []byte{2, 0} })
-	c.dial[0] = func(_ context.Context) (protocolClient, error) { return std, nil }
-	c.dial[1] = func(_ context.Context) (protocolClient, error) { return nil, io.ErrClosedPipe }
+	std := respondingStConn(t, func(_, _ []byte) []byte { return []byte{2, 0} })
+	c.standard.dial = func(context.Context) (*StConn, error) { return std, nil }
+	c.extended.dial = func(context.Context) (*ExConn, error) { return nil, io.ErrClosedPipe }
 	defer c.Close()
 	if _, err := c.GetKlineDay("hk.00700", 0, 1); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal(err)
@@ -674,14 +677,14 @@ func TestMarketClientKlinePagination(t *testing.T) {
 
 func TestMarketClientSlowDialKeepsOtherProtocolUsable(t *testing.T) {
 	c := newMarketClient()
-	std := respondingTestClient(t, false, func(_, _ []byte) []byte { return []byte{2, 0} })
-	c.dial[0] = func(_ context.Context) (protocolClient, error) { return std, nil }
+	std := respondingStConn(t, func(_, _ []byte) []byte { return []byte{2, 0} })
+	c.standard.dial = func(context.Context) (*StConn, error) { return std, nil }
 	if _, err := c.GetCount(protocol.ExchangeSZ); err != nil {
 		t.Fatal(err)
 	}
 	started, release := make(chan struct{}), make(chan struct{})
 	dialDone := make(chan error, 1)
-	c.dial[1] = func(_ context.Context) (protocolClient, error) {
+	c.extended.dial = func(context.Context) (*ExConn, error) {
 		close(started)
 		<-release
 		return nil, io.ErrClosedPipe
@@ -710,15 +713,15 @@ func TestMarketClientSlowDialKeepsOtherProtocolUsable(t *testing.T) {
 
 func TestMarketClientCloseDuringDialDiscardsLateConnection(t *testing.T) {
 	c := newMarketClient()
-	std := respondingTestClient(t, false, func(_, _ []byte) []byte { return []byte{2, 0} })
-	ex := respondingTestClient(t, true, func(_, _ []byte) []byte { return make([]byte, 20) })
-	c.dial[0] = func(_ context.Context) (protocolClient, error) { return std, nil }
+	std := respondingStConn(t, func(_, _ []byte) []byte { return []byte{2, 0} })
+	ex := respondingExConn(t, func(_, _ []byte) []byte { return make([]byte, 20) })
+	c.standard.dial = func(context.Context) (*StConn, error) { return std, nil }
 	if _, err := c.GetCount(protocol.ExchangeSZ); err != nil {
 		t.Fatal(err)
 	}
 	started, release := make(chan struct{}), make(chan struct{})
 	dialDone := make(chan error, 1)
-	c.dial[1] = func(_ context.Context) (protocolClient, error) { close(started); <-release; return ex, nil }
+	c.extended.dial = func(context.Context) (*ExConn, error) { close(started); <-release; return ex, nil }
 	go func() { _, err := c.GetKlineDay("hk/stock.00700", 0, 1); dialDone <- err }()
 	<-started
 	closeDone := make(chan error, 1)
@@ -748,16 +751,16 @@ func TestMarketClientCloseDuringDialDiscardsLateConnection(t *testing.T) {
 	default:
 		t.Fatal("late connection leaked")
 	}
-	if c.links[1] != nil {
+	if c.extended.link != nil {
 		t.Fatal("closed facade retained the late connection")
 	}
 }
 
 func TestMarketClientTimeoutChangedDuringDial(t *testing.T) {
 	c := newMarketClient()
-	ex := respondingTestClient(t, true, func(_, _ []byte) []byte { return make([]byte, 20) })
+	ex := respondingExConn(t, func(_, _ []byte) []byte { return make([]byte, 20) })
 	started, release := make(chan struct{}), make(chan struct{})
-	c.dial[1] = func(_ context.Context) (protocolClient, error) { close(started); <-release; return ex, nil }
+	c.extended.dial = func(context.Context) (*ExConn, error) { close(started); <-release; return ex, nil }
 	dialDone := make(chan error, 1)
 	go func() { _, err := c.connection(protocol.ExchangeHK); dialDone <- err }()
 	<-started
@@ -783,7 +786,7 @@ func TestMarketClientTimeoutChangedDuringDial(t *testing.T) {
 func TestMarketClientCloseDuringTypedNilDial(t *testing.T) {
 	c := newMarketClient()
 	started, release := make(chan struct{}), make(chan struct{})
-	c.dial[0] = func(_ context.Context) (protocolClient, error) {
+	c.standard.dial = func(context.Context) (*StConn, error) {
 		close(started)
 		<-release
 		return (*StConn)(nil), nil
@@ -846,7 +849,7 @@ func TestFinanceRejectsMismatchedResponse(t *testing.T) {
 		{protocol.ExchangeSH.Uint8(), "600000"},
 		{protocol.ExchangeSZ.Uint8(), "600519"},
 	} {
-		c := respondingTestClient(t, false, func(_, b []byte) []byte {
+		c := respondingStConn(t, func(_, b []byte) []byte {
 			r := interfaceFinanceResponse(b)
 			r[2] = tc.market
 			copy(r[3:9], tc.code)
@@ -859,7 +862,7 @@ func TestFinanceRejectsMismatchedResponse(t *testing.T) {
 }
 
 func TestFinanceRejectsWrongResponseType(t *testing.T) {
-	c := respondingTestClient(t, false, func(h, _ []byte) []byte {
+	c := respondingStConn(t, func(h, _ []byte) []byte {
 		binary.LittleEndian.PutUint16(h[10:12], protocol.TypeCount)
 		return []byte{1, 0}
 	})
@@ -870,7 +873,7 @@ func TestFinanceRejectsWrongResponseType(t *testing.T) {
 
 func TestFinanceRejectsBondBeforeWrite(t *testing.T) {
 	var requests atomic.Int32
-	c := respondingTestClient(t, false, func(_, b []byte) []byte {
+	c := respondingStConn(t, func(_, b []byte) []byte {
 		requests.Add(1)
 		return interfaceFinanceResponse(b)
 	})
@@ -899,8 +902,8 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 	}
 	t.Cleanup(func() { api.Close() })
 	var std, ex atomic.Int32
-	m.dial[0] = func(_ context.Context) (protocolClient, error) {
-		return respondingTestClient(t, false, func(h, b []byte) []byte {
+	m.standard.dial = func(context.Context) (*StConn, error) {
+		return respondingStConn(t, func(h, b []byte) []byte {
 			std.Add(1)
 			switch binary.LittleEndian.Uint16(h[10:]) {
 			case protocol.TypeQuote:
@@ -941,8 +944,8 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 			}
 		}), nil
 	}
-	m.dial[1] = func(_ context.Context) (protocolClient, error) {
-		return respondingTestClient(t, true, func(h, b []byte) []byte {
+	m.extended.dial = func(context.Context) (*ExConn, error) {
+		return respondingExConn(t, func(h, b []byte) []byte {
 			ex.Add(1)
 			if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExQuote {
 				t.Error("standard operation sent to extension")
@@ -1002,45 +1005,12 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 	}
 }
 
-func TestClientInterfaceRejectsUnsupportedCapabilities(t *testing.T) {
-	var requests atomic.Int32
-	native := respondingTestClient(t, true, func(_, _ []byte) []byte { requests.Add(1); return nil })
-	var api Client = native
-	for _, call := range []func() error{
-		func() error { _, e := api.GetFinanceInfo("sz.000001"); return e },
-		func() error { _, e := api.GetCompanyCategory("sz.000001"); return e },
-		func() error { _, e := api.GetCompanyContent("sz.000001", "a", 0, 1); return e },
-		func() error { _, e := api.GetGbbq("sz.000001"); return e },
-		func() error { _, e := api.GetGbbqAll(); return e },
-		func() error { _, e := api.GetCallAuction("sz.000001"); return e },
-		func() error { _, e := api.GetStockCodeAll(); return e },
-		func() error { _, e := api.GetETFCodeAll(); return e },
-		func() error { _, e := api.GetIndexCodeAll(); return e },
-		func() error { _, e := api.GetBlockData("a"); return e },
-		func() error { _, e := api.GetBlockDataWithIndex("a"); return e },
-		func() error { _, e := api.GetBlockFileRaw("a"); return e },
-		func() error { _, e := api.GetReportFile("a"); return e },
-		func() error { _, e := api.GetZHBFiles(); return e },
-		func() error { _, e := api.GetTdxZs(); return e },
-		func() error { _, e := api.GetTdxBk(); return e },
-		func() error { _, e := api.GetTdxStat(); return e },
-		func() error { _, e := api.GetTdxStat2(); return e },
-		func() error { _, e := api.GetXgsg(); return e },
-		func() error { _, e := api.GetSpBlock(); return e },
-		func() error { _, e := api.GetTdxHy(); return e },
-	} {
-		if err := call(); err == nil {
-			t.Fatal("unsupported standard capability accepted")
-		}
-	}
-	if requests.Load() != 0 {
-		t.Fatal("unsupported operation emitted a frame")
-	}
+func TestClientInterfaceRejectsInvalidStandardRequestsBeforeDial(t *testing.T) {
 	unified := NewClient()
 	defer unified.Close()
 	m := unified.(*MarketClient)
 	var dials atomic.Int32
-	m.dial[0] = func(_ context.Context) (protocolClient, error) { dials.Add(1); return nil, io.ErrClosedPipe }
+	m.standard.dial = func(context.Context) (*StConn, error) { dials.Add(1); return nil, io.ErrClosedPipe }
 	if _, err := unified.GetFinanceInfo("hk.00700"); err == nil {
 		t.Fatal("HK finance accepted")
 	}
@@ -1076,7 +1046,7 @@ func TestClientInterfaceCloseStopsReconnection(t *testing.T) {
 			}
 		}
 	}, WithRedial(true))
-	var api Client = native
+	var api CommonClient = native.protocolClient
 	if _, err := api.GetCount(protocol.ExchangeSZ); err != nil {
 		t.Fatal(err)
 	}
@@ -1114,48 +1084,39 @@ func TestMarketClientUsesProtocolImplementations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := std.(*testClient); !ok {
-		t.Fatalf("standard route returned %T", std)
+	st, ok := std.(*StConn)
+	if !ok || st.conn != m.standard.link.conn || st.quoteState != m.standard.link.quoteState {
+		t.Fatalf("standard route lost connection or quote state: %T", std)
 	}
 	ex, err := m.connection(protocol.ExchangeHK)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ex.(*testClient); !ok {
-		t.Fatalf("extended route returned %T", ex)
-	}
-	if std != m.links[0] || ex != m.links[1] {
-		t.Fatal("facade did not reuse the connection implementation")
+	extended, ok := ex.(*ExConn)
+	if !ok || extended.conn != m.extended.link.conn {
+		t.Fatalf("extended route lost connection: %T", ex)
 	}
 }
 
-func TestMarketClientRejectsWrongDialProtocol(t *testing.T) {
-	for _, empty := range []bool{false, true} {
-		m := newMarketClient()
-		t.Cleanup(func() { m.Close() })
-		wrong := respondingTestClient(t, true, func(_, _ []byte) []byte { return nil })
-		m.dial[0] = func(_ context.Context) (protocolClient, error) {
-			if empty {
-				return nil, nil
-			}
-			return wrong, nil
-		}
-		if _, err := m.GetCount(protocol.ExchangeSZ); err == nil || m.links[0] != nil {
-			t.Fatal("invalid protocol connection was published", err)
-		}
-		if !empty {
-			select {
-			case <-wrong.Done():
-			default:
-				t.Fatal("rejected connection leaked")
-			}
-		}
+func TestMarketClientRejectsNilConnection(t *testing.T) {
+	m := newMarketClient()
+	defer m.Close()
+	m.standard.dial = func(context.Context) (*StConn, error) { return nil, nil }
+	if link, err := m.connection(protocol.ExchangeSZ); err == nil || link != nil {
+		t.Fatal("failed dial exposed a non-nil interface", link, err)
+	}
+	if _, err := m.GetCount(protocol.ExchangeSZ); err == nil || m.standard.link != nil {
+		t.Fatal("empty standard connection was published", err)
+	}
+	m.extended.dial = func(context.Context) (*ExConn, error) { return nil, nil }
+	if _, err := m.GetInstruments(); err == nil || m.extended.link != nil {
+		t.Fatal("empty extended connection was published", err)
 	}
 }
 
 func TestUnifiedMarketDiscovery(t *testing.T) {
 	standard := protocol.StandardExchanges()
-	std := respondingTestClient(t, false, func(_, _ []byte) []byte { t.Error("static markets sent request"); return nil })
+	std := respondingStConn(t, func(_, _ []byte) []byte { t.Error("static markets sent request"); return nil })
 	r, err := std.GetMarkets()
 	if err != nil || len(r) != len(standard) || len(r) < 3 || r[2].ShortName != "bj" || r[2].Extended != nil {
 		t.Fatal(r, err)
@@ -1176,7 +1137,7 @@ func TestUnifiedMarketDiscovery(t *testing.T) {
 	if err != nil || len(r) != n+1 || r[n].Market != 200 || r[n].Protocol != protocol.ProtocolExtended || r[n].Extended.Category != 13 {
 		t.Fatal(r, err)
 	}
-	if c.links[0] != nil {
+	if c.standard.link != nil {
 		t.Fatal("discovery opened standard connection")
 	}
 	if _, err = c.GetCodeAll(200); err == nil {
@@ -1192,7 +1153,7 @@ func TestUnifiedMarketDiscovery(t *testing.T) {
 	}
 	failed := newMarketClient()
 	t.Cleanup(func() { failed.Close() })
-	failed.dial[1] = func(_ context.Context) (protocolClient, error) { return nil, io.ErrUnexpectedEOF }
+	failed.extended.dial = func(context.Context) (*ExConn, error) { return nil, io.ErrUnexpectedEOF }
 	if r, err = failed.GetMarkets(); !errors.Is(err, io.ErrUnexpectedEOF) || r != nil {
 		t.Fatal("returned incomplete discovery", r, err)
 	}
@@ -1650,7 +1611,7 @@ func TestExtendedTradeNatureByInstrument(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := respondingTestClient(t, true, func(h, b []byte) []byte {
+	c := respondingExConn(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBars {
 			if binary.LittleEndian.Uint32(b[14:]) == 0 {
 				return testExtendedBar(20261009)

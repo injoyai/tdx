@@ -13,7 +13,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-type discoveryClient struct{ tdx.Client }
+type discoveryClient struct{ tdx.ExClient }
 
 func (*discoveryClient) Close() error { return nil }
 func (*discoveryClient) GetInstruments() ([]protocol.ExInstrument, error) {
@@ -46,13 +46,8 @@ func TestCanceledEmptyDiscoveryDoesNotMarkComplete(t *testing.T) {
 }
 
 func TestInstrumentDiscoveryUsesClientInterface(t *testing.T) {
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return &discoveryClient{}, nil }, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
 	s := testService(t)
-	s.cfg.ExPool = p
+	s.cfg.ExPool = testPool[tdx.ExClient](t, &discoveryClient{})
 	rows, err := s.GetInstruments()
 	if err != nil || len(rows) != 1 {
 		t.Fatal("custom Client cannot supply instrument discovery", rows, err)
@@ -104,13 +99,8 @@ func (u *concurrentDiscoveryUnit) Codes(s *Service) ([]model.Code, error) {
 
 func TestConcurrentInstrumentDiscoverySharesOneSnapshot(t *testing.T) {
 	c := &blockingDiscoveryClient{entered: make(chan struct{}), release: make(chan struct{})}
-	pool, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 	s := testService(t)
-	s.cfg.ExPool = pool
+	s.cfg.ExPool = testPool[tdx.ExClient](t, c)
 	s.units = []Unit{&concurrentDiscoveryUnit{mockUnit: mockUnit{name: "test"}}}
 	s.overrides = nil
 	done := make(chan error, 1)
@@ -153,13 +143,8 @@ func (u *instrumentDiscoveryUnit) Codes(s *Service) ([]model.Code, error) {
 
 func TestUpdateContextCancelsDuringStandaloneDiscovery(t *testing.T) {
 	c := &blockingDiscoveryClient{entered: make(chan struct{}), release: make(chan struct{})}
-	pool, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 	s := testService(t)
-	s.cfg.ExPool = pool
+	s.cfg.ExPool = testPool[tdx.ExClient](t, c)
 	s.overrides = nil
 	u := &instrumentDiscoveryUnit{mockUnit: mockUnit{name: "test"}, entered: make(chan struct{})}
 	s.units = []Unit{u}

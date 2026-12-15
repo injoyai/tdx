@@ -14,7 +14,7 @@ import (
 )
 
 type minuteSyncClient struct {
-	tdx.Client
+	tdx.ExClient
 	rows   []tdx.Kline
 	ranges [][3]string
 }
@@ -43,7 +43,7 @@ func (c *minuteSyncClient) GetKlineRange(code, from, to string) (*tdx.KlineResp,
 
 func TestMinuteFullAndIncrementalBackfillAgree(t *testing.T) {
 	client := &minuteSyncClient{}
-	pool, err := tdx.NewPool(func() (tdx.Client, error) { return client, nil }, 1)
+	pool, err := tdx.NewPool(func() (tdx.ExClient, error) { return client, nil }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

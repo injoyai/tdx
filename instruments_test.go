@@ -68,9 +68,6 @@ func TestInstrumentsGlobalPaginationAndCompleteness(t *testing.T) {
 			}
 		})
 	}
-	if _, err := new(StConn).GetInstruments(); err == nil {
-		t.Fatal("standard connection accepted extended discovery")
-	}
 }
 
 func instrumentPage(n int, market uint8, code string) []byte {
@@ -87,7 +84,7 @@ func instrumentPage(n int, market uint8, code string) []byte {
 func TestInstrumentsRejectConnectionChange(t *testing.T) {
 	for _, position := range []string{"count", "last page"} {
 		t.Run(position, func(t *testing.T) {
-			var c *testClient
+			var c *ExConn
 			changeWriter := func() {
 				c.waitMu.Lock()
 				next := *c.writer
@@ -95,7 +92,7 @@ func TestInstrumentsRejectConnectionChange(t *testing.T) {
 				c.writer = &next
 				c.waitMu.Unlock()
 			}
-			c = respondingTestClient(t, true, func(h, b []byte) []byte {
+			c = respondingExConn(t, func(h, b []byte) []byte {
 				if binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeExCount {
 					if position == "count" {
 						changeWriter()
@@ -136,7 +133,7 @@ func TestInstrumentsReportedTail(t *testing.T) {
 			mode := tc.mode
 			var log bytes.Buffer
 			counts, checks := 0, 0
-			c := respondingTestClient(t, true, func(h, b []byte) []byte {
+			c := respondingExConn(t, func(h, b []byte) []byte {
 				if binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeExCount {
 					data := make([]byte, 23)
 					n := uint32(total)
@@ -253,7 +250,7 @@ func TestMarketClientReusesOnlyCurrentProbeQuote(t *testing.T) {
 func TestHongKongMarketRouting(t *testing.T) {
 	useTestHKStore(t)
 	var quotes atomic.Int32
-	native := respondingTestClient(t, true, func(header, body []byte) []byte {
+	native := respondingExConn(t, func(header, body []byte) []byte {
 		switch typ := binary.LittleEndian.Uint16(header[10:12]); typ {
 		case protocol.TypeExQuote:
 			quotes.Add(1)
@@ -286,8 +283,8 @@ func TestHongKongMarketRouting(t *testing.T) {
 	})
 	unified := newMarketClient()
 	t.Cleanup(func() { unified.Close() })
-	unified.dial[1] = func(context.Context) (protocolClient, error) {
-		return native.protocolClient, nil
+	unified.extended.dial = func(context.Context) (*ExConn, error) {
+		return native, nil
 	}
 	// A cold lookup probes both markets. Context views and the unified client
 	// share the route but each quote must still fetch fresh data.
@@ -299,7 +296,7 @@ func TestHongKongMarketRouting(t *testing.T) {
 	inputs := []string{"hk.00823", "hk/fund.00823", "hk/fund.00823", "hk.00823", "hk.00823", "hk/fund.00823"}
 	for n, input := range inputs {
 		workers.Go(func() {
-			var client Client = native.protocolClient
+			var client ExClient = native
 			if n%2 == 0 {
 				client = unified
 			}
@@ -350,7 +347,7 @@ func TestHongKongMarketRouting(t *testing.T) {
 
 func TestHongKongProbeRejectsNonFiniteQuote(t *testing.T) {
 	dir := useTestHKStore(t)
-	c := respondingTestClient(t, true, func(_, body []byte) []byte {
+	c := respondingExConn(t, func(_, body []byte) []byte {
 		data := make([]byte, 150)
 		copy(data, body)
 		if body[0] == protocol.ExchangeHK.Uint8() {
@@ -386,8 +383,8 @@ func TestHongKongRouteCache(t *testing.T) {
 		}
 		return data
 	}
-	c := respondingTestClient(t, true, serve)
-	second := respondingTestClient(t, true, serve)
+	c := respondingExConn(t, serve)
+	second := respondingExConn(t, serve)
 	const code = "hk.98991"
 	if _, err := c.GetQuote(code); err == nil || requests.Load() != 2 {
 		t.Fatal("empty quotes must not confirm a market", err, requests.Load())
@@ -396,9 +393,9 @@ func TestHongKongRouteCache(t *testing.T) {
 	var wg sync.WaitGroup
 	for n := range 8 {
 		wg.Go(func() {
-			client := c.protocolClient
+			client := c
 			if n%2 == 1 {
-				client = second.protocolClient
+				client = second
 			}
 			view := WithContext(context.Background(), client)
 			got, err := view.GetQuote(code)
@@ -440,7 +437,7 @@ func TestHongKongRouteCache(t *testing.T) {
 	if err := protocol.MarketHK.Use(protocol.FileStore(dir)); err != nil {
 		t.Fatal(err)
 	}
-	for _, client := range []*testClient{c, second} {
+	for _, client := range []*ExConn{c, second} {
 		got, err = client.GetQuote(code)
 		if err != nil || len(got) != 1 || got[0].Instrument.Exchange != 49 {
 			t.Fatal("import must override the cached market", got, err)
@@ -454,7 +451,7 @@ func TestHongKongRouteCache(t *testing.T) {
 func TestHongKongImportDuringProbe(t *testing.T) {
 	dir := useTestHKStore(t)
 	var requests atomic.Int32
-	c := respondingTestClient(t, true, func(h, b []byte) []byte {
+	c := respondingExConn(t, func(h, b []byte) []byte {
 		data := make([]byte, 150)
 		copy(data, b)
 		switch requests.Add(1) {
@@ -521,7 +518,7 @@ func TestHongKongImportedMarketRouting(t *testing.T) {
 	}
 	checkRoutes()
 
-	c := respondingTestClient(t, true, func(header, body []byte) []byte {
+	c := respondingExConn(t, func(header, body []byte) []byte {
 		if typ := binary.LittleEndian.Uint16(header[10:12]); typ != protocol.TypeExQuote || body[0] != 49 || string(body[1:6]) != "98991" {
 			t.Errorf("expected a direct market 49 quote, got type %x body %x", typ, body)
 		}
@@ -559,8 +556,8 @@ func TestQuoteBatchValidatesBeforeRequests(t *testing.T) {
 		standard.Add(1)
 		return testQuoteResponse(b)
 	}, serve)
-	ex := respondingTestClient(t, true, serve)
-	for _, client := range []Client{c, ex.protocolClient} {
+	ex := respondingExConn(t, serve)
+	for _, client := range []ExClient{c, ex} {
 		if rows, err := client.GetQuote("hk.02800", "hk.HSI"); err == nil || rows != nil || extended.Load() != 0 {
 			t.Errorf("invalid batch triggered a probe: %v, %v, requests=%d", rows, err, extended.Load())
 		}

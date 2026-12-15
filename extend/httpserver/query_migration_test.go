@@ -16,7 +16,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-func migrationPool(t *testing.T, extended, hasDaily bool) *tdx.Pool {
+func migrationHost(t *testing.T, hasDaily bool) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -64,6 +64,8 @@ func migrationPool(t *testing.T, extended, hasDaily bool) *tdx.Pool {
 			case protocol.TypeExCount:
 				data = make([]byte, 23)
 				binary.LittleEndian.PutUint32(data[19:], uint32(len(instruments)))
+			case protocol.TypeExQuoteList:
+				data = []byte{0, 0}
 			case protocol.TypeExInstrument:
 				start := min(int(binary.LittleEndian.Uint32(b)), len(instruments))
 				count := int(binary.LittleEndian.Uint16(b[4:]))
@@ -165,25 +167,29 @@ func migrationPool(t *testing.T, extended, hasDaily bool) *tdx.Pool {
 			}
 		}
 	}()
-	var c tdx.Client
-	if extended {
-		c, err = tdx.DialEx(l.Addr().String(), tdx.WithRedial(false), tdx.WithLevel(tdx.LevelNone), tdx.WithDebug(false))
-	} else {
-		c, err = tdx.Dial(l.Addr().String(), tdx.WithRedial(false), tdx.WithLevel(tdx.LevelNone), tdx.WithDebug(false))
-	}
+	t.Cleanup(func() { l.Close(); <-done })
+	return l.Addr().String()
+}
+
+func migrationPool(t *testing.T) *tdx.Pool[tdx.StClient] {
+	t.Helper()
+	c, err := tdx.Dial(migrationHost(t, true), tdx.WithRedial(false), tdx.WithLevel(tdx.LevelNone), tdx.WithDebug(false))
 	if err != nil {
-		l.Close()
-		<-done
 		t.Fatal(err)
 	}
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
+	return handlerPool(t, c)
+}
+
+func migrationExPool(t *testing.T, hasDaily bool) *tdx.Pool[*tdx.ExConn] {
+	t.Helper()
+	host := migrationHost(t, hasDaily)
+	p, err := tdx.NewPool(func() (*tdx.ExConn, error) {
+		return tdx.DialEx(host, tdx.WithRedial(false), tdx.WithLevel(tdx.LevelNone), tdx.WithDebug(false))
+	}, 1)
 	if err != nil {
-		c.Close()
-		l.Close()
-		<-done
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { p.Close(); l.Close(); <-done })
+	t.Cleanup(func() { p.Close() })
 	return p
 }
 
@@ -204,7 +210,7 @@ func httpData[T any](t *testing.T, mux *http.ServeMux, path string) T {
 
 func TestHTTPQuoteOmitsMissingTime(t *testing.T) {
 	mux := http.NewServeMux()
-	(&Server{pool: migrationPool(t, false, true)}).registerRoutes(mux)
+	(&Server{pool: migrationPool(t)}).registerRoutes(mux)
 	quotes := httpData[[]struct {
 		Standard struct {
 			Kline      map[string]json.RawMessage
@@ -222,7 +228,7 @@ func TestHTTPQuoteOmitsMissingTime(t *testing.T) {
 
 func TestHTTPTradeTimes(t *testing.T) {
 	mux := http.NewServeMux()
-	(&Server{pool: migrationPool(t, false, true)}).registerRoutes(mux)
+	(&Server{pool: migrationPool(t)}).registerRoutes(mux)
 	for _, tc := range []struct {
 		path string
 		date string
@@ -250,7 +256,7 @@ func TestHTTPTradeTimes(t *testing.T) {
 }
 
 func TestUnifiedHTTPQueries(t *testing.T) {
-	s := &Server{pool: migrationPool(t, false, true), exPool: migrationPool(t, true, true)}
+	s := &Server{pool: migrationPool(t), exPool: migrationExPool(t, true)}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 	quotes := httpData[[]tdx.Quote](t, mux, "/quote?codes=hk.00700,sz.000001,hk.00700,hk.00823")
@@ -295,7 +301,7 @@ func TestUnifiedHTTPQueries(t *testing.T) {
 }
 
 func TestHistoryTradeHTTPWithoutDailyKline(t *testing.T) {
-	s := &Server{exPool: migrationPool(t, true, false)}
+	s := &Server{exPool: migrationExPool(t, false)}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 	r := httpData[tdx.TradeResp](t, mux, "/trade/history?code=hk.00700&date=20261009&start=0&count=1")
@@ -305,7 +311,7 @@ func TestHistoryTradeHTTPWithoutDailyKline(t *testing.T) {
 }
 
 func TestUnifiedHTTPCodes(t *testing.T) {
-	s := &Server{pool: migrationPool(t, false, true), exPool: migrationPool(t, true, true)}
+	s := &Server{pool: migrationPool(t), exPool: migrationExPool(t, true)}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 	if n := httpData[int](t, mux, "/count?exchange=sz"); n != 1 {
@@ -337,10 +343,15 @@ func TestUnifiedHTTPCodes(t *testing.T) {
 	if len(raw) != 1 || raw[0].Code != "MSFT" {
 		t.Fatal(raw)
 	}
+	for _, params := range []string{"market=31&category=2", "market=47&category=3"} {
+		if list := httpData[[]protocol.QuoteListItem](t, mux, "/ex/quote_list?"+params+"&start=0&count=1"); len(list) != 0 {
+			t.Fatal(params, list)
+		}
+	}
 }
 
 func TestUnifiedHTTPKlinePeriods(t *testing.T) {
-	s := &Server{pool: migrationPool(t, false, true)}
+	s := &Server{pool: migrationPool(t)}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 	paths := []string{"/kline?type=9&", "/kline/all?type=9&"}
@@ -359,6 +370,16 @@ func TestUnifiedHTTPKlinePeriods(t *testing.T) {
 			if code == "sh.000001" && r.List[0].Standard.UpCount != 3 {
 				t.Fatal("index fields lost", r)
 			}
+		}
+	}
+}
+
+func TestDisabledExtendedRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Server{pool: migrationPool(t)}).registerRoutes(mux)
+	for _, path := range []string{"/ex/count", "/ex/instruments", "/ex/quote_list"} {
+		if _, pattern := mux.Handler(httptest.NewRequest("GET", path, nil)); pattern != "" {
+			t.Fatalf("disabled route registered: %s", pattern)
 		}
 	}
 }

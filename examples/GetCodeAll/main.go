@@ -60,7 +60,7 @@ func run() error {
 	return nil
 }
 
-func query(c tdx.Client, exchange protocol.Exchange, start uint32, count uint16, all bool) (*tdx.CodeResp, error) {
+func query(c tdx.CommonClient, exchange protocol.Exchange, start uint32, count uint16, all bool) (*tdx.CodeResp, error) {
 	if all {
 		return c.GetCodeAll(exchange)
 	}

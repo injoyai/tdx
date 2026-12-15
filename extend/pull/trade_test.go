@@ -23,11 +23,6 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-type tradeTestPool struct {
-	tdx.ClientPool
-	c tdx.Client
-}
-
 type tradeYears struct{ years []int }
 
 func (c *tradeYears) RangeYear(year int, _ func(time.Time) bool) { c.years = append(c.years, year) }
@@ -35,7 +30,7 @@ func (c *tradeYears) RangeYear(year int, _ func(time.Time) bool) { c.years = app
 func TestTradeExplicitYearRange(t *testing.T) {
 	c := &tradeYears{}
 	p := NewTrade(t.TempDir())
-	p.Pool, p.Workday = tradeTestPool{}, c
+	p.Pool, p.Workday = fixedPool[tdx.StClient]{}, c
 	if err := p.Pull(context.Background(), 2024, 2025, "sz.000001"); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +49,7 @@ func TestTradeExplicitYearRange(t *testing.T) {
 
 type cancelTradePool struct{ entered chan struct{} }
 
-func (p *cancelTradePool) DoContext(ctx context.Context, _ func(tdx.Client) error) error {
+func (p *cancelTradePool) DoContext(ctx context.Context, _ func(tdx.StClient) error) error {
 	close(p.entered)
 	<-ctx.Done()
 	return ctx.Err()
@@ -67,7 +62,7 @@ func (tradeDay) RangeYear(year int, fn func(time.Time) bool) {
 }
 
 type yearTradeClient struct {
-	tdx.Client
+	tdx.StClient
 	clock string
 	calls int
 }
@@ -104,7 +99,7 @@ func TestTradeYearCoverage(t *testing.T) {
 	t.Run("missing volume scale", func(t *testing.T) {
 		p := NewTrade(t.TempDir())
 		c := &yearTradeClient{clock: "09:31"}
-		p.Pool, p.Workday = tradeTestPool{c: c}, full
+		p.Pool, p.Workday = fixedPool[tdx.StClient]{c}, full
 		err := p.PullYear(context.Background(), 2025, "sh.019001")
 		if err == nil || !strings.Contains(err.Error(), "成交量倍率") || c.calls != 0 {
 			t.Fatal(err, c.calls)
@@ -145,7 +140,7 @@ func TestTradeYearCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewTrade(t.TempDir())
 			c := &yearTradeClient{clock: tc.clock}
-			p.Pool, p.Workday = tradeTestPool{c: c}, tc.days
+			p.Pool, p.Workday = fixedPool[tdx.StClient]{c}, tc.days
 			const file = "sz000001-2025.csv"
 			old := filepath.Join(p.Dir, tc.oldDir, file)
 			if tc.oldDir != "" {
@@ -215,13 +210,6 @@ func TestTradeCancellationBeforeBorrowDoesNotExport(t *testing.T) {
 	}
 }
 
-func (p tradeTestPool) DoContext(ctx context.Context, fn func(tdx.Client) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return fn(p.c)
-}
-
 type tradeTestCodes struct{}
 
 func (tradeTestCodes) GetName(string) string { return "测试股票" }
@@ -231,7 +219,7 @@ func TestTradeMissingDependencies(t *testing.T) {
 	if err := downloader.PullYear(context.Background(), 2025, "sz.000001"); err == nil || !strings.Contains(err.Error(), "Pool") {
 		t.Fatal("missing pool", err)
 	}
-	downloader.Pool = tradeTestPool{}
+	downloader.Pool = fixedPool[tdx.StClient]{}
 	if err := downloader.PullYear(context.Background(), 2025, "sz.000001"); err == nil || !strings.Contains(err.Error(), "Workday") {
 		t.Fatal("missing calendar", err)
 	}
@@ -244,7 +232,6 @@ func TestTradePeriods(t *testing.T) {
 }
 
 func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, tradeAmount int) {
-	var c tdx.Client
 	reader, server := net.Pipe()
 	t.Cleanup(func() { server.Close() })
 	go func() {
@@ -292,8 +279,7 @@ func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, trad
 			}
 		}
 	}()
-	var err error
-	c, err = tdx.DialWith(func(context.Context) (ios.ReadWriteCloser, string, error) {
+	c, err := tdx.DialWith(func(context.Context) (ios.ReadWriteCloser, string, error) {
 		return reader, "test", nil
 	}, tdx.WithRedial(false))
 	if err != nil {
@@ -317,7 +303,7 @@ func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, trad
 	}
 	dir := t.TempDir()
 	downloader := NewTrade(dir)
-	downloader.Pool = tradeTestPool{c: c}
+	downloader.Pool = fixedPool[tdx.StClient]{c}
 	downloader.Workday = w
 	downloader.CodeName = (tradeTestCodes{}).GetName
 	if err := downloader.PullYear(context.Background(), 2025, code); err != nil {
@@ -406,7 +392,7 @@ func TestTradeYearInterruptedExport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.Pool, p.Workday = tradeTestPool{c: &yearTradeClient{clock: "09:31"}}, days
+		p.Pool, p.Workday = fixedPool[tdx.StClient]{&yearTradeClient{clock: "09:31"}}, days
 		old := filepath.Join(p.Dir, "分时成交", "sz000001-2025.csv")
 		if err := os.MkdirAll(filepath.Dir(old), 0755); err != nil {
 			t.Fatal(err)

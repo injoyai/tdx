@@ -19,7 +19,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-type consistencyClient struct{ tdx.Client }
+type consistencyClient struct{ tdx.ExClient }
 
 func (*consistencyClient) Close() error { return nil }
 
@@ -162,7 +162,7 @@ func TestConsistencyCodeCacheCanonicalOutput(t *testing.T) {
 }
 
 func TestConsistencyUnknownExtendedAmountStorage(t *testing.T) {
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return &consistencyClient{}, nil }, 1)
+	p, err := tdx.NewPool(func() (tdx.ExClient, error) { return &consistencyClient{}, nil }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestConsistencyUnknownExtendedAmountStorage(t *testing.T) {
 }
 
 func TestConsistencyHongKongFundStorage(t *testing.T) {
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return &consistencyClient{}, nil }, 1)
+	p, err := tdx.NewPool(func() (tdx.ExClient, error) { return &consistencyClient{}, nil }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

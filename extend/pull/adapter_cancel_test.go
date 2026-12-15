@@ -12,10 +12,59 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-type waitingPool struct {
-	*tdx.Pool
-	entered chan struct{}
-	once    sync.Once
+type contextStClient struct {
+	metadataClient
+	ctx   context.Context
+	views []*contextStClient
+}
+
+func (c *contextStClient) WithContext(ctx context.Context) tdx.StClient {
+	view := &contextStClient{ctx: ctx}
+	c.views = append(c.views, view)
+	return view
+}
+
+type contextExClient struct {
+	discoveryClient
+	ctx   context.Context
+	views []*contextExClient
+	calls int
+}
+
+func (c *contextExClient) WithContext(ctx context.Context) tdx.ExClient {
+	view := &contextExClient{ctx: ctx}
+	c.views = append(c.views, view)
+	return view
+}
+
+func (c *contextExClient) GetInstruments() ([]protocol.ExInstrument, error) {
+	c.calls++
+	return c.discoveryClient.GetInstruments()
+}
+
+func TestPoolBindsEachRequestOnce(t *testing.T) {
+	st, ex := &contextStClient{}, &contextExClient{}
+	s, err := New(&Config{Pool: testPool[tdx.StClient](t, st), ExPool: testPool[tdx.ExClient](t, ex)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	if _, err := s.FetchWorkdays(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchInstruments(ctx, s.ExPool()); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.views) != 1 || len(ex.views) != 1 {
+		t.Fatalf("unexpected view counts: standard=%d extended=%d", len(st.views), len(ex.views))
+	}
+	if v := st.views[0]; st.ctx != nil || st.calls != 0 || v.ctx != ctx || v.calls != 1 || len(v.views) != 0 {
+		t.Fatalf("expected one calendar query on the request view: original=%+v view=%+v", st, v)
+	}
+	if v := ex.views[0]; ex.ctx != nil || ex.calls != 0 || v.ctx != ctx || v.calls != 1 || len(v.views) != 0 {
+		t.Fatalf("expected one instrument query on the request view: original=%+v view=%+v", ex, v)
+	}
 }
 
 type cancelAfterFetchClient struct {
@@ -37,7 +86,7 @@ func TestCanceledFetchDoesNotSaveBarsOrCompletion(t *testing.T) {
 	for _, minute := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
 		c := &cancelAfterFetchClient{unifiedClient: &unifiedClient{}, cancel: cancel}
-		pool, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
+		pool, err := tdx.NewPool(func() (tdx.StClient, error) { return c, nil }, 1)
 		if err != nil {
 			cancel()
 			t.Fatal(err)
@@ -72,29 +121,44 @@ func TestCanceledFetchDoesNotSaveBarsOrCompletion(t *testing.T) {
 	}
 }
 
-func (p *waitingPool) DoContext(ctx context.Context, fn func(tdx.Client) error) error {
+type waitingPool[T tdx.CommonClient] struct {
+	*tdx.Pool[T]
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (p *waitingPool[T]) DoContext(ctx context.Context, fn func(T) error) error {
 	p.once.Do(func() { close(p.entered) })
 	return p.Pool.DoContext(ctx, fn)
+}
+
+func occupiedPool[T tdx.CommonClient](t *testing.T, c T, entered chan struct{}) (*waitingPool[T], func()) {
+	t.Helper()
+	pool := testPool(t, c)
+	held, err := pool.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &waitingPool[T]{Pool: pool, entered: entered}, sync.OnceFunc(func() { pool.Put(held) })
 }
 
 func TestUpdateCancellationWhileWaitingForPool(t *testing.T) {
 	for _, code := range []string{"sz.000001", "us.AAPL", "sh.880001"} {
 		t.Run(code, func(t *testing.T) {
-			pool, err := tdx.NewPool(func() (tdx.Client, error) { return &unifiedClient{}, nil }, 1)
+			cfg := Config{Store: testStore(t.TempDir()), Codes: []string{code}, Day: true, Retry: 1}
+			entered := make(chan struct{})
+			var unblock func()
+			kind, err := protocol.QuoteProtocol(code)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer pool.Close()
-			held, err := pool.Get()
-			if err != nil {
-				t.Fatal(err)
+			if kind == protocol.ProtocolExtended {
+				cfg.ExPool, unblock = occupiedPool[tdx.ExClient](t, &unifiedClient{}, entered)
+			} else {
+				cfg.Pool, unblock = occupiedPool[tdx.StClient](t, &unifiedClient{}, entered)
 			}
-			var release sync.Once
-			unblock := func() { release.Do(func() { pool.Put(held) }) }
 			defer unblock()
-			waiting := &waitingPool{Pool: pool, entered: make(chan struct{})}
-			s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{code},
-				Day: true, Retry: 1, Pool: waiting, ExPool: waiting})
+			s, err := New(&cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +168,7 @@ func TestUpdateCancellationWhileWaitingForPool(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- s.UpdateContext(ctx, true) }()
 			select {
-			case <-waiting.entered:
+			case <-entered:
 			case <-time.After(time.Second):
 				t.Fatal("update did not wait for a connection")
 			}

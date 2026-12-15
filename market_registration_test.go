@@ -284,7 +284,7 @@ type marketFixture struct {
 	discoveries atomic.Int32
 }
 
-func (s *marketFixture) DoContext(ctx context.Context, f func(tdx.Client) error) error {
+func (s *marketFixture) DoContext(ctx context.Context, f func(tdx.ExClient) error) error {
 	return f(tdx.WithContext(ctx, s.ex))
 }
 

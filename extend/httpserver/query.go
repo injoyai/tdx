@@ -45,53 +45,69 @@ func queryStandardCode(r *http.Request) (string, error) {
 	return code, nil
 }
 
-// requestPool 使用查询的交易所选择连接池；标准专用接口仍由各 handler 校验。
-func (s *Server) requestPool(r *http.Request) (*tdx.Pool, error) {
+// requestProtocol 保留 exchange 优先于 code 的路由顺序。
+func (s *Server) requestProtocol(r *http.Request) (protocol.MarketProtocol, error) {
 	kind := protocol.ProtocolStandard
-	if name := r.URL.Query().Get("exchange"); name != "" {
+	q := r.URL.Query()
+	if name := q.Get("exchange"); name != "" {
 		ex, err := protocol.ParseExchange(name)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		route, ok := ex.Route()
 		if !ok {
-			return nil, fmt.Errorf("行情市场 %d 尚未接入统一 Client", ex)
+			return "", fmt.Errorf("行情市场 %d 尚未接入统一 Client", ex)
 		}
 		kind = route.Protocol
-	} else if code := r.URL.Query().Get("code"); code != "" {
+	} else if code := q.Get("code"); code != "" {
 		var err error
 		kind, err = protocol.QuoteProtocol(code)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 	}
-	pool := s.pool
+	if !s.enabled(kind) {
+		return "", fmt.Errorf("行情连接池未启用")
+	}
+	return kind, nil
+}
+
+func (s *Server) enabled(kind protocol.MarketProtocol) bool {
 	if kind == protocol.ProtocolExtended {
-		pool = s.exPool
+		return s.exPool != nil
 	}
-	if pool == nil {
-		return nil, fmt.Errorf("行情连接池未启用")
+	return s.pool != nil
+}
+
+func queryMarket[T any](s *Server, r *http.Request, kind protocol.MarketProtocol, fetch func(tdx.CommonClient) (T, error)) (T, error) {
+	if kind == protocol.ProtocolExtended {
+		return queryPool(s.exPool, r, func(c *tdx.ExConn) (T, error) { return fetch(c) })
 	}
-	return pool, nil
+	return queryPool(s.pool, r, func(c tdx.StClient) (T, error) { return fetch(c) })
+}
+
+func queryPool[C tdx.CommonClient, T any](pool *tdx.Pool[C], r *http.Request, fetch func(C) (T, error)) (T, error) {
+	var data T
+	err := pool.DoContext(r.Context(), func(c C) error {
+		var err error
+		data, err = fetch(c)
+		return err
+	})
+	return data, err
 }
 
 func (s *Server) handleMarkets(w http.ResponseWriter, r *http.Request) {
 	var markets []tdx.Exchange
-	for _, pool := range []*tdx.Pool{s.pool, s.exPool} {
-		if pool == nil {
+	for _, kind := range []protocol.MarketProtocol{protocol.ProtocolStandard, protocol.ProtocolExtended} {
+		if !s.enabled(kind) {
 			continue
 		}
-		err := pool.DoContext(r.Context(), func(c tdx.Client) error {
-			list, err := c.GetMarkets()
-			if err == nil {
-				markets = append(markets, list...)
-			}
-			return err
-		})
+		list, err := queryMarket(s, r, kind, tdx.CommonClient.GetMarkets)
 		if err != nil {
 			respondErr(w, http.StatusOK, err.Error())
 			return
 		}
+		markets = append(markets, list...)
 	}
 	respondOK(w, markets)
 }
@@ -112,7 +128,7 @@ func (s *Server) handleKlineRange(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	respond(s, w, r, func(c tdx.Client) (*tdx.KlineResp, error) {
+	respond(s, w, r, func(c tdx.CommonClient) (*tdx.KlineResp, error) {
 		return c.GetKlineRange(code, start, end)
 	})
 }

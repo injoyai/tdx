@@ -40,7 +40,7 @@ tdx/
 
 `protocol/market` 提供当前注册的自定义市场定义标识，同一市场的各条路由共享该标识。`extend/pull` 据此计算市场定义指纹，按路由核对数据集绑定。协议层不保留旧存储格式所需的字段。
 
-扩展内部，pull 通过 Client 获取数据，元数据直接返回快照，行情通过 storage.BarStore 提交，model 提供共享记录与校验。metadata 直接查询内存数据，不依赖 pull、storage 或 HTTP 客户端。metadata/httpclient 是独立子包，显式请求后返回完整查询快照；调度和快照发布由应用负责，客户端不持有后台任务，不需要 Close。导入 metadata 不会引入该子包。
+扩展内部，pull 通过标准和扩展连接池分别借用 `tdx.StClient` 和 `tdx.ExClient` 获取数据，元数据直接返回快照，行情通过 storage.BarStore 提交，model 提供共享记录与校验。metadata 直接查询内存数据，不依赖 pull、storage 或 HTTP 客户端。metadata/httpclient 是独立子包，显式请求后返回完整查询快照；调度和快照发布由应用负责，客户端不持有后台任务，不需要 Close。导入 metadata 不会引入该子包。
 
 单元测试与实现同目录；公开跨包行为放在 tests/integration，测试替身放在 internal/testutil。示例独立运行，生成数据统一写入 output。
 

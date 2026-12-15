@@ -10,7 +10,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-func minuteTrades(c tdx.Client, code, date string) (*tdx.TradeResp, error) {
+func minuteTrades(c tdx.CommonClient, code, date string) (*tdx.TradeResp, error) {
 	if date == time.Now().In(protocol.Location()).Format("20060102") {
 		return c.GetTradeAll(code)
 	}
@@ -18,7 +18,7 @@ func minuteTrades(c tdx.Client, code, date string) (*tdx.TradeResp, error) {
 }
 
 // 两种查询均取原生分钟，裁剪后再逐日执行中间件，避免触发区间外分笔请求。
-func (s *Service) fetchMinuteRange(pool tdx.ClientPool, i protocol.Instrument, rules protocol.InstrumentRules, fallback *minuteFallback) ([]*model.KlineMinute, error) {
+func fetchMinuteRange[T tdx.CommonClient](s *Service, pool tdx.ClientPool[T], i protocol.Instrument, rules protocol.InstrumentRules, fallback *minuteFallback) ([]*model.KlineMinute, error) {
 	query := i.QueryCode()
 	from := s.start.Format(protocol.TimeLayout)
 	before := s.end.AddDate(0, 0, 1).Format(protocol.TimeLayout)
@@ -27,8 +27,7 @@ func (s *Service) fetchMinuteRange(pool tdx.ClientPool, i protocol.Instrument, r
 		return nil, err
 	}
 	var out []*model.KlineMinute
-	err = pool.DoContext(s.Context(), func(c tdx.Client) error {
-		c = tdx.WithContext(s.Context(), c)
+	err = pool.DoContext(s.Context(), func(c T) error {
 		var resp *tdx.KlineResp
 		var err error
 		if rules.Kline(protocol.TypeKlineMinute, protocol.KlineRange).Supported {

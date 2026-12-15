@@ -1,7 +1,6 @@
 package tdx
 
 import (
-	"reflect"
 	"time"
 
 	"github.com/injoyai/tdx/v2/protocol"
@@ -19,54 +18,33 @@ type KlineReader interface {
 	GetKline(category uint8, code string, start, count uint16) (*KlineResp, error)
 }
 
-// Client 定义标准与扩展行情共用的业务接口。
-// NewClient 返回按市场按需建连的 MarketClient；Dial* 分别返回绑定单种协议的 StConn / ExConn，
-// 查询与该连接协议不匹配的品种会报错，不会自动建立另一类连接。
-// StConn 和 ExConn 直接实现对应协议业务，内部 conn 只负责传输和生命周期。
+// Client 是 NewClient 返回的统一业务接口，按市场选择协议并按需建连。
+// 使用单协议连接时，按所需能力选择 CommonClient、StClient 或 ExClient。
+type Client interface {
+	StClient
+	ExClient
+}
+
+// CommonClient 是两种行情协议共有的查询和连接管理能力。
+// 单协议连接收到其他协议的品种会返回错误，不会额外建连。
 //
 // code 使用点分隔市场键和代码，市场键不区分大小写，如 SH.600000、sh/stock.600000、us.ANT、cff.IF2609。
 // 仅 sh、sz、bj 可直接拼接六位数字，如 sh600000、sz000001、bj899050。
 // 显式传入 exchange 的方法使用该市场的代码主体。date 使用有效 YYYYMMDD。
 // 统一结果的价格按品种原币种/报价单位表示，成交量和五档买卖量使用最小单位：股票为股，可转债和期货为张；
 // Standard、Extended 和 RangeExtended 保留原始协议数据，未知尺度不推测换算。
-// 标准专用方法仍保留原 protocol 返回类型及单位，不支持扩展品种。
-type Client interface {
+type CommonClient interface {
 	KlineReader
 	// Close 结束整个客户端生命周期，关闭后不再重连或建立新连接。
 	Close() error
-	// GetBlockData 下载并解析标准板块文件，如 protocol.BlockFileGN。
-	GetBlockData(file string) ([]*protocol.Block, error)
-	// GetBlockDataWithIndex 获取标准板块，并按名称回填可匹配的板块指数代码。
-	GetBlockDataWithIndex(file string) ([]*protocol.Block, error)
-	// GetBlockFileRaw 下载标准板块或行业配置文件的原始字节。
-	GetBlockFileRaw(file string) ([]byte, error)
-	// GetCallAuction 获取标准证券的集合竞价快照。Time 仅含报文时分秒 HH:MM:SS，无法据此确定交易日。
-	GetCallAuction(code string) (*protocol.CallAuctionResp, error)
 	// GetCode 按指定市场内的偏移分页；start 从 0 开始，count 为 1..1000。
 	// 扩展市场先扫描全局品种列表，再过滤和分页；沪深 start 不得超过 65535。
 	GetCode(exchange protocol.Exchange, start uint32, count uint16) (*CodeResp, error)
 	// GetCodeAll 获取指定市场的品种列表。扩展市场按 GetInstruments 过滤。
 	// 北交所在有效通达信报表后追加 bj/index 中间件补充的缺失指数，空报表返回错误。
 	GetCodeAll(exchange protocol.Exchange) (*CodeResp, error)
-	// GetInstruments 重新扫描扩展服务器的全局品种表，不自动更新港股归属表。
-	// 批量导入港股归属需显式调用 protocol.MarketHK.Use(protocol.WithInstruments(items))。
-	// 报告总数高于实读数时，SDK 复查尾部后可返回实读列表并记录告警；其他缺页报错。
-	// 标准连接返回不支持错误。
-	GetInstruments() ([]protocol.ExInstrument, error)
-	// GetCompanyCategory 获取标准证券的 F10 分类目录。
-	GetCompanyCategory(code string) ([]protocol.CompanyCategory, error)
-	// GetCompanyContent 按目录中的文件名、字节偏移和长度获取标准 F10 文本。
-	GetCompanyContent(code, filename string, start, length uint32) (string, error)
 	// GetCount 返回指定市场的品种数，扩展市场的数量按完整列表过滤统计。
 	GetCount(exchange protocol.Exchange) (int, error)
-	// GetETFCodeAll 获取沪深 ETF/LOF 代码，返回值带市场前缀。
-	GetETFCodeAll() ([]string, error)
-	// GetFinanceInfo 获取标准证券财务信息，不支持可转债。字段单位见 protocol.FinanceInfo。
-	GetFinanceInfo(code string) (*protocol.FinanceInfo, error)
-	// GetGbbq 获取标准证券的股本、除权除息记录，响应品种与请求不符时返回错误。
-	GetGbbq(code string) (*protocol.GbbqResp, error)
-	// GetGbbqAll 逐只查询标准股票的股本、除权除息记录，以带前缀代码为键。
-	GetGbbqAll() (map[string][]*protocol.Gbbq, error)
 	// GetHistoryMinute 获取指定日期的分时数据，date 格式为 YYYYMMDD。
 	GetHistoryMinute(date, code string) (*MinuteResp, error)
 	// GetHistoryTrade 获取指定日期的一页分笔；start 从最新端偏移，count 为 1..2000。
@@ -79,8 +57,6 @@ type Client interface {
 	GetHistoryTradeDay(date, code string) (*TradeResp, error)
 	// GetHistoryTradeFull 按指定市场日历读取截至当前时间的可用历史分笔。
 	GetHistoryTradeFull(code string, calendar TradingCalendar) (*TradeResp, error)
-	// GetIndexCodeAll 从沪深北证券列表中筛选指数，返回值带市场前缀。
-	GetIndexCodeAll() ([]string, error)
 	// GetKline15Minute 获取十五分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline15Minute(code string, start, count uint16) (*KlineResp, error)
 	// GetKline15MinuteAll 分页读取全部可用十五分钟 K 线，返回时间升序。
@@ -166,8 +142,41 @@ type Client interface {
 	// GetQuote 获取行情摘要及可用五档，保持输入顺序及重复代码；任一请求失败不返回部分结果。
 	// 标准报价的 Standard.Kline.Time 为零值，不能用来判断报价新鲜度。
 	GetQuote(codes ...string) ([]Quote, error)
-	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，保留原始字段及单位。
-	GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error)
+	// GetTrade 获取一页实时分笔。start 从最新端偏移，count 为 1..1800。
+	// Date 为空，Time 只含时分秒。休市时可能读到之前的成交。
+	// 扩展分笔的公共 Price 按市场换算，原始价格保留在 Extended.Price。
+	GetTrade(code string, start, count uint16) (*TradeResp, error)
+	// GetTradeAll 分页读取全部可用实时分笔，时间约定同 GetTrade。旧页在前，中途失败不返回部分结果。
+	GetTradeAll(code string) (*TradeResp, error)
+	// SetTimeout 设置单次请求超时，覆盖排队、发送和等待响应；MarketClient 同步应用到现有及后续连接。
+	SetTimeout(t time.Duration)
+}
+
+// StClient 提供标准行情查询。标准专用方法保留 protocol 的返回类型和单位。
+type StClient interface {
+	CommonClient
+	// GetBlockData 下载并解析标准板块文件，如 protocol.BlockFileGN。
+	GetBlockData(file string) ([]*protocol.Block, error)
+	// GetBlockDataWithIndex 获取标准板块，并按名称回填可匹配的板块指数代码。
+	GetBlockDataWithIndex(file string) ([]*protocol.Block, error)
+	// GetBlockFileRaw 下载标准板块或行业配置文件的原始字节。
+	GetBlockFileRaw(file string) ([]byte, error)
+	// GetCallAuction 获取标准证券的集合竞价快照。Time 仅含报文时分秒 HH:MM:SS，无法据此确定交易日。
+	GetCallAuction(code string) (*protocol.CallAuctionResp, error)
+	// GetCompanyCategory 获取标准证券的 F10 分类目录。
+	GetCompanyCategory(code string) ([]protocol.CompanyCategory, error)
+	// GetCompanyContent 按目录中的文件名、字节偏移和长度获取标准 F10 文本。
+	GetCompanyContent(code, filename string, start, length uint32) (string, error)
+	// GetETFCodeAll 获取沪深 ETF/LOF 代码，返回值带市场前缀。
+	GetETFCodeAll() ([]string, error)
+	// GetFinanceInfo 获取标准证券财务信息，不支持可转债。字段单位见 protocol.FinanceInfo。
+	GetFinanceInfo(code string) (*protocol.FinanceInfo, error)
+	// GetGbbq 获取标准证券的股本、除权除息记录，响应品种与请求不符时返回错误。
+	GetGbbq(code string) (*protocol.GbbqResp, error)
+	// GetGbbqAll 逐只查询标准股票的股本、除权除息记录，以带前缀代码为键。
+	GetGbbqAll() (map[string][]*protocol.Gbbq, error)
+	// GetIndexCodeAll 从沪深北证券列表中筛选指数，返回值带市场前缀。
+	GetIndexCodeAll() ([]string, error)
 	// GetReportFile 通过标准报表协议下载指定文件的原始字节。
 	GetReportFile(file string) ([]byte, error)
 	// GetSpBlock 从标准 zhb.zip 获取专业板块成分，包含部分大型指数成分。
@@ -184,28 +193,25 @@ type Client interface {
 	GetTdxStat2() ([]*protocol.TdxStat2, error)
 	// GetTdxZs 从标准 zhb.zip 解析 tdxzs.cfg，获取板块名称与指数代码的对应关系。
 	GetTdxZs() ([]*protocol.TdxZs, error)
-	// GetTrade 获取一页实时分笔。start 从最新端偏移，count 为 1..1800。
-	// Date 为空，Time 只含时分秒。休市时可能读到之前的成交。
-	// 扩展分笔的公共 Price 按市场换算，原始价格保留在 Extended.Price。
-	GetTrade(code string, start, count uint16) (*TradeResp, error)
-	// GetTradeAll 分页读取全部可用实时分笔，时间约定同 GetTrade。旧页在前，中途失败不返回部分结果。
-	GetTradeAll(code string) (*TradeResp, error)
 	// GetXgsg 从标准 zhb.zip 解析 xgsg.cfg，获取新股申购列表。
 	GetXgsg() ([]*protocol.TdxXgsg, error)
 	// GetZHBFiles 下载并解压标准 zhb.zip，返回文件名到原始字节的映射。
 	GetZHBFiles() (map[string][]byte, error)
-	// SetTimeout 设置单次请求超时，覆盖排队、发送和等待响应；MarketClient 同步应用到现有及后续连接。
-	SetTimeout(t time.Duration)
 }
 
-var _ Client = (*MarketClient)(nil)
-var _ protocolClient = (*StConn)(nil)
-var _ protocolClient = (*ExConn)(nil)
-
-// 保留旧指针参数传 nil 的行为，避免接口包装空指针后被当成有效客户端。
-func clientOrNil(c Client) Client {
-	if c != nil && reflect.ValueOf(c).Kind() == reflect.Pointer && reflect.ValueOf(c).IsNil() {
-		return nil
-	}
-	return c
+// ExClient 提供扩展行情查询，包括全局品种表和市场批量报价。
+type ExClient interface {
+	CommonClient
+	// GetInstruments 重新扫描扩展服务器的全局品种表，不自动更新港股归属表。
+	// 批量导入港股归属需显式调用 protocol.MarketHK.Use(protocol.WithInstruments(items))。
+	// 报告总数高于实读数时，SDK 复查尾部后可返回实读列表并记录告警；其他缺页报错。
+	GetInstruments() ([]protocol.ExInstrument, error)
+	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，保留原始字段及单位。
+	GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error)
 }
+
+var (
+	_ Client   = (*MarketClient)(nil)
+	_ StClient = (*StConn)(nil)
+	_ ExClient = (*ExConn)(nil)
+)

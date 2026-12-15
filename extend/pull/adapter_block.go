@@ -16,8 +16,7 @@ func (u *stdUnit) blockCodes(s *Service) ([]model.Code, error) {
 		return nil, err
 	}
 	var blocks []*protocol.Block
-	err = pool.DoContext(s.Context(), func(c tdx.Client) error {
-		c = tdx.WithContext(s.Context(), c)
+	err = pool.DoContext(s.Context(), func(c tdx.StClient) error {
 		var err error
 		blocks, err = c.GetBlockDataWithIndex(protocol.BlockFileZS)
 		return err

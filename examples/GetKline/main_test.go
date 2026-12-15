@@ -10,7 +10,7 @@ import (
 )
 
 type fakeClient struct {
-	tdx.Client
+	tdx.CommonClient
 	t      *testing.T
 	method string
 	before time.Time

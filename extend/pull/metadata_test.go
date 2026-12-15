@@ -16,7 +16,7 @@ import (
 )
 
 type metadataClient struct {
-	tdx.Client
+	tdx.StClient
 	calls, closes int
 	failExchange  protocol.Exchange
 	fail          bool
@@ -65,18 +65,6 @@ func (c *metadataClient) GetKlineDayAll(string) (*tdx.KlineResp, error) {
 	return &tdx.KlineResp{Count: len(rows), List: rows}, nil
 }
 
-type metadataPool struct {
-	tdx.ClientPool
-	client *metadataClient
-}
-
-func (p *metadataPool) DoContext(ctx context.Context, fn func(tdx.Client) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return fn(p.client)
-}
-
 func TestMetadataFetchingAndExplicitPersistence(t *testing.T) {
 	backend, err := sqlite.New(t.TempDir())
 	if err != nil {
@@ -84,7 +72,7 @@ func TestMetadataFetchingAndExplicitPersistence(t *testing.T) {
 	}
 	defer backend.Close()
 	client := &metadataClient{}
-	s, err := New(&Config{Pool: &metadataPool{client: client}, Retry: 1})
+	s, err := New(&Config{Pool: fixedPool[tdx.StClient]{client}, Retry: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +218,7 @@ func TestMetadataFetchingNeedsOnlyPool(t *testing.T) {
 		t.Fatal("accepted neither a bar store nor a metadata source")
 	}
 	client := &metadataClient{}
-	s, err := New(&Config{Pool: &metadataPool{client: client}, Retry: 1})
+	s, err := New(&Config{Pool: fixedPool[tdx.StClient]{client}, Retry: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,11 +276,7 @@ func TestUniverseFixedWithinOneRun(t *testing.T) {
 
 func TestMetadataCancellationWhileWaitingForPool(t *testing.T) {
 	client := &metadataClient{}
-	pool, err := tdx.NewPool(func() (tdx.Client, error) { return client, nil }, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testPool[tdx.StClient](t, client)
 	borrowed, err := pool.Get()
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +302,7 @@ func TestMetadataFetchingFromDiscovery(t *testing.T) {
 	var s *Service
 	calls := 0
 	cfg := &Config{
-		Store: testStore(t.Name()), Pool: &metadataPool{client: client},
+		Store: testStore(t.Name()), Pool: fixedPool[tdx.StClient]{client},
 		Codes: []string{"test.one"}, Day: true, Retry: 1,
 		ListCodes: func(ctx context.Context) ([]model.Code, error) {
 			calls++

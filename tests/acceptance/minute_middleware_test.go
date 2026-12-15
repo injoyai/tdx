@@ -58,7 +58,7 @@ func (minuteMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, error)
 }
 
 type minuteSource struct {
-	tdx.Client
+	tdx.StClient
 	calls int
 	lots  int
 }
@@ -112,7 +112,7 @@ func TestExternalMinuteMiddleware(t *testing.T) {
 	}
 	defer store.Close()
 	src := &minuteSource{lots: 1}
-	s, err := pull.New(&pull.Config{Pool: snapshotPool{src}, Store: store, Codes: []string{query}, StartAt: "20250106", Minute: true})
+	s, err := pull.New(&pull.Config{Pool: singlePool[tdx.StClient]{src}, Store: store, Codes: []string{query}, StartAt: "20250106", Minute: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 )
 
 type dedupClient struct {
-	tdx.Client
+	tdx.StClient
 	called, args string
 	err          error
 	nilData      bool
@@ -23,9 +23,9 @@ type dedupClient struct {
 
 func (*dedupClient) Close() error { return nil }
 
-func handlerPool(t *testing.T, c tdx.Client) *tdx.Pool {
+func handlerPool(t *testing.T, c tdx.StClient) *tdx.Pool[tdx.StClient] {
 	t.Helper()
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
+	p, err := tdx.NewPool(func() (tdx.StClient, error) { return c, nil }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +245,31 @@ func TestResponseEncodingFailure(t *testing.T) {
 	}
 }
 
+func TestStandardRequestsRejectExtendedMarkets(t *testing.T) {
+	c := &dedupClient{}
+	s := &Server{pool: handlerPool(t, c)}
+	for _, status := range []int{http.StatusBadRequest, http.StatusOK} {
+		if status == http.StatusOK {
+			s.exPool = migrationExPool(t, true)
+		}
+		mux := http.NewServeMux()
+		s.registerRoutes(mux)
+		for _, path := range []string{"/code/stocks?exchange=us", "/report/file?file=sample&code=us.AAPL", "/gbbq?code=us.AAPL", "/call_auction?code=us.AAPL"} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			var result Response
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != status || result.Code != 1 || result.Msg == "" || result.Data != nil || c.called != "" {
+				t.Fatalf("%s: status=%d, body=%s, called=%q, err=%v", path, w.Code, w.Body, c.called, err)
+			}
+		}
+	}
+}
+
 func TestHTTPStandardSecurityParameters(t *testing.T) {
 	c := &dedupClient{}
 	p := handlerPool(t, c)
 	mux := http.NewServeMux()
-	(&Server{pool: p, exPool: p}).registerRoutes(mux)
+	(&Server{pool: p, exPool: migrationExPool(t, true)}).registerRoutes(mux)
 	for _, path := range []string{
 		"/finance?exchange=sz&code=000001",
 		"/company/category?exchange=sz&code=000001",

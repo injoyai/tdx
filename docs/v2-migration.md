@@ -88,8 +88,8 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 | 原用法 | 当前用法 |
 | --- | --- |
-| 自定义 ClientPool 只实现 Do | 实现 DoContext(context.Context, func(tdx.Client) error) error；ClientPool 只要求这一项能力 |
-| pull 强制使用 ExConn 并发送品种帧 | 实现 Client.GetInstruments()，SDK 完成扩展全局分页及完整性校验；标准连接返回不支持错误 |
+| 自定义 ClientPool 只实现 Do | `tdx.ClientPool[T]` 要求 `DoContext(context.Context, func(T) error) error`，池负责取消等待和绑定请求视图 |
+| pull 强制使用 ExConn 并发送品种帧 | 使用 `tdx.ExClient.GetInstruments`，SDK 完成扩展全局分页及完整性校验 |
 | sqlite.NewUpdate、UpdateStore、Record、标记键 prefix | 已删除；PullStore 内部实现 LoadUpdate/SaveUpdate，updated.db 及 update 表的 Key/Time 列不变 |
 | httpclient.DialCodesHTTP/DialGbbqHTTP、CodesHTTP/GbbqHTTP、Update/Close | httpclient.New(address, client)，再显式 FetchCodes(ctx)/FetchGbbq(ctx)；应用安排刷新和快照发布 |
 | ListenCodesHTTP/ListenCodesAndGbbqHTTP | CodesHandler(index, equity)，挂载到应用管理的 http.Server |
@@ -97,14 +97,14 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 | export.TradesToCSV(..., protocol.Trades) | 传入 []tdx.Trade；方向 1/-1/0 映射到原 CSV 的 0/1/2，未知价格／成交额留空 |
 | downloader.Pull(ctx, code) | Pull(ctx, startYear, endYear, code)，明确指定年份范围（含两端） |
 | model.CodeModel.Price | 已删除，标准报价精度只由连接内部处理 |
-| tdx.DialPoolFunc | 已移除；应用需要连接池工厂时自行声明 func() (tdx.ClientPool, error) |
+| tdx.DialPoolFunc | 已移除。以标准池为例，应用需要工厂时可声明 `func() (tdx.ClientPool[tdx.StClient], error)` |
 | protocol.Message | 已移除；发送协议请求直接使用 *protocol.Frame |
 | protocol.KlineReq 及其 Bytes | 使用 protocol.MKline.Frame(category, code, start, count)，code 包含交易所前缀 |
 | protocol.GetPrice、CutInt、CutInt64 | 已移除宽松解码入口；协议消息使用对应 M*.Decode，内部统一校验变长整数的边界和结束位 |
 | protocol.String、GetHourMinute、tdx.IntegerDay | 已移除孤立工具；通用字节和日期处理由应用按自身输入契约完成 |
 | protocol.Kline.Amplitude | 使用 MaxDifference，仍返回 High-Low 的价差，单位不变 |
 
-具体 Pool 的 Get、Put、Do、Go 便利方法仍可直接使用；同步业务统一使用 DoContext。取消只中断连接等待及后续操作，已经开始的 SDK 查询由有限请求超时控制。pull.UpdateContext 在任务边界检查取消，取消后不继续提交行情或完成标记。行情存储接口本身没有新增 context 参数。
+`Pool[T]` 保留 Get、Put、Do、Go。同步业务通过 DoContext 借用，原生客户端支持取消等待连接、等待响应和后续分页。pull.UpdateContext 在任务边界检查取消，取消后不继续提交行情或完成标记。行情存储接口本身没有新增 context 参数。
 
 CSV 保留原表头、UTF-8 BOM 和列顺序，分钟合成保留沪深 241 根、竞价及午休规则。日线源时间只有日期，导出时间列为空；CSV 表头仍适用于人民币、股数口径。指标、复权和本地文件编码继续按其整数手契约使用 KlineResp.Klines；复权／本地文件结果导出时按来源契约显式转回统一股数，不能将协议数量直接当作股数。HTTP 原始 JSON 格式和 SQLite 数据布局不变。
 
@@ -252,43 +252,50 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 
 ## Client 接口与单协议连接
 
-`tdx.Client` 是统一业务接口，`NewClient()` 返回按市场路由的 `*MarketClient`。标准 `Dial/DialDefault/DialWith/DialHosts*` 直接返回 `*StConn`；`DialEx/DialExDefault/DialExHosts` 直接返回 `*ExConn`。两种连接均实现 `Client`，单协议连接不会建立另一类连接。
+`tdx.NewClient()` 仍返回 `tdx.Client`，默认实现 `*tdx.MarketClient` 按市场自动路由。**单协议连接和池有源码不兼容变更**。标准 `Dial*` 返回的 `*tdx.StConn` 实现 `tdx.StClient`，扩展 `DialEx*` 返回的 `*tdx.ExConn` 实现 `tdx.ExClient`。两者都实现 `tdx.CommonClient`，都不再实现完整 `tdx.Client`。
 
 公开 `Conn` 已移除。内部 `conn` 仅负责 TCP 收发、请求关联、超时及关闭/重连，不实现 `Client`，也不包含业务查询或协议专用解码。标准业务和解码归 `StConn`，拓展归 `ExConn`；共享分页、日期检查等通过绑定业务对象的 `queries` 执行，不再经由传输层绕回 `MarketClient`。
 
 | 旧调用或类型 | 当前调用或类型 |
 |---|---|
-| 业务参数 `*tdx.Client` 或 `*tdx.Conn` | `tdx.Client` |
+| 业务参数 `*tdx.Client` 或 `*tdx.Conn` | 按需使用 `tdx.CommonClient`、`tdx.StClient`、`tdx.ExClient` 或完整 `tdx.Client` |
 | 标准连接变量 `*tdx.Conn` | `*tdx.StConn`，由标准 `Dial*` 直接取得 |
 | 拓展连接变量 `*tdx.Conn` | `*tdx.ExConn`，由 `DialEx*` 直接取得 |
 | `NewStConn(conn)` / `NewExConn(conn)` | 已移除，直接使用对应 `Dial*` 返回值 |
-| `NewPool` 工厂 `func() (*tdx.Conn, error)` | `func() (tdx.Client, error)` |
-| `IPool.Get/Put` | 获取、归还 `tdx.Client` |
-| `IPool.Do/Go` 回调 `func(*tdx.Conn)` | `func(tdx.Client)`，池中对象通过统一接口查询和关闭 |
+| `NewPool` 工厂 `func() (*tdx.Conn, error)` | `func() (T, error)`，返回类型决定池类型 `*tdx.Pool[T]` |
+| `IPool.Get/Put` | 获取、归还同一类型 `T` 的原客户端 |
+| `IPool.Do/Go` 回调 `func(*tdx.Conn)` | `Do` 与 `DoContext` 接收 `func(T) error`，`Go` 接收 `func(T)` |
 | `CloseAll()` | `Close()`，结束整个生命周期并停止重连 |
 | 原始 `SendFrame`、连接状态、日志等 | 从 `*StConn` / `*ExConn` 使用；业务 `Client` 不包含这些能力 |
-| Codes/Gbbq/Workday 的客户端注入与对应工厂 | 继续接受 `Client` 及 `func() (Client, error)` |
+| Codes/Gbbq/Workday 的客户端注入与对应工厂 | 通过 `pull.Config.Pool` 传入 `tdx.ClientPool[tdx.StClient]`，调用相应的 `Fetch*` |
 
 ```go
 var c tdx.Client = tdx.NewClient(tdx.WithRedial(false))
 defer c.Close()
-quotes, err := c.GetQuote("sz.000001", "hk.00700")
-_ = quotes; _ = err
+if _, err := c.GetQuote("sz.000001", "hk.00700"); err != nil {
+    return err
+}
 
-pool, err := tdx.NewPool(func() (tdx.Client, error) {
+pool, err := tdx.NewPool(func() (tdx.StClient, error) {
     return tdx.DialDefault(tdx.WithRedial(false))
 }, 1)
-if err != nil { panic(err) }
+if err != nil { return err }
 defer pool.Close()
-err = pool.Do(func(c tdx.Client) error {
+return pool.DoContext(ctx, func(c tdx.StClient) error {
     _, err := c.GetKlineDay("sz.000001", 0, 100)
     return err
 })
 ```
 
-Go 函数返回类型不支持协变，不能把 `DialDefault` 直接当作 `func() (Client, error)` 传入；使用上述闭包适配。业务接口包装空指针仍按 nil 处理，连接池工厂返回 nil 或空指针客户端时报错并清理已初始化对象。
+`DialDefault` 和 `DialExDefault` 接受可变参数，使用上面的无参闭包创建池。工厂返回 nil 或接口包装的空指针时，池报错并关闭已创建的客户端。
 
-`Client.Close()` 保持关闭已有及晚到连接、停止重连的语义，可重复调用；传输层不再提供 `CloseAll` 兼容入口。财务、F10、集合竞价、除权、板块、报表和标准分类代码列表由 `StConn` 实现；`ExConn` 对这些接口明确报错。门面自动取得标准连接，标准接口的返回类型和单位保持不变。
+- 原先把 `DialDefault()` 的结果赋给 `tdx.Client` 的代码，可直接保留返回值，或把变量改为 `tdx.StClient`。扩展连接同理。只用公共查询的函数接收 `tdx.CommonClient` 即可。
+- `pull.Config.Pool` 和 `pull.Trade.Pool` 接收 `tdx.ClientPool[tdx.StClient]`，`pull.Config.ExPool` 接收 `tdx.ClientPool[tdx.ExClient]`。工厂、池和回调的类型须一致。`Pool[*tdx.StConn]` 和 `Pool[tdx.Client]` 的回调签名都与 `ClientPool[tdx.StClient]` 不同，不能直接传入。按上例在工厂声明接口返回值即可。
+- 需要统一路由的独立池可用 `tdx.NewPool(func() (tdx.Client, error) { return tdx.NewClient(), nil }, 2)`。需要直接发协议帧时，工厂返回具体连接指针。
+- `tdx.WithContext(ctx, c)` 保持参数的静态类型。`*MarketClient`、`*StConn`、`*ExConn` 自身的 `WithContext` 方法现在分别返回对应指针。依赖原方法签名的接口或方法值须同步调整。
+- 自定义客户端的 `WithContext(context.Context) T` 要与传给泛型函数或池的 `T` 完全一致。旧实现返回 `tdx.Client` 时，直接调用可写成 `tdx.WithContext[tdx.Client](ctx, custom)`。签名不匹配时返回原对象，单次查询依赖其自身超时。自定义池在 `DoContext` 内负责绑定一次，借用方不再重复绑定。
+
+`Client.Close()` 保持关闭已有及晚到连接、停止重连的语义，可重复调用；传输层不再提供 `CloseAll` 兼容入口。财务、F10、集合竞价、除权、板块、报表和标准分类代码列表由 `StConn` 实现。对 `ExConn` 调用这些方法，或对 `StConn` 调用 `GetInstruments`、`GetQuoteList`，均无法编译。门面自动取得标准连接，标准接口的返回类型和单位保持不变。
 
 财务和 F10 的 Go 调用将原 `(exchange, code)` 合并为证券代码字符串，例如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。实现 `Client` 的调用方也需同步更新这三个方法的签名。
 
@@ -624,7 +631,7 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 
 | 原入口 | 当前入口 |
 |---|---|
-| `tdx.IPool` | `tdx.ClientPool`，具体实现仍为 `*tdx.Pool` |
+| `tdx.IPool` | `tdx.ClientPool[T]`，具体实现为 `*tdx.Pool[T]` |
 | `tdx.DialExHq` / `DialExHqDefault` / `DialExHqHosts` | `tdx.DialEx` / `DialExDefault` / `DialExHosts` |
 | `httpserver.WithExHqHosts` / `httpserver.WithOptions` | `httpserver.WithExHosts` / `httpserver.WithClientOptions` |
 | 元数据选项与 manage 选项 | 已移除，使用纯数据构造；pull.Fetch* 获取元数据，应用自行保存 |
@@ -734,7 +741,7 @@ Config.Pool／ExPool 提供来源连接，Store 提供行情持久化。元数�
 
 ### 请求取消、市场调度和同步输出
 
-Client 原方法集保留；tdx.WithContext(ctx, client) 建立共享连接的请求视图，Pool.DoContext 自动绑定。取消视图不结束原客户端重连生命周期，回调不得关闭视图。首次连接总预算现为 30 秒（含重试与握手），查询 context 可以设置更短期限，SetTimeout 仍只配置单次请求。
+`tdx.Client` 保留 72 个方法。`tdx.WithContext(ctx, client)` 建立共享连接的请求视图，`Pool.DoContext` 自动绑定。取消视图不结束原客户端重连生命周期，回调不得保留或关闭视图，也不得修改共享超时。首次连接总预算现为 30 秒（含重试与握手），查询 context 可以设置更短期限，SetTimeout 仍只配置单次请求。
 
 自定义行情市场需补充 Schedule() pull.Schedule 或 Config.Schedules 对应条目；内置市场的默认更新时点见 [pull 收盘后更新](../extend/pull/README.md#收盘后更新)。Schedule.Delay=0 表示不延迟。显式调度变化参与任务去重；原标记保留，不删除历史数据。空发现不写完成标记。自动证券池变化后，可更新 UniverseVersion 并重新构造服务以触发同窗口补拉。
 

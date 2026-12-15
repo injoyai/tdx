@@ -16,7 +16,7 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-// ExConn 是绑定扩展行情协议的业务连接，实现 Client；财务、F10 等标准专用查询返回不支持错误。
+// ExConn 是绑定扩展行情协议的业务连接，实现 ExClient。
 // DialEx* 直接返回该类型，不会建立标准连接。
 type ExConn struct {
 	*conn
@@ -373,7 +373,7 @@ func (c *ExConn) tradePage(date, code string, start, count uint16) (*TradeResp, 
 
 // GetQuoteList 获取扩展市场分页报价，保留原始字段和单位。
 func (c *ExConn) GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error) {
-	if _, err := quoteListRoute(market, category); err != nil {
+	if err := checkQuoteList(market, category); err != nil {
 		return nil, err
 	}
 	return c.getQuoteList(market, category, start, count)
@@ -389,7 +389,7 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if _, ok := ctx.Deadline(); !ok {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		c = c.WithContext(ctx).(*ExConn)
+		c = c.WithContext(ctx)
 	}
 	i, info, err := c.instrument(code)
 	if err != nil {
@@ -583,7 +583,7 @@ func (c *ExConn) getExtendedQuote(market uint8, code string) (*protocol.ExQuote,
 	return r.(*protocol.ExQuote), nil
 }
 
-// GetQuoteList 批量行情列表(category 2=港股 3=期货)。
+// getQuoteList 使用公开入口已校验的市场和报价类别。
 func (c *ExConn) getQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error) {
 	r, err := c.SendFrame(protocol.MEx.FrameQuoteList(market, start, count), protocol.ExQuoteListCache{Category: category})
 	if err != nil {
@@ -685,91 +685,6 @@ func newExConn(core *conn) *ExConn {
 	c := &ExConn{conn: core}
 	c.queries = &queries{source: c}
 	return c
-}
-func (*ExConn) protocol() protocol.MarketProtocol { return protocol.ProtocolExtended }
-
-func (*ExConn) GetBlockData(file string) ([]*protocol.Block, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetBlockDataWithIndex(file string) ([]*protocol.Block, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetBlockFileRaw(file string) ([]byte, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetCallAuction(code string) (*protocol.CallAuctionResp, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetCompanyCategory(code string) ([]protocol.CompanyCategory, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetCompanyContent(code, filename string, start, length uint32) (string, error) {
-	return "", errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetETFCodeAll() ([]string, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetGbbq(code string) (*protocol.GbbqResp, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetGbbqAll() (map[string][]*protocol.Gbbq, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetIndexCodeAll() ([]string, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetReportFile(file string) ([]byte, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetSpBlock() ([]*protocol.SpBlock, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetStockCodeAll() ([]string, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetTdxBk() ([]*protocol.TdxBk, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetTdxHy() ([]*protocol.TdxHy, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetTdxStat() ([]*protocol.TdxStat, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetTdxStat2() ([]*protocol.TdxStat2, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetTdxZs() ([]*protocol.TdxZs, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetXgsg() ([]*protocol.TdxXgsg, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
-}
-
-func (*ExConn) GetZHBFiles() (map[string][]byte, error) {
-	return nil, errors.New("此接口仅支持标准行情连接；跨市场使用 NewClient")
 }
 
 // DialExDefault 连接默认扩展行情服务器(轮询 ExHosts)。

@@ -110,7 +110,7 @@ func TestStandardLive(t *testing.T) {
 	if os.Getenv("TDX_STD_LIVE") != "1" {
 		t.Skip("set TDX_STD_LIVE=1 to run rate-limited standard-market test")
 	}
-	c := liveTestClient(t, false, true)
+	c := liveTestClient(t, false, true).protocolClient.(*StConn)
 	count, err := c.GetCount(protocol.ExchangeSZ)
 	if err != nil || count == 0 {
 		t.Fatal("GetCount", count, err)
@@ -198,15 +198,15 @@ func TestExLive(t *testing.T) {
 	if os.Getenv("TDX_EXHQ_LIVE") != "1" {
 		t.Skip("set TDX_EXHQ_LIVE=1 to run live extended-market test")
 	}
-	cli := liveTestClient(t, true, false)
+	cli := liveTestClient(t, true, false).protocolClient.(*ExConn)
 
-	cnt, err := cli.protocolClient.(*ExConn).getExtendedCount()
+	cnt, err := cli.getExtendedCount()
 	if err != nil || cnt <= 0 {
 		t.Fatalf("ExCount: cnt=%d err=%v", cnt, err)
 	}
 	t.Logf("ExCount=%d", cnt)
 
-	ins, err := cli.protocolClient.(*ExConn).getExtendedInstruments(0, 5)
+	ins, err := cli.getExtendedInstruments(0, 5)
 	if err != nil || len(ins) == 0 {
 		t.Fatalf("ExInstruments: n=%d err=%v", len(ins), err)
 	}

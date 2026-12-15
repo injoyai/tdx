@@ -12,7 +12,7 @@ import (
 )
 
 type plainMinuteClient struct {
-	tdx.Client
+	tdx.CommonClient
 	code string
 }
 
@@ -143,7 +143,7 @@ func TestFuturesMinuteResume(t *testing.T) {
 	}
 }
 
-type midnightPageClient struct{ tdx.Client }
+type midnightPageClient struct{ tdx.ExClient }
 
 func (midnightPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	// 午夜是当前页最早的键，前一页仍有同源日期的夜盘。
@@ -157,7 +157,7 @@ func (midnightPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) boo
 
 func TestMinutePagingKeepsNight(t *testing.T) {
 	for _, code := range []model.Code{{Market: protocol.MarketSHF, Code: "SC2701"}, {Market: protocol.MarketUS, Code: "AAPL"}} {
-		s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{code.Key()}, ExPool: &adapterPool{c: midnightPageClient{}}})
+		s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{code.Key()}, ExPool: fixedPool[tdx.ExClient]{midnightPageClient{}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestPullMinutesRetainsExpiredLocalBar(t *testing.T) {
 }
 
 type pagingClient struct {
-	tdx.Client
+	tdx.ExClient
 	rows  []tdx.Kline
 	err   error
 	calls int
@@ -328,11 +328,7 @@ func TestExtendedBarsUsesClientPaging(t *testing.T) {
 		k := &protocol.ExKline{Datetime: at.Format(time.DateOnly), Close: 10}
 		c.rows = append(c.rows, tdx.Kline{Time: k.Datetime, Extended: k})
 	}
-	p, err := tdx.NewPool(func() (tdx.Client, error) { return c, nil }, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
+	p := testPool[tdx.ExClient](t, c)
 	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"us.AAPL"}, ExPool: p})
 	if err != nil {
 		t.Fatal(err)
@@ -355,11 +351,7 @@ func TestExtendedBarsUsesClientPaging(t *testing.T) {
 }
 
 func TestPoolDoesNotInitializeGbbq(t *testing.T) {
-	pool, err := tdx.NewPool(func() (tdx.Client, error) { return &unifiedClient{}, nil }, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testPool[tdx.StClient](t, &unifiedClient{})
 	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"sh.000001"}, Pool: pool})
 	if err != nil {
 		t.Fatal(err)

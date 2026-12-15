@@ -76,13 +76,9 @@ func TestBuiltinResultsAndRecheckKeepHistoricalCoverage(t *testing.T) {
 			year := time.Now().In(protocol.Location()).Year()
 			dayTime := fmt.Sprintf("%04d-01-05", year)
 			client := &unifiedClient{day: dayTime}
-			pool, err := tdx.NewPool(func() (tdx.Client, error) { return client, nil }, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { pool.Close() })
 			var events []Event
-			s, err := New(&Config{Store: testStore(t.Name()), Codes: []string{input}, StartAt: fmt.Sprintf("%04d0101", year-2), Pool: pool, ExPool: pool,
+			s, err := New(&Config{Store: testStore(t.Name()), Codes: []string{input}, StartAt: fmt.Sprintf("%04d0101", year-2),
+				Pool: testPool[tdx.StClient](t, client), ExPool: testPool[tdx.ExClient](t, client),
 				OnEvent: func(e Event) { events = append(events, e) }})
 			if err != nil {
 				t.Fatal(err)

@@ -12,6 +12,33 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
+func TestClientCapabilities(t *testing.T) {
+	all := reflect.TypeFor[tdx.Client]()
+	common := reflect.TypeFor[tdx.CommonClient]()
+	st := reflect.TypeFor[tdx.StClient]()
+	ex := reflect.TypeFor[tdx.ExClient]()
+	for typ, want := range map[reflect.Type]int{all: 72, common: 49, st: 70, ex: 51} {
+		if got := typ.NumMethod(); got != want {
+			t.Errorf("%v has %d methods, want %d", typ, got, want)
+		}
+	}
+	// 完整接口中的每个方法都要核对，防止某个连接重新暴露对侧的空实现。
+	for i := range all.NumMethod() {
+		name := all.Method(i).Name
+		_, shared := common.MethodByName(name)
+		_, standard := st.MethodByName(name)
+		_, extended := ex.MethodByName(name)
+		if shared != (standard && extended) || !(standard || extended) {
+			t.Errorf("inconsistent client capabilities for %s", name)
+		}
+		_, onSt := reflect.TypeFor[*tdx.StConn]().MethodByName(name)
+		_, onEx := reflect.TypeFor[*tdx.ExConn]().MethodByName(name)
+		if onSt != standard || onEx != extended {
+			t.Errorf("%s exposed on StConn=%t, ExConn=%t, want %t, %t", name, onSt, onEx, standard, extended)
+		}
+	}
+}
+
 func TestConnectionHidesTransportState(t *testing.T) {
 	for _, typ := range []reflect.Type{reflect.TypeOf((*tdx.StConn)(nil)), reflect.TypeOf((*tdx.ExConn)(nil))} {
 		for _, name := range []string{"Read", "Reset", "Restart", "Run", "SetFunc", "SetReadWriteCloser", "CloseAll", "WithFrame"} {

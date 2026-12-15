@@ -12,7 +12,7 @@ import (
 )
 
 type delayedBarsClient struct {
-	tdx.Client
+	tdx.StClient
 	rows   []tdx.Kline
 	before func()
 }
@@ -50,7 +50,7 @@ func TestConcurrentUpdatesRejectStaleBars(t *testing.T) {
 			// 两个任务通过不同句柄访问同一数据集，独立记录完成状态。
 			service := func(store *sqlite.PullStore, c *delayedBarsClient, version string) *Service {
 				t.Helper()
-				s, err := New(&Config{Store: store, Pool: fixedPool{c}, Codes: []string{code.Key()},
+				s, err := New(&Config{Store: store, Pool: fixedPool[tdx.StClient]{c}, Codes: []string{code.Key()},
 					StartAt: year + "0101", Day: !tc.minute, Minute: tc.minute, Retry: 1, UniverseVersion: version})
 				if err != nil {
 					t.Fatal(err)
@@ -120,7 +120,7 @@ func TestDayTailConflictFetchesFreshResponse(t *testing.T) {
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	const date = "2025-01-06"
 	client := &delayedBarsClient{rows: []tdx.Kline{{Time: date, Close: 10}}}
-	s := minuteTestService(t, Config{Pool: fixedPool{client}, Codes: []string{code.Key()}, Day: true,
+	s := minuteTestService(t, Config{Pool: fixedPool[tdx.StClient]{client}, Codes: []string{code.Key()}, Day: true,
 		StartAt: "20250101", Retry: 2, RetryDelay: time.Millisecond})
 	calls := 0
 	client.before = func() {
