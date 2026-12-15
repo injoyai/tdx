@@ -583,7 +583,7 @@ func (q *queries) GetKlineMinuteUntil(code string, stop func(Kline) bool) (*Klin
 }
 
 // 只向市场规则提供统一量价，按需读取首分钟分笔，避免复制整日记录。
-func splitAuction(rule *market.AuctionRule, at string, v Kline, trades []Trade) (Kline, Kline) {
+func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Kline, trades []Trade) (Kline, Kline) {
 	auction, continuous := rule.Split(market.AuctionBar{
 		Open: v.Open, High: v.High, Low: v.Low, Close: v.Close, Volume: v.Volume, Amount: v.Amount,
 	}, func(yield func(market.AuctionTrade) bool) {
@@ -593,22 +593,29 @@ func splitAuction(rule *market.AuctionRule, at string, v Kline, trades []Trade) 
 			}
 		}
 	})
-	raw := &protocol.Kline{
-		Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close, Amount: *auction.Amount,
-	}
+	var stamp time.Time
+	var last float64
 	if v.Standard != nil {
-		raw.Time = v.Standard.Time.Add(-time.Minute)
-		raw.Last = v.Standard.Last
+		stamp, last = v.Standard.Time.Add(-time.Minute), v.Standard.Last
+	}
+	// 前置中间件可修正业务量，但不能用修正量透支原首分钟的协议量。
+	volume := auction.Volume / minuteScale
+	if auction.Volume == 0 || (v.Standard != nil && volume > v.Standard.Volume) {
+		// 没有可拆出的成交。沿用空分笔的无价标记，前收不作为竞价价格。
+		empty := protocol.Trades(nil).Kline(stamp, 0)
+		empty.Last = last
+		return Kline{Time: at, Amount: new(float64), Standard: empty}, v
+	}
+	raw := &protocol.Kline{
+		Time: stamp, Last: last, Volume: volume, Amount: *auction.Amount,
+		Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close,
 	}
 	bar := Kline{
 		Time: at, Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close,
 		Volume: auction.Volume, Amount: auction.Amount, Standard: raw,
 	}
-	if auction.Volume == 0 {
-		return bar, v
-	}
 	if tr := trades[0].Standard; tr != nil {
-		raw.Order, raw.Volume = tr.Number, int64(tr.Volume)
+		raw.Order = tr.Number
 	}
 	rest := v
 	rest.Open, rest.High, rest.Low, rest.Close = continuous.Open, continuous.High, continuous.Low, continuous.Close
@@ -617,7 +624,7 @@ func splitAuction(rule *market.AuctionRule, at string, v Kline, trades []Trade) 
 		standard := *v.Standard
 		standard.Last = auction.Close
 		standard.Open, standard.High, standard.Low, standard.Close = rest.Open, rest.High, rest.Low, rest.Close
-		standard.Volume = max(0, standard.Volume-raw.Volume)
+		standard.Volume -= raw.Volume
 		standard.Order = max(0, standard.Order-raw.Order)
 		if rest.Amount != nil {
 			standard.Amount = *rest.Amount

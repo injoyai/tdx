@@ -1,6 +1,7 @@
 package market
 
 import (
+	"encoding/json"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -289,6 +290,31 @@ func TestKindKeyRegistrationIsAtomic(t *testing.T) {
 		i, err := ParseInstrument(input)
 		if err != nil || i.Exchange != 224 || i.QueryCode() != "kindtest.ABC" || i.CodeKey() != "kindtest/stock.ABC" {
 			t.Fatal(input, i, err)
+		}
+	}
+}
+
+func TestDefinitionMinuteClockIdentity(t *testing.T) {
+	// v2.0.4-beta.2 的单对象期货隐式跨午夜，之后同一标识也曾表示不跨午夜。
+	const ambiguous = `{"Key":"testfuture","Exchange":211,"CodePattern":"[A-Z]+","Security":"future","DayVolumeScale":0,"MinuteVolumeScale":0,"AmountScale":0}`
+	for _, kind := range []SecurityKind{SecurityFuture, SecurityStock} {
+		for _, wrap := range []bool{false, true} {
+			def := Definition{Key: "testfuture", Exchange: 211, CodePattern: "[A-Z]+", Security: kind, MinuteClockWrap: wrap}
+			m, err := New(def)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := applicationIdentity(MarketInfo{}, []Market{m})
+			if got == ambiguous {
+				t.Fatalf("wrap=%t 沿用含义不明确的旧标识 %s", wrap, got)
+			}
+			if want, _ := json.Marshal(def); (kind != SecurityFuture || wrap) && got != string(want) {
+				t.Fatalf("不应改变已有明确含义的标识 %s，得到 %s", want, got)
+			}
+			var saved Definition
+			if err := json.Unmarshal([]byte(got), &saved); err != nil || saved != def {
+				t.Fatalf("定义标识未保留配置 %s: %v", got, err)
+			}
 		}
 	}
 }

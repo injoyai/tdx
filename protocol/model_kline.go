@@ -57,6 +57,11 @@ func (k *Kline) WireVolume() int64 {
 	return k.wireVolume
 }
 
+// HasPrice 区分无价占位与原生零价。中间件补入价格后，按实际四价参与合并。
+func (k *Kline) HasPrice() bool {
+	return k != nil && (!k.noPrice || k.Open != 0 || k.High != 0 || k.Low != 0 || k.Close != 0)
+}
+
 func (k *Kline) String() string {
 	rise := "不可计算"
 	if rate, available := k.RiseRate(); available {
@@ -409,7 +414,7 @@ func (ks Klines) Kline(t time.Time, last float64) *Kline {
 		k.Volume += v.Volume
 		k.Amount += v.Amount
 		k.Order += v.Order
-		if v.noPrice {
+		if !v.HasPrice() {
 			continue
 		}
 		if k.noPrice {
@@ -479,7 +484,7 @@ func (ks Klines) Merge241(n int) (Klines, error) {
 		var upCount, downCount int
 		for i, key := range minutes241 {
 			if k := std[i]; k != nil {
-				lastClose, noPrice = k.Close, k.noPrice
+				lastClose, noPrice = k.Close, !k.HasPrice()
 				upCount, downCount = k.UpCount, k.DownCount
 			} else {
 				t := time.Date(date.Year(), date.Month(), date.Day(), key/60, key%60, 0, 0, date.Location())

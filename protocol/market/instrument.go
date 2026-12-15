@@ -67,8 +67,14 @@ func (i Instrument) Rules() (InstrumentRules, bool) {
 	if !ok {
 		return InstrumentRules{}, false
 	}
+	var object registeredMarket
+	var found bool
+	if i.Code != "" {
+		object, found = route.match(i.Code)
+	} else if len(route.objects) == 1 {
+		object, found = route.objects[0], true
+	}
 	var rules InstrumentRules
-	object, found := route.match(i.Code)
 	if found {
 		var err error
 		rules, err = object.Rules(i)

@@ -286,6 +286,64 @@ func TestMinuteFallbackRejectsMismatchedMergedDay(t *testing.T) {
 	}
 }
 
+func TestMinuteFallbackRepeatsAuctionBackfill(t *testing.T) {
+	enableTestMinutes(t, protocol.TradeFallback)
+	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
+	amount := 5700.0
+	c := &rangeClient{minuteMiddlewareClient: &minuteMiddlewareClient{requests: map[string]int{}}, rows: []tdx.Kline{
+		{Time: "2025-01-06 09:31", Open: 12, High: 12, Low: 11, Close: 11, Volume: 500, Amount: &amount},
+	}}
+	cfg := Config{StartAt: "20250106", EndAt: "20250106", Codes: []string{code.Key()}, Pool: fixedPool[tdx.StClient]{c}}
+	s := minuteTestService(t, cfg)
+	recheck := func() error {
+		clear(c.requests)
+		return s.UpdateWithOptions(t.Context(), UpdateOptions{AllowEarly: true, Recheck: true})
+	}
+	if err := recheck(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.QueryMinute(code, "", "")
+	if err != nil || len(before) != 241 || before[0].Source != model.MinuteSourceTrade || before[0].Volume != 100 ||
+		before[1].Source != "" || before[1].Volume != 500 {
+		t.Fatal("未按原生首分钟和合成竞价补齐", len(before), err)
+	}
+	checkRows := func() {
+		t.Helper()
+		if after, err := s.QueryMinute(code, "", ""); err != nil || !reflect.DeepEqual(after, before) {
+			t.Fatal("重复回补改变了原有分钟", len(after), err)
+		}
+	}
+	if err := recheck(); err != nil || len(c.requests) != 0 || len(c.calls) != 2 {
+		t.Fatal("相同的已核验分钟应直接复用", err, c.requests, c.calls)
+	}
+	checkRows()
+	amount += 1000
+	if err := recheck(); err == nil || !strings.Contains(err.Error(), "集合竞价") {
+		t.Fatal("首分钟金额变化应报告冲突", err)
+	}
+	checkRows()
+	amount -= 1000
+
+	// 同年其他交易日失败时，已写入的合成日可能没有覆盖标记。
+	s = minuteTestService(t, cfg)
+	if err := s.SaveMinute(code, 2025, before[0].Time, before); err != nil {
+		t.Fatal(err)
+	}
+	c.fail = errors.New("分笔不可用")
+	if err := recheck(); !errors.Is(err, c.fail) {
+		t.Fatal("缺少核验标记时必须重新请求分笔", err)
+	}
+	checkRows()
+	if mark, err := s.QueryMinuteCoverage(code, 2025); err != nil || mark != nil {
+		t.Fatal("核验失败仍推进了覆盖", mark, err)
+	}
+	c.fail = nil
+	if err := recheck(); err != nil || c.requests["20250106"] != 1 {
+		t.Fatal("分笔恢复后应重新核验合成日", err, c.requests)
+	}
+	checkRows()
+}
+
 func TestMinuteFallbackRechecksLegacyCoverage(t *testing.T) {
 	for _, marker := range []struct {
 		name     string

@@ -10,14 +10,16 @@ const (
 
 // TradeNatureOf selects the raw direction encoding declared by the market.
 func TradeNatureOf(ex Exchange) TradeNature {
+	if route, ok := routeFor(ex); ok {
+		return route.tradeNature
+	}
 	switch ex {
 	case 48: // 港股协议编号 48 的原始分笔
 		return TradeHK
 	case ExchangeCFFO, ExchangeCZCO, ExchangeDCEO, ExchangeSHFO, ExchangeGFEO, ExchangeSHO, ExchangeSZO:
 		return TradeFutures
 	default:
-		rules, _ := (Instrument{Exchange: ex}).Rules()
-		return rules.Trade.Nature
+		return TradeNeutral
 	}
 }
 

@@ -149,4 +149,12 @@ func TestExTradeNatureOverride(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Direction != 0 || rows[0].NatureName != "" || rows[0].Nature != 256 {
 		t.Fatal("explicit neutral", rows, err)
 	}
+	rows, err = MEx.DecodeHistTrade(b, ExTradeCache{Market: 48})
+	if err != nil || len(rows) != 1 || rows[0].Direction != -1 || rows[0].NatureName != "S" {
+		t.Fatal("raw HK market", rows, err)
+	}
+	rows, err = MEx.DecodeTrade(b, ExTradeCache{Market: ExchangeCFFO.Uint8()})
+	if err != nil || len(rows) != 1 || rows[0].Direction != 1 || rows[0].NatureName != "多换" {
+		t.Fatal("raw futures market", rows, err)
+	}
 }

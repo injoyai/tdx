@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"sort"
 	"sync"
@@ -211,6 +212,7 @@ func mergeMinuteDay(day time.Time, historical bool, local, native []*model.Kline
 			rows[k.Time] = k
 		}
 	}
+	oldFirst := rows[date+" "+fallbackMinutes[1]]
 	checked := minuteDayCovered(coverage, date)
 	for _, k := range native {
 		if !check(k, &newOffGrid) {
@@ -244,7 +246,13 @@ func mergeMinuteDay(day time.Time, historical bool, local, native []*model.Kline
 		return original, 0, nil
 	}
 	if err := checkAuctionOverlap(local, native, nil); err != nil {
-		return rows, 0, err
+		// 仅补线时，合成竞价可以与原样返回的原生首分钟共存。
+		// 缺少整日核验标记时仍走下方的日线、分笔复核。
+		auction := rows[date+" "+fallbackMinutes[0]]
+		if !historical || auction == nil || auction.Source != model.MinuteSourceTrade ||
+			oldFirst == nil || oldFirst.Source != "" || !reflect.DeepEqual(oldFirst, rows[oldFirst.Time]) {
+			return rows, 0, err
+		}
 	}
 	if !historical || hasMinuteDay(rows, day, checked) {
 		return rows, 0, nil

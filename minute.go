@@ -103,11 +103,14 @@ func (d *MinuteDay) Run(fill func(*protocol.MinuteContext, func(int64) (protocol
 			if j > 0 && ctx.Bars[j-1].Time == at {
 				return fmt.Errorf("拆分竞价前已经存在分钟 %s", at)
 			}
+			if rules.Minute.VolumeScale <= 0 {
+				return fmt.Errorf("%s 的分钟线成交量倍率无效", d.Instrument)
+			}
 			tr, err := load()
 			if err != nil {
 				return err
 			}
-			auction, first := splitAuction(rule, at, withMinute(*d.First, bar), tr.List)
+			auction, first := splitAuction(rule, rules.Minute.VolumeScale, at, withMinute(*d.First, bar), tr.List)
 			d.auction, d.First, d.auctionIndex = &auction, &first, j
 			ctx.Bars[j] = minuteBar(first)
 			ctx.Bars = slices.Insert(ctx.Bars, j, minuteBar(auction))

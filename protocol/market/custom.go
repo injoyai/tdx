@@ -114,6 +114,15 @@ func applicationIdentity(info MarketInfo, objects []Market) string {
 			def := m.def
 			def.TimeZone, def.CloseTime = "", ""
 			if len(objects) == 1 {
+				// 旧版单对象期货缺少此字段时曾隐含跨午夜，不能复用这个有歧义的标识。
+				// 只在标识中补写 false，不改变配置的序列化或实际交易规则。
+				if def.Security == SecurityFuture && !def.MinuteClockWrap {
+					data, _ := json.Marshal(struct {
+						Definition
+						MinuteClockWrap bool
+					}{def, def.MinuteClockWrap})
+					return string(data)
+				}
 				data, _ := json.Marshal(def)
 				return string(data)
 			}

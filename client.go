@@ -718,7 +718,11 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 			copy.Time, copy.Amount = at, *k.Amount
 			copy.Open, copy.High, copy.Low, copy.Close = k.Open, k.High, k.Low, k.Close
 			if len(out) > 0 {
-				copy.Last = out[len(out)-1].Close
+				prev := out[len(out)-1]
+				copy.Last = prev.Close
+				if !prev.HasPrice() {
+					copy.Last = prev.Last
+				}
 			}
 		}
 		out = append(out, &copy)

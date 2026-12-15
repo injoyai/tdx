@@ -134,10 +134,11 @@ func checkExchange(got, want Exchange) error {
 
 type registeredRoute struct {
 	RouteInfo
-	owner      *marketGroup
-	objects    []registeredMarket
-	minutes    map[SecurityKind]minuteRegistration
-	indexCodes []CodeEntry
+	owner       *marketGroup
+	objects     []registeredMarket
+	tradeNature TradeNature
+	minutes     map[SecurityKind]minuteRegistration
+	indexCodes  []CodeEntry
 }
 
 // 同一协议编号的对象共用代码解析和归属。首个对象提供路由入口。
@@ -221,6 +222,12 @@ func collectMarkets(objects []Market) (MarketInfo, map[Exchange]registeredRoute,
 		}
 		if err := rules.validateMinutes(route.Session); err != nil {
 			return info, nil, fmt.Errorf("市场 %s/%s: %w", info.Prefix, kind, err)
+		}
+		// 原始分笔可能只有协议编号，只有所有品类的默认方向编码一致时才能解读。
+		if !known {
+			group.tradeNature = rules.Trade.Nature
+		} else if group.tradeNature != rules.Trade.Nature {
+			group.tradeNature = TradeNeutral
 		}
 		group.objects = append(group.objects, registeredMarket{Market: m, kind: kind, auction: rules.SupportsAuction(route.Session)})
 		routes[ex] = group
