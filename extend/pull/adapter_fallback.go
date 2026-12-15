@@ -243,6 +243,9 @@ func mergeMinuteDay(day time.Time, historical bool, local, native []*model.Kline
 		}
 		return original, 0, nil
 	}
+	if err := checkAuctionOverlap(local, native, nil); err != nil {
+		return rows, 0, err
+	}
 	if !historical || hasMinuteDay(rows, day, checked) {
 		return rows, 0, nil
 	}

@@ -82,6 +82,49 @@ func TestUpdateScopesConfiguration(t *testing.T) {
 	}
 }
 
+func TestUpdateScopeIsolatedByMarket(t *testing.T) {
+	sh := &scheduledTestUnit{market: protocol.MarketSH}
+	sz := &scheduledTestUnit{market: protocol.MarketSZ}
+	now := time.Date(2026, 1, 15, 17, 0, 0, 0, protocol.Location())
+	cfg := Config{Store: testStore(t.TempDir()), Codes: []string{"sh.600000"}, Day: true}
+	check := func(wantSH, wantSZ int) {
+		t.Helper()
+		s, err := New(&cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		for i, u := range s.units {
+			switch u.Name() {
+			case sh.Name():
+				s.units[i] = sh
+			case sz.Name():
+				s.units[i] = sz
+			}
+		}
+		if err := s.update(now, false); err != nil {
+			t.Fatal(err)
+		}
+		if sh.dayCalls != wantSH || sz.dayCalls != wantSZ {
+			t.Errorf("沪深拉取次数 %d/%d，期望 %d/%d", sh.dayCalls, sz.dayCalls, wantSH, wantSZ)
+		}
+	}
+	check(1, 0)
+	cfg.Codes = append(cfg.Codes, "sz.000001")
+	check(1, 1)
+	cfg.Codes[1] = "sz.000002"
+	check(1, 2)
+	// 将边界提前，旧窗口已经覆盖此时刻，只有调度变更本身会触发重查。
+	earlier := Schedule{TimeZone: "Asia/Shanghai", CloseTime: "14:30"}
+	cfg.Schedules = map[protocol.MarketID]Schedule{protocol.MarketSZ: earlier}
+	check(1, 3)
+	cfg.Codes = cfg.Codes[:1]
+	check(1, 3)
+	cfg.Schedules[protocol.MarketSH] = earlier
+	check(2, 3)
+	check(2, 3)
+}
+
 func TestUpdateScopeIgnoresCodeOrder(t *testing.T) {
 	registerMockOnce.Do(func() { Register(&mockUnit{name: "test"}) })
 	cfg := Config{Store: testStore(t.TempDir()), Codes: []string{"test.one", "test.two"}, StartAt: "20260101"}

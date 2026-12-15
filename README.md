@@ -67,7 +67,7 @@ if err != nil { panic(err) }
 _ = a; _ = h; _ = f
 ```
 
-`NewClient()` 返回统一业务接口 `Client`（默认实现为 `*MarketClient`），内部按市场路由到实现同一接口的 `StConn` / `ExConn`，统一报价、K 线、分时、分笔、代码列表和市场数量，并提供标准财务、F10、除权及报表入口。返回价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股、期货为张），不再返回 `VolumeUnit`；国内未校准项按用户指定默认倍率100，境外无法确认成交数量的接口明确报错。使用方法和支持边界见 [统一 Client](docs/unified-client.md)，可运行示例见 [GetKline](examples/GetKline/main.go)。标准 `Dial*` 返回 `*StConn`，`DialEx*` 返回 `*ExConn`，两者均实现 `Client`；连接池使用 `Client`，通用传输仅在内部复用；其基础行情、K线便捷方法、完整分笔与代码查询已统一为同名 `Get*`，原 `Ex*` 替换及返回类型变化见迁移指南。
+`NewClient()` 返回统一业务接口 `Client`（默认实现为 `*MarketClient`），内部按市场路由到实现同一接口的 `StConn` / `ExConn`，统一报价、K 线、分时、分笔、代码列表和市场数量，并提供标准财务、F10、除权及报表入口。返回价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股、期货为张），不再返回 `VolumeUnit`。沪深北未匹配品种规则的代码仍会出现在证券列表中。需要换算成交量却缺少倍率时，行情查询返回错误。使用方法和支持边界见 [统一 Client](docs/unified-client.md)，可运行示例见 [GetKline](examples/GetKline/main.go)。标准 `Dial*` 返回 `*StConn`，`DialEx*` 返回 `*ExConn`，两者均实现 `Client`；连接池使用 `Client`，通用传输仅在内部复用；其基础行情、K线便捷方法、完整分笔与代码查询已统一为同名 `Get*`，原 `Ex*` 替换及返回类型变化见迁移指南。
 
 [`extend/pull`](extend/pull/README.md) 的 FetchCodes、FetchGbbq、FetchWorkdays 获取并校验元数据快照，UpdateContext 同步行情。只获取元数据时传入连接池即可；行情同步另需 BarStore。元数据由应用按需持久化，服务不自动建连或启动定时任务。
 

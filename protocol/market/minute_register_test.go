@@ -142,6 +142,8 @@ func TestMarketUseValidatesBatchBeforeAppend(t *testing.T) {
 	for _, steps := range [][]Middleware{
 		{TradeFallback, nil},
 		{TradeFallback, MinuteFunc(nil)},
+		{TradeFallback, (*MinuteFunc)(nil)},
+		{TradeFallback, new(MinuteFunc)},
 		{TradeFallback, SplitAuction},
 		{TradeFallback, WithStore(nil)},
 	} {

@@ -32,6 +32,9 @@ func TestHistoryMinuteSessionClock(t *testing.T) {
 			t.Fatal(tc.index, got, tc.want)
 		}
 	}
+	if rows, err := MHistoryMinute.Decode(minuteHistoryPayload(241)); err == nil || rows != nil {
+		t.Fatal("accepted a domestic minute after 15:00", err)
+	}
 }
 
 func TestHistoryMinuteContinuousSession(t *testing.T) {

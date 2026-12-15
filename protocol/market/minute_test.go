@@ -58,7 +58,8 @@ func TestMinuteFunctionOrderAndIsolation(t *testing.T) {
 
 func TestMinuteMiddlewareErrors(t *testing.T) {
 	for _, steps := range []MinuteMiddlewares{
-		{nil}, {MinuteFunc(nil)}, {SplitAuction, SplitAuction}, {TradeFallback, TradeFallback},
+		{nil}, {MinuteFunc(nil)}, {(*MinuteFunc)(nil)}, {new(MinuteFunc)},
+		{SplitAuction, SplitAuction}, {TradeFallback, TradeFallback},
 		{MinuteFunc(func(c *MinuteContext) error { c.Bars = nil; return nil })},
 		{MinuteFunc(func(c *MinuteContext) error { c.Bars[0].Time = "2025-01-07 09:31"; return nil })},
 		{MinuteFunc(func(c *MinuteContext) error { c.Bars[0].Time = c.Bars[1].Time; return nil })},

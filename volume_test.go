@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -212,16 +213,16 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 	}
 }
 
-func TestDomesticDefaultVolume(t *testing.T) {
-	for _, code := range []string{"sh.019001", "sz.131810", "sh.000001"} {
+func TestDeclaredVolumeScales(t *testing.T) {
+	for code, want := range map[string]int64{"sh.000001": 100, "us.AAPL": 1} {
 		i, info, err := instrumentInfo(code)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if scale, err := volumeScale(i); err != nil || scale != 100 {
+		if scale, err := volumeScale(i); err != nil || scale != want {
 			t.Fatal(code, scale, err)
 		}
-		if scale, err := klineVolumeScale(i, info.Kline(info.Day.Category, protocol.KlinePage)); err != nil || scale != 100 {
+		if scale, err := klineVolumeScale(i, info.Kline(info.Day.Category, protocol.KlinePage)); err != nil || scale != want {
 			t.Fatal(code, scale, err)
 		}
 	}
@@ -503,26 +504,60 @@ func TestStandardIndexIntradayVolumeUnavailable(t *testing.T) {
 	}
 }
 
-func TestDomesticDefaultKlines(t *testing.T) {
-	c := marketTestClient(t, func(_ []byte, b []byte) []byte {
-		if b[8] == protocol.TypeKlineMinute {
-			return completionStandardBars([]uint32{20261009}, []uint16{571}, false)
+func TestUnclassifiedDomesticVolume(t *testing.T) {
+	// 市场和代码仍可解析。数量槽的单位不明时，统一行情不能套用股票倍率。
+	for _, code := range []string{"sh.019001", "sz.131810", "bj.123456"} {
+		i, info, err := instrumentInfo(code)
+		if err != nil || i.Kind() != protocol.SecurityOther || i.QueryCode() != code {
+			t.Fatal(code, i, err)
 		}
-		return testStandardBar(false)
-	}, nil)
-	for _, tc := range []struct {
-		code                    string
-		minuteVolume, minuteRaw int64
-	}{{"sh.019001", 100, 1}, {"sz.131810", 100, 1}} {
-		code := tc.code
-		day, err := c.GetKlineDay(code, 0, 1)
-		if err != nil || day.Count != 1 || day.List[0].Volume != 10000 || day.List[0].Standard.Volume != 100 {
-			t.Fatal(code, day, err)
+		for _, category := range []uint8{protocol.TypeKlineDay, protocol.TypeKlineMinute, protocol.TypeKlineWeek} {
+			if info.HasKlineVolume(category) || info.KlineVolumeScale(category) != 0 {
+				t.Errorf("%s period %d unexpectedly declares a volume scale", code, category)
+			}
+			if n, err := info.StandardKlineBusinessVolume(100, category, info.Kind); err == nil || n != 0 {
+				t.Errorf("%s period %d converted to %d, err=%v", code, category, n, err)
+			}
 		}
-		minute, err := c.GetKlineMinute(code, 0, 1)
-		if err != nil || minute.Count != 1 || minute.List[0].Volume != tc.minuteVolume || minute.List[0].Standard.Volume != tc.minuteRaw {
-			t.Fatal(code, minute, err)
+	}
+}
+
+func TestUnclassifiedDomesticQueries(t *testing.T) {
+	var requests atomic.Int32
+	serve := func(_, _ []byte) []byte {
+		requests.Add(1)
+		return nil
+	}
+	for _, c := range []Client{marketTestClient(t, nil, nil), respondingTestClient(t, false, serve).protocolClient} {
+		check := func(err error) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), "成交量倍率") {
+				t.Fatalf("expected volume scale error, got %v", err)
+			}
 		}
+		const code = "sh.019001"
+		quotes, err := c.GetQuote("sh.600000", code)
+		check(err)
+		if quotes != nil {
+			t.Fatal("partial quote batch", quotes)
+		}
+		_, err = c.GetKlineDay(code, 0, 1)
+		check(err)
+		_, err = c.GetKlineMinute("sz.131810", 0, 1)
+		check(err)
+		_, err = c.GetKlineRange(code, "20261009", "20261009")
+		check(err)
+		_, err = c.GetMinute(code)
+		check(err)
+		_, err = c.GetHistoryMinute("20261009", code)
+		check(err)
+		_, err = c.GetTrade(code, 0, 1)
+		check(err)
+		_, err = c.GetHistoryTradeDay("20261009", code)
+		check(err)
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("sent %d instrument requests", requests.Load())
 	}
 }
 

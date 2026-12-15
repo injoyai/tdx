@@ -80,8 +80,10 @@ func TestCheckedDecodersRejectInvalidIntegers(t *testing.T) {
 func TestMetadataDecodersRejectTruncatedRecords(t *testing.T) {
 	minute := []byte{1, 0, 0, 0, 0, 0, 10, 0, 5}
 	gbbq := make([]byte, 11+29)
+	gbbq[0] = 1
+	copy(gbbq[3:9], "000001")
 	gbbq[9] = 1
-	copy(gbbq[12:18], "000001")
+	copy(gbbq[11:18], gbbq[2:9])
 	binary.LittleEndian.PutUint32(gbbq[19:23], 20261012)
 	gbbq[23] = 1
 	cat := make([]byte, 2+152)

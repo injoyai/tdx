@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -108,6 +109,102 @@ func TestStoreDayUpsert(t *testing.T) {
 	}
 	if ls[0].Open != 9 || ls[0].Close != 99 {
 		t.Errorf("第一根未被覆盖: %+v", ls[0])
+	}
+}
+
+func TestReplaceDayTailAcrossHandles(t *testing.T) {
+	s := testStore(t)
+	other, err := NewPull(s.dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
+	empty, err := s.LastDay(code)
+	if err != nil || empty != nil {
+		t.Fatal(empty, err)
+	}
+	if err := s.ReplaceDayTail(code, "", empty, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.DayFile(code)); !os.IsNotExist(err) {
+		t.Fatal("empty snapshot or batch created a file", err)
+	}
+
+	first := &model.KlineDay{Time: "2026-12-10", Close: 12}
+	tail := &model.KlineDay{Time: "2026-12-11", Open: 12, High: 14, Low: 11, Close: 13, Volume: 100}
+	if err := other.ReplaceDayTail(code, first.Time, nil, []*model.KlineDay{first, tail}); err != nil {
+		t.Fatal(err)
+	}
+	stale := []*model.KlineDay{{Time: first.Time, Close: 10}}
+	if err := s.ReplaceDayTail(code, first.Time, empty, stale); !errors.Is(err, storage.ErrDayTailChanged) {
+		t.Fatal("stale empty snapshot", err)
+	}
+	// 另一句柄仅更正金额，时间和其余字段相同。未知金额、零和非零均须区分。
+	for _, amount := range []float64{0, 1300} {
+		previous, err := s.LastDay(code)
+		if err != nil || !reflect.DeepEqual(previous, tail) {
+			t.Fatal(previous, err)
+		}
+		tail.Amount = testAmount(amount)
+		if err := other.SaveDay(code, tail.Time, []*model.KlineDay{tail}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReplaceDayTail(code, tail.Time, previous, []*model.KlineDay{previous}); !errors.Is(err, storage.ErrDayTailChanged) {
+			t.Fatal("stale amount", err)
+		}
+	}
+	previous, err := s.LastDay(code)
+	if err != nil || !reflect.DeepEqual(previous, tail) {
+		t.Fatal(previous, err)
+	}
+	corrected := *tail
+	corrected.Close = 12
+	if err := s.ReplaceDayTail(code, tail.Time, previous, []*model.KlineDay{&corrected}); err != nil {
+		t.Fatal("same-day correction", err)
+	}
+	if err := other.ReplaceDayTail(code, tail.Time, previous, []*model.KlineDay{tail}); !errors.Is(err, storage.ErrDayTailChanged) {
+		t.Fatal("stale close", err)
+	}
+	// 上游窗口不再返回上一根，写入从新记录起点开始。
+	next := &model.KlineDay{Time: "2026-12-14", Close: 11}
+	if err := other.ReplaceDayTail(code, next.Time, &corrected, []*model.KlineDay{next}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceDayTail(code, tail.Time, &corrected, []*model.KlineDay{tail}); !errors.Is(err, storage.ErrDayTailChanged) {
+		t.Fatal("stale tail after append", err)
+	}
+	got, err := s.QueryDay(code, "", "")
+	if err != nil || !reflect.DeepEqual(got, []*model.KlineDay{first, &corrected, next}) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestReplaceDayTailRejectsInvalidBatch(t *testing.T) {
+	s := testStore(t)
+	code := model.Code{Market: protocol.MarketSH, Code: "sh600000"}
+	first := &model.KlineDay{Time: "2026-01-05", Close: 10}
+	last := &model.KlineDay{Time: "2026-01-06", Close: 11}
+	want := []*model.KlineDay{first, last}
+	if err := s.SaveDay(code, "", want); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		from string
+		rows []*model.KlineDay
+	}{
+		{first.Time, []*model.KlineDay{last}},
+		{last.Time, []*model.KlineDay{{Time: "2026-01-04"}}},
+		{"2026-01-07", []*model.KlineDay{last}},
+		{last.Time, []*model.KlineDay{last, last}},
+	} {
+		if err := s.ReplaceDayTail(code, tc.from, last, tc.rows); err == nil || errors.Is(err, storage.ErrDayTailChanged) {
+			t.Fatal("invalid batch must fail without a snapshot conflict", tc, err)
+		}
+		got, err := s.QueryDay(code, "", "")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatal("failed write changed stored days", got, err)
+		}
 	}
 }
 

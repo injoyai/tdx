@@ -36,6 +36,7 @@ func (us) Rules(i Instrument) (InstrumentRules, error) {
 		return InstrumentRules{}, err
 	}
 	rules := equityRules(1, 100)
+	rules.minuteClockWrap = true
 	rules.Quote.NoDepth = true
 	return rules, nil
 }

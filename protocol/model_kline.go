@@ -9,8 +9,6 @@ import (
 	"slices"
 	"sort"
 	"time"
-
-	"github.com/injoyai/conv"
 )
 
 func klineData(exchange Exchange, code string, start, count uint16, category uint8) []byte {
@@ -45,6 +43,7 @@ type Kline struct {
 	DownCount int       //下跌数量,指数有效
 
 	wireVolume int64 // 标准协议解码得到的原始数量槽位，供按证券与周期规则无损换算
+	noPrice    bool  // 合成或补齐的分钟尚无已知价格，区别于原始零价
 }
 
 // WireVolume 返回标准协议解码得到的原始成交数量槽位。
@@ -295,40 +294,27 @@ func (ks Klines) MACD() (dif, dea, hist float64) {
 	return dif, dea, hist
 }
 
-// RSI 常用于超买超卖
+// RSI 按最近 n 次收盘价变化计算，周期无效、样本不足或全程平盘时返回 0。
 func (ks Klines) RSI(n int) int64 {
-	if len(ks) == 0 || n <= 0 {
+	if n <= 0 || n >= len(ks) {
 		return 0
 	}
 	var gain, loss float64
-	var rsi int64
-
-	for i := 1; i < len(ks); i++ {
+	for i := len(ks) - n; i < len(ks); i++ {
 		diff := ks[i].Close - ks[i-1].Close
-
 		if diff > 0 {
 			gain += diff
 		} else {
 			loss -= diff
 		}
-
-		if i >= n+1 {
-			prev := ks[i-n].Close - ks[i-n-1].Close
-			if prev > 0 {
-				gain -= prev
-			} else {
-				loss += prev
-			}
-		}
-
-		if i >= n {
-			rsi = 0
-			if gain+loss > 0 {
-				rsi = int64(100 * gain / (gain + loss))
-			}
-		}
 	}
-	return rsi
+	if total := gain + loss; total > 0 {
+		if loss == 0 {
+			return 100
+		}
+		return int64(100 * gain / total)
+	}
+	return 0
 }
 
 // BOLL 返回上轨、中轨和下轨价格，单位与输入价格相同。
@@ -411,40 +397,28 @@ func (ks Klines) Sort() {
 	})
 }
 
-// Kline 合并 K 线；last 和结果价格与输入价格同单位，成交额保持为元。
+// Kline 合并 K 线。空切片沿用 last，非空时只用有价格的记录计算四价。
 func (ks Klines) Kline(t time.Time, last float64) *Kline {
-	k := &Kline{
-		Time:   t,
-		Last:   last,
-		Open:   last,
-		High:   last,
-		Low:    last,
-		Close:  last,
-		Volume: 0,
-		Amount: 0,
+	if len(ks) == 0 {
+		return &Kline{Time: t, Last: last, Open: last, High: last, Low: last, Close: last}
 	}
-	for i, v := range ks {
-		switch i {
-		case 0:
-			k.Last = v.Last
-			k.Open = v.Open
-			k.High = v.High
-			k.Low = v.Low
-			k.Close = v.Close
-		default:
-			if k.Open == 0 {
-				k.Open = v.Open
-			}
-			k.High = conv.Select(k.High < v.High, v.High, k.High)
-			k.Low = conv.Select(k.Low > v.Low, v.Low, k.Low)
-		}
-		k.Close = v.Close
+	// 涨跌家数是时点快照，取末根。
+	end := ks[len(ks)-1]
+	k := &Kline{Time: t, Last: ks[0].Last, UpCount: end.UpCount, DownCount: end.DownCount, noPrice: true}
+	for _, v := range ks {
 		k.Volume += v.Volume
 		k.Amount += v.Amount
 		k.Order += v.Order
-		// 涨跌家数是时点快照，周期结果取末根，不能累加。
-		k.UpCount = v.UpCount
-		k.DownCount = v.DownCount
+		if v.noPrice {
+			continue
+		}
+		if k.noPrice {
+			k.Open, k.High, k.Low = v.Open, v.High, v.Low
+			k.noPrice = false
+		} else {
+			k.High, k.Low = max(k.High, v.High), min(k.Low, v.Low)
+		}
+		k.Close = v.Close
 	}
 	return k
 }
@@ -458,16 +432,14 @@ func (ks Klines) Merge(n int) Klines {
 	if len(ks) == 0 {
 		return nil
 	}
-	res := make(Klines, 0, 1+(len(ks)-1)/n)
-	for start := 0; start < len(ks); {
-		end := start + min(n, len(ks)-start)
-		ls := ks[start:end]
-		last := ls[len(ls)-1]
-		k := ls.Kline(last.Time, ls[0].Open)
-		res = append(res, k)
-		start = end
+	return ks.appendMerged(make(Klines, 0, 1+(len(ks)-1)/n), n)
+}
+
+func (ks Klines) appendMerged(dst Klines, n int) Klines {
+	for group := range slices.Chunk(ks, n) {
+		dst = append(dst, group.Kline(group[len(group)-1].Time, 0))
 	}
-	return res
+	return dst
 }
 
 // Merge241 按沪深 241 个分钟时刻补齐并合并，09:30 竞价独立保留。
@@ -503,10 +475,11 @@ func (ks Klines) Merge241(n int) (Klines, error) {
 
 		date := dayKs[0].Time
 		var lastClose float64
+		noPrice := true
 		var upCount, downCount int
 		for i, key := range minutes241 {
 			if k := std[i]; k != nil {
-				lastClose = k.Close
+				lastClose, noPrice = k.Close, k.noPrice
 				upCount, downCount = k.UpCount, k.DownCount
 			} else {
 				t := time.Date(date.Year(), date.Month(), date.Day(), key/60, key%60, 0, 0, date.Location())
@@ -516,59 +489,15 @@ func (ks Klines) Merge241(n int) (Klines, error) {
 					High:      lastClose,
 					Low:       lastClose,
 					Close:     lastClose,
-					Volume:    0,
-					Amount:    0,
-					Order:     0,
+					noPrice:   noPrice,
 					UpCount:   upCount,
 					DownCount: downCount,
 				}
 			}
 		}
 
-		lenStd := len(std)
-		// 先把第一根独立 K 线直接加入结果
 		result = append(result, std[0])
-
-		// 从第二根开始 N 分钟合并
-		for i := 1; i < lenStd; {
-
-			k2 := &Kline{
-				Last:      std[i].Last,
-				Open:      std[i].Open,
-				High:      std[i].High,
-				Low:       std[i].Low,
-				Close:     std[i].Close,
-				Order:     std[i].Order,
-				Volume:    std[i].Volume,
-				Amount:    std[i].Amount,
-				Time:      std[i].Time,
-				UpCount:   std[i].UpCount,
-				DownCount: std[i].DownCount,
-			}
-
-			end := i + min(n, lenStd-i)
-
-			for j := i + 1; j < end; j++ {
-				k := std[j]
-				if k.High > k2.High {
-					k2.High = k.High
-				}
-				if k.Low < k2.Low {
-					k2.Low = k.Low
-				}
-				k2.Time = k.Time
-				k2.Close = k.Close
-				k2.Volume += k.Volume
-				k2.Amount += k.Amount
-				k2.Order += k.Order
-				k2.UpCount = k.UpCount
-				k2.DownCount = k.DownCount
-			}
-
-			result = append(result, k2)
-
-			i = end
-		}
+		result = std[1:].appendMerged(result, n)
 	}
 
 	result.Sort()

@@ -3,6 +3,7 @@ package market
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 )
@@ -108,7 +109,9 @@ func (m MinuteMiddlewares) Has(step minuteBuiltin) bool {
 
 func (m MinuteMiddlewares) validate() error {
 	for j, step := range m {
-		if f, ok := step.(MinuteFunc); step == nil || (ok && f == nil) {
+		// MinuteFunc 使用值接收者，接口也可能持有空指针或指向空函数的指针。
+		v := reflect.Indirect(reflect.ValueOf(step))
+		if !v.IsValid() || (v.Kind() == reflect.Func && v.IsNil()) {
 			return fmt.Errorf("第 %d 个分钟中间件为空", j+1)
 		}
 		if builtin, ok := step.(minuteBuiltin); ok && m[:j].Has(builtin) {

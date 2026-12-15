@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 )
 
@@ -34,6 +35,9 @@ func TestTradeDecodeBounds(t *testing.T) {
 			if !historical && r.List[0].Number != 3 {
 				t.Fatal("real-time order count lost", r.List[0].Number)
 			}
+			if historical && (r.List[0].AvgVolume() != 0 || r.List[0].AvgAmount() != 0) {
+				t.Fatal("historical trade has no order count", r.List[0])
+			}
 			for n := 0; n < len(valid); n++ {
 				if _, err := decode(valid[:n], cache); err == nil {
 					t.Fatalf("accepted truncated record of length %d", n)
@@ -52,6 +56,18 @@ func TestTradeDecodeBounds(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTradeAverages(t *testing.T) {
+	valid := Trade{Price: 2, Volume: 3, Number: 2}
+	if valid.AvgVolume() != 1.5 || valid.AvgAmount() != 300 {
+		t.Fatal(valid.AvgVolume(), valid.AvgAmount())
+	}
+	for _, trade := range []Trade{{Price: 2, Volume: 3, Number: -1}, {Price: math.NaN(), Volume: 3}} {
+		if trade.AvgVolume() != 0 || trade.AvgAmount() != 0 {
+			t.Fatal(trade.Number, trade.AvgVolume(), trade.AvgAmount())
+		}
 	}
 }
 

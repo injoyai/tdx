@@ -10,14 +10,18 @@ type Middleware interface {
 func (minuteBuiltin) marketMiddleware()        {}
 func (MinuteFunc) marketMiddleware()           {}
 func (assignmentMiddleware) marketMiddleware() {}
+func (codeMiddleware) marketMiddleware()       {}
 
-// Use appends a batch of minute steps or applies one assignment configuration.
+// Use appends a batch of minute steps or applies one market configuration.
 // Register minute steps at startup. They are shared by all clients for the
 // lifetime of the process. An empty call leaves the configuration unchanged.
-// Storage and instrument imports must each be applied in a separate call.
+// Storage, instrument assignments and code imports each require a separate call.
 func (m ID) Use(steps ...Middleware) error {
 	if len(steps) == 1 {
-		if step, ok := steps[0].(assignmentMiddleware); ok {
+		switch step := steps[0].(type) {
+		case codeMiddleware:
+			return step.apply(m)
+		case assignmentMiddleware:
 			ex, ok := m.Exchange()
 			if !ok {
 				return fmt.Errorf("未定义的行情市场 %s", m)
@@ -33,7 +37,7 @@ func (m ID) Use(steps ...Middleware) error {
 		}
 		minute, ok := step.(MinuteMiddleware)
 		if !ok {
-			return fmt.Errorf("证券归属中间件需要单独调用 Use")
+			return fmt.Errorf("非分钟中间件需要单独调用 Use")
 		}
 		minutes[j] = minute
 	}

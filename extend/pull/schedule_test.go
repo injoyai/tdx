@@ -91,6 +91,32 @@ func TestHKScheduleOverride(t *testing.T) {
 	}
 }
 
+func TestScheduleRequiresUnitKey(t *testing.T) {
+	custom := Schedule{TimeZone: "Asia/Shanghai", CloseTime: "00:00"}
+	cfg := Config{
+		Store:     minuteTestStore(t),
+		Codes:     []string{"sz/stock.000001", "hk/fund.02800"},
+		Schedules: map[protocol.MarketID]Schedule{"sz/stock": custom},
+	}
+	if s, err := New(&cfg); err == nil || s != nil {
+		t.Fatal("允许使用没有独立拉取任务的品种键配置调度")
+	}
+	cfg.Schedules = map[protocol.MarketID]Schedule{protocol.MarketSZ: custom, protocol.MarketHKFund: custom}
+	s, err := New(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if len(s.units) != 2 {
+		t.Fatal(s.units)
+	}
+	for _, u := range s.units {
+		if got, err := s.schedule(u); err != nil || got != custom {
+			t.Fatal(u.Name(), got, err)
+		}
+	}
+}
+
 func TestUpdateCompletionBoundary(t *testing.T) {
 	now := time.Date(2026, 1, 15, 15, 35, 0, 0, protocol.Location())
 	for _, tc := range []struct {

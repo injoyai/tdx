@@ -2,12 +2,12 @@ package tdx
 
 import (
 	"context"
+	"fmt"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/injoyai/base/maps"
 	"github.com/injoyai/base/maps/wait"
 	"github.com/injoyai/conv"
 	"github.com/injoyai/ios"
@@ -43,7 +43,7 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		wait:        wait.New(timeout),
 		waitTimeout: timeout,
 		decode:      decode,
-		m:           maps.NewSafe(),
+		pending:     make(map[string]pendingRequest),
 		cancelRun:   cancel,
 	}
 
@@ -92,14 +92,20 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 	return cli, nil
 }
 
+// pendingRequest 与等待者在 waitMu 下同时登记，解码前先核对命令。
+type pendingRequest struct {
+	command uint16
+	cache   any
+}
+
 // conn 只负责传输、请求关联及连接生命周期，业务编解码由具体协议连接提供。
 type conn struct {
 	decode      func(*protocol.Response, any) (any, error)
 	native      *client.Client // 私有客户端，禁止从具体连接替换协议回调或传输。
 	output      ios.MoreWriter // 稳定写入口，重连只替换内部连接快照。
 	wait        *wait.Entity   //内部响应关联；请求超时通过 SetTimeout 配置
-	m           *maps.Safe     //有部分解析需要用到代码,返回数据获取不到,固请求的时候缓存下
-	msgID       uint32         //消息id,使用SendFrame自动累加
+	pending     map[string]pendingRequest
+	msgID       uint32 //消息id,使用SendFrame自动累加
 	waitMu      sync.Mutex
 	waitTimeout time.Duration
 	writer      *frameWriter
@@ -151,30 +157,30 @@ func (cn *conn) handleMessage(c *client.Client, msg ios.Acker) {
 			key := conv.String(protocol.Uint32(payload[5:9]))
 			cn.waitMu.Lock()
 			cn.wait.Done(key, nil, err)
-			cn.m.GetAndDel(key)
+			delete(cn.pending, key)
 			cn.waitMu.Unlock()
 		}
 		return
 	}
 	cn.waitMu.Lock()
 	defer cn.waitMu.Unlock()
-	if f.MsgID != 0 && !cn.wait.IsWait(conv.String(f.MsgID)) {
-		return // 超时或写入失败的请求已清理，忽略迟到响应。
+	key := conv.String(f.MsgID)
+	req, ok := cn.pending[key]
+	if !ok {
+		return // 握手、心跳及已清理的迟到响应没有等待者。
 	}
-
-	//从缓存中获取数据,响应数据中不同类型有不同的处理方式,但是响应无返回该类型,固根据消息id进行缓存
-	val, _ := cn.m.GetAndDel(conv.String(f.MsgID))
-
-	resp, err := cn.decode(f, val)
-
-	if err != nil {
-		cn.logger().Error("解码行情响应失败", "msg_id", f.MsgID, "err", err)
-		cn.wait.Done(conv.String(f.MsgID), nil, err)
+	delete(cn.pending, key)
+	if f.Type != req.command {
+		cn.wait.Done(key, nil, fmt.Errorf("消息 %d 响应命令不匹配，期望 %#04x，收到 %#04x", f.MsgID, req.command, f.Type))
 		return
 	}
-
-	cn.wait.Done(conv.String(f.MsgID), resp)
-
+	resp, err := cn.decode(f, req.cache)
+	if err != nil {
+		cn.logger().Error("解码行情响应失败", "msg_id", f.MsgID, "err", err)
+		cn.wait.Done(key, nil, err)
+		return
+	}
+	cn.wait.Done(key, resp)
 }
 
 // SetTimeout 设置超时时间
@@ -197,9 +203,13 @@ func (cn *conn) SendFrameContext(parent context.Context, f *protocol.Frame, cach
 		return nil, err
 	}
 	f.MsgID = atomic.AddUint32(&cn.msgID, 1)
+	if f.MsgID == 0 { // 零号保留给握手和心跳。
+		f.MsgID = atomic.AddUint32(&cn.msgID, 1)
+	}
 	key := conv.String(f.MsgID)
+	req := pendingRequest{command: f.Type}
 	if len(cache) > 0 {
-		cn.m.Set(key, cache[0])
+		req.cache = cache[0]
 	}
 	type result struct {
 		value any
@@ -210,13 +220,14 @@ func (cn *conn) SendFrameContext(parent context.Context, f *protocol.Frame, cach
 	cn.waitMu.Lock()
 	timeout := cn.waitTimeout
 	w := cn.writer
+	cn.pending[key] = req
 	cn.wait.Async(key, func(value any, err error) { done <- result{value, err} }, 1, 0)
 	cn.waitMu.Unlock()
 	defer func() {
 		cn.waitMu.Lock()
 		defer cn.waitMu.Unlock()
 		cn.wait.Done(key, nil)
-		cn.m.GetAndDel(key)
+		delete(cn.pending, key)
 	}()
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()

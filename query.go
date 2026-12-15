@@ -294,7 +294,10 @@ func mergeKlinePages(pages [][]Kline, boundary string) []Kline {
 				last = list[j-1].Standard.Close
 			}
 			if current.Last != last {
-				current.Last = last
+				// stop 回调可能保留了单页记录，跨页衔接只改合并结果。
+				updated := *current
+				updated.Last = last
+				list[j].Standard = &updated
 			}
 		}
 	}
@@ -454,6 +457,10 @@ func (q *queries) GetHistoryTradeBefore(code string, calendar TradingCalendar, b
 	}
 	code = pinInstrumentCode(code, r.Instrument)
 	firstDate, _, _ := strings.Cut(r.List[0].Time, " ")
+	route, _ := i.Exchange.Route()
+	if route.Protocol == protocol.ProtocolStandard {
+		before = before.In(protocol.Location())
+	}
 	first, err := time.ParseInLocation(time.DateOnly, firstDate, before.Location())
 	if err != nil {
 		return nil, fmt.Errorf("上市月份日期无效: %w", err)
@@ -475,6 +482,9 @@ func (q *queries) GetHistoryTradeBefore(code string, calendar TradingCalendar, b
 	calendar.Range(start, before, func(day time.Time) bool {
 		if err = q.context().Err(); err != nil {
 			return false
+		}
+		if route.Protocol == protocol.ProtocolStandard {
+			day = day.In(protocol.Location())
 		}
 		date := day.Format("20060102")
 		if !dates[date] {

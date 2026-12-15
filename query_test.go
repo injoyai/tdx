@@ -1161,7 +1161,13 @@ func TestUnifiedKlinePaginationLast(t *testing.T) {
 		}
 		return completionStandardBars(pages[page], nil, false)
 	})
-	r, err := c.GetKlineDayAll("sz.000001")
+	var retained Kline
+	r, err := c.GetKlineDayUntil("sz.000001", func(k Kline) bool {
+		if k.Time == "2026-10-08" {
+			retained = k
+		}
+		return false
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1170,6 +1176,9 @@ func TestUnifiedKlinePaginationLast(t *testing.T) {
 	}
 	if r.List[0].Time != "2026-10-07" || r.List[1].Time != "2026-10-08" || r.List[2].Time != "2026-10-09" || r.List[1].Standard.Last != 10 {
 		t.Fatal("cross-page order or previous close changed", r.List)
+	}
+	if retained.Standard == nil || retained.Standard.Last != 0 {
+		t.Fatal("merge rewrote the previous close visible to the callback", retained.Standard)
 	}
 }
 
@@ -1642,6 +1651,27 @@ func (c completionCalendar) Range(start, end time.Time, visit func(time.Time) bo
 	}
 }
 
+func TestStandardHistoryCalendarLocation(t *testing.T) {
+	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
+			if binary.LittleEndian.Uint16(b[12:]) == 0 {
+				return completionStandardBars([]uint32{20261001}, nil, false)
+			}
+			return []byte{0, 0}
+		}
+		return []byte{1, 0, 0, 0, 0, 0, 58, 2, 50, 1, 1, 0}
+	})
+	// 月初零点在 UTC 中仍是前一天，日历用 UTC 回传同一时刻。
+	day := time.Date(2026, 10, 1, 0, 0, 0, 0, protocol.Location())
+	calendar := completionCalendar{[]time.Time{day.UTC()}}
+	for _, loc := range []*time.Location{time.UTC, protocol.Location(), time.FixedZone("UTC+9", 9*3600)} {
+		r, err := c.GetHistoryTradeBefore("sz.000001", calendar, day.Add(time.Hour).In(loc))
+		if err != nil || r.Count != 1 || r.List[0].Date != "20261001" {
+			t.Fatalf("cutoff in %s: got %+v, %v", loc, r, err)
+		}
+	}
+}
+
 func TestUnifiedHistoryCalendar(t *testing.T) {
 	var daily atomic.Int32
 	c := respondingTestClient(t, true, func(h, b []byte) []byte {
@@ -1727,6 +1757,11 @@ func TestUnifiedAuctionMinute(t *testing.T) {
 	}
 	if r.List[0].Standard.Amount != 1000 || *r.List[0].Amount != 1000 {
 		t.Fatal("auction amount units changed", r)
+	}
+	ks, err := r.Klines()
+	if err != nil || len(ks) != 2 || ks[0].Volume != 1 || ks[1].Volume != 0 || ks.VWAP() != 10 ||
+		ks[0].Time.Format(protocol.TimeLayout) != r.List[0].Time || ks[1].Last != ks[0].Close {
+		t.Fatal("auction conversion", ks, err)
 	}
 }
 

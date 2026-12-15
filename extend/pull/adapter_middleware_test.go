@@ -120,6 +120,62 @@ func TestMinuteRegistrationChangeDuringFetch(t *testing.T) {
 	}
 }
 
+type changingMinuteClient struct {
+	*minuteMiddlewareClient
+	continuous bool
+}
+
+func (c *changingMinuteClient) GetKlineMinuteUntil(code string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+	var err error
+	if c.continuous {
+		err = protocol.MarketSZ.Use(protocol.MinuteFunc(func(*protocol.MinuteContext) error { return nil }))
+	} else {
+		err = protocol.MarketSZ.Use(protocol.SplitAuction, protocol.TradeFallback)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.minuteMiddlewareClient.GetKlineMinuteUntil(code, stop)
+}
+
+func TestMinuteRegistrationChangeRetry(t *testing.T) {
+	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
+	for _, continuous := range []bool{false, true} {
+		t.Run(fmt.Sprintf("continuous=%t", continuous), func(t *testing.T) {
+			t.Cleanup(markettest.SnapshotMinutes())
+			c := &changingMinuteClient{&minuteMiddlewareClient{requests: map[string]int{}}, continuous}
+			cfg := Config{
+				StartAt: "20250106", Minute: true, Codes: []string{code.Key()},
+				Pool: fixedPool{c}, Retry: 3, RetryDelay: time.Millisecond,
+			}
+			var event Event
+			if !continuous {
+				cfg.OnEvent = func(e Event) {
+					if e.Stage == StageMinute {
+						event = e
+					}
+				}
+			}
+			s := minuteTestService(t, cfg)
+			err := s.Update(true)
+			rows, readErr := s.QueryMinute(code, "", "")
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if continuous {
+				if err == nil || c.minuteCalls != cfg.Retry || len(rows) != 0 {
+					t.Fatal("重试耗尽仍写入或尝试次数不符", err, c.minuteCalls, len(rows))
+				}
+				return
+			}
+			// 第二次必须按新规则重新选择补线路径，不能重用第一次未拆分的结果。
+			if err != nil || c.minuteCalls != 2 || event.Attempts != 2 || len(rows) != 482 || rows[0].Time != "2025-01-06 09:30" {
+				t.Fatal(err, c.minuteCalls, event, len(rows))
+			}
+		})
+	}
+}
+
 func TestMinuteRegistrationFallbackSnapshot(t *testing.T) {
 	enableTestMinutes(t, protocol.SplitAuction, protocol.TradeFallback)
 	const id = protocol.MarketID("sz/stock")

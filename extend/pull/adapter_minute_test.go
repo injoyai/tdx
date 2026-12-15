@@ -143,29 +143,30 @@ func TestFuturesMinuteResume(t *testing.T) {
 	}
 }
 
-type futuresPageClient struct{ tdx.Client }
+type midnightPageClient struct{ tdx.Client }
 
-func (futuresPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
+func (midnightPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
 	// 午夜是当前页最早的键，前一页仍有同源日期的夜盘。
 	midnight := tdx.Kline{Time: "2026-12-11 00:00"}
 	previous := tdx.Kline{Time: "2026-12-10 15:00"}
 	if stop(midnight) || !stop(previous) {
-		return nil, errors.New("期货分钟分页未跨过午夜边界")
+		return nil, errors.New("分钟分页未跨过午夜边界")
 	}
 	return &tdx.KlineResp{List: []tdx.Kline{previous, midnight, {Time: "2026-12-11 23:59"}}}, nil
 }
 
-func TestFuturesMinutePagingKeepsNight(t *testing.T) {
-	s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{"shf.SC2701"}, ExPool: &adapterPool{c: futuresPageClient{}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
-	u := exUnit{name: code.Market}
-	rows, err := u.bars(s, code, protocol.TypeKlineMinute2, "2026-12-11 00:00")
-	if err != nil || len(rows) != 2 || rows[0].Time != "2026-12-11 00:00" || rows[1].Time != "2026-12-11 23:59" {
-		t.Fatal(rows, err)
+func TestMinutePagingKeepsNight(t *testing.T) {
+	for _, code := range []model.Code{{Market: protocol.MarketSHF, Code: "SC2701"}, {Market: protocol.MarketUS, Code: "AAPL"}} {
+		s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{code.Key()}, ExPool: &adapterPool{c: midnightPageClient{}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		u := exUnit{name: code.Market}
+		rows, err := u.bars(s, code, protocol.TypeKlineMinute2, "2026-12-11 00:00")
+		if err != nil || len(rows) != 2 || rows[0].Time != "2026-12-11 00:00" || rows[1].Time != "2026-12-11 23:59" {
+			t.Fatal(code, rows, err)
+		}
 	}
 }
 
@@ -254,8 +255,9 @@ func TestPullMinutesKeepsPriorExtendedYearOpenAtNewYear(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	now := time.Date(2026, 1, 1, 1, 0, 0, 0, protocol.Location())
 	start := "2025-12-01 00:00"
-	early := &model.KlineMinute{Time: "2025-12-31 12:00"}
-	late := &model.KlineMinute{Time: "2025-12-31 15:59"}
+	early := &model.KlineMinute{Time: "2025-12-31 22:31", Close: 10}
+	late := &model.KlineMinute{Time: "2025-12-31 23:59", Close: 11}
+	midnight := &model.KlineMinute{Time: "2025-12-31 00:00", Close: 12}
 	if err := pullMinutes(s, code, now, func(from string) ([]*model.KlineMinute, error) {
 		if from != start {
 			t.Fatalf("initial scan starts at %s, want %s", from, start)
@@ -272,17 +274,20 @@ func TestPullMinutesKeepsPriorExtendedYearOpenAtNewYear(t *testing.T) {
 	if err := s.SaveMinuteComplete(code, 2025, start, []*model.KlineMinute{early}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pullMinutes(s, code, now.Add(9*time.Hour), func(from string) ([]*model.KlineMinute, error) {
-		if from != early.Time {
-			t.Fatalf("incremental scan starts at %s, want %s", from, early.Time)
+	for range 2 {
+		if err := pullMinutes(s, code, now.Add(9*time.Hour), func(from string) ([]*model.KlineMinute, error) {
+			if from != midnight.Time {
+				t.Fatalf("incremental scan starts at %s, want %s", from, midnight.Time)
+			}
+			// 本次响应没有 22:31，补入凌晨数据时仍要保留它。
+			return []*model.KlineMinute{midnight, late}, nil
+		}, nil); err != nil {
+			t.Fatal(err)
 		}
-		return []*model.KlineMinute{early, late}, nil
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.QueryMinute(code, "", "")
-	if err != nil || len(rows) != 2 || rows[1].Time != late.Time {
-		t.Fatalf("prior-year tail: %+v, %v", rows, err)
+		rows, err := s.QueryMinute(code, "", "")
+		if err != nil || len(rows) != 3 || *rows[0] != *midnight || *rows[1] != *early || *rows[2] != *late {
+			t.Fatalf("prior-year tail: %+v, %v", rows, err)
+		}
 	}
 }
 

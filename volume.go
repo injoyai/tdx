@@ -60,6 +60,9 @@ func checkTickRule(i protocol.Instrument, operation string, rule protocol.TickRu
 	if rule.Fields.Price && rule.PriceDivisor <= 0 {
 		return fmt.Errorf("%s 的%s价格除数无效", i, operation)
 	}
+	if rule.Fields.Volume && rule.VolumeScale <= 0 {
+		return fmt.Errorf("%s 的%s成交量倍率无效", i, operation)
+	}
 	_, _, err := tickVolumeAmount(0, rule)
 	return err
 }

@@ -36,4 +36,14 @@ func (bj) Rules(i Instrument) (InstrumentRules, error) {
 	return bjProducts.domesticRules(i, ExchangeBJ)
 }
 
-func init() { registerMarket(bj{}) }
+func init() {
+	registerMarket(bj{})
+	// 通达信没有单独的北交所指数名录接口，tdxbjmore.cfg 也未完整收录指数。
+	// 默认名录和应用导入走同一入口，报表已有的记录优先。
+	if err := ID("bj/index").Use(WithCodes([]CodeEntry{
+		{Code: "899050", Name: "北证50"},
+		{Code: "899601", Name: "北证专精特新"},
+	})); err != nil {
+		panic(err)
+	}
+}

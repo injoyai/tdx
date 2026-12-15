@@ -47,6 +47,101 @@ func TestHongKongProbeCancellation(t *testing.T) {
 	})
 }
 
+type saveAssignments func(map[string]Exchange) error
+
+func (saveAssignments) Load(string) (map[string]Exchange, error) { return nil, nil }
+
+func (save saveAssignments) Save(_ string, codes map[string]Exchange) error { return save(codes) }
+
+func TestHongKongProbeSaveCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blocked := make(chan struct{})
+		release := sync.OnceFunc(func() { close(blocked) })
+		defer release()
+		var writes []map[string]Exchange
+		store := saveAssignments(func(codes map[string]Exchange) error {
+			writes = append(writes, codes)
+			<-blocked
+			return nil
+		})
+		m := &hk{}
+		if err := m.configureStore(store); err != nil {
+			t.Fatal(err)
+		}
+		first := InstrumentLookup{Prefix: "hk", Code: "98991", Exchanges: []Exchange{ExchangeHK, ExchangeHKFund}, owner: m}
+		second := first
+		second.Code = "98992"
+		check := func(i Instrument) (bool, error) { return i.Exchange == ExchangeHK, nil }
+		// 第一次在保存中取消等待，第二次在等候同一市场写入权时取消。
+		for _, lookup := range []InstrumentLookup{first, second} {
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				_, err := lookup.Probe(ctx, check)
+				done <- err
+			}()
+			synctest.Wait()
+			waiting := len(writes) == 1 && len(done) == 0
+			cancel()
+			synctest.Wait()
+			if !waiting {
+				t.Fatal("probe did not wait for the serialized save", writes)
+			}
+			if len(done) == 0 || !errors.Is(<-done, context.Canceled) {
+				t.Fatalf("%s did not return on cancellation", lookup)
+			}
+		}
+		if _, ok := m.knownExchange(second.Code); ok {
+			t.Fatal("queued probe published after cancellation")
+		}
+		got, err := first.Probe(t.Context(), func(Instrument) (bool, error) { return false, errors.New("duplicate probe") })
+		if err != nil || got.Exchange != ExchangeHK {
+			t.Fatal("confirmed assignment should remain available", got, err)
+		}
+		imported := make(chan error, 1)
+		go func() {
+			imported <- m.importAssignments([]Instrument{{Exchange: ExchangeHKFund, Code: first.Code}})
+		}()
+		synctest.Wait()
+		if len(writes) != 1 || len(imported) != 0 {
+			t.Fatal("import overtook the pending save")
+		}
+		release()
+		if err := <-imported; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := second.Probe(t.Context(), check); err != nil {
+			t.Fatal(err)
+		}
+		if len(writes) != 3 || writes[0][first.Code] != ExchangeHK ||
+			writes[2][first.Code] != ExchangeHKFund || writes[2][second.Code] != ExchangeHK {
+			t.Fatal("stale or incomplete persisted assignments", writes)
+		}
+	})
+}
+
+func TestHongKongProbeSavePanic(t *testing.T) {
+	m := &hk{}
+	calls := 0
+	if err := m.configureStore(saveAssignments(func(map[string]Exchange) error {
+		calls++
+		if calls == 1 {
+			panic("test save failure")
+		}
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	l := InstrumentLookup{Prefix: "hk", Code: "98991", Exchanges: []Exchange{ExchangeHK, ExchangeHKFund}, owner: m}
+	got, err := l.Probe(t.Context(), func(i Instrument) (bool, error) { return i.Exchange == ExchangeHK, nil })
+	if err != nil || got.Exchange != ExchangeHK || calls != 1 {
+		t.Fatal(got, err, calls)
+	}
+	if err := m.importAssignments([]Instrument{got}); err != nil || calls != 2 {
+		t.Fatal("next import must flush the dirty snapshot", err, calls)
+	}
+}
+
 func TestHongKongReloadDuringProbe(t *testing.T) {
 	m := &hk{}
 	l := InstrumentLookup{Prefix: "hk", Code: "98991", Exchanges: []Exchange{ExchangeHK, ExchangeHKFund}, owner: m}

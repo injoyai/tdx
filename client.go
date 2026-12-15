@@ -289,16 +289,33 @@ func instrumentInfo(code string) (protocol.Instrument, protocol.InstrumentRules,
 	return i, info, nil
 }
 
-func (c *MarketClient) quoteConnection(code string) (protocolClient, error) {
+// 标准行情可在首次建连前校验换算规则。扩展行情的代码归属可能需要在线确认。
+func (c *MarketClient) quoteConnection(code string, check func(protocol.Instrument, protocol.InstrumentRules) error) (protocolClient, error) {
 	kind, err := protocol.QuoteProtocol(code)
 	if err != nil {
 		return nil, err
+	}
+	if kind == protocol.ProtocolStandard && check != nil {
+		i, info, err := instrumentInfo(code)
+		if err != nil {
+			return nil, err
+		}
+		if err := check(i, info); err != nil {
+			return nil, err
+		}
 	}
 	return c.connectionForProtocol(kind)
 }
 
 func (c *MarketClient) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
-	link, err := c.quoteConnection(code)
+	kind, err := protocol.QuoteProtocol(code)
+	if err != nil {
+		return protocol.Instrument{}, protocol.InstrumentRules{}, err
+	}
+	if kind == protocol.ProtocolStandard {
+		return instrumentInfo(code)
+	}
+	link, err := c.connectionForProtocol(kind)
 	if err != nil {
 		return protocol.Instrument{}, protocol.InstrumentRules{}, err
 	}
@@ -314,83 +331,81 @@ func (c *MarketClient) klinePage(category uint8, code string, start uint32, coun
 	if err := klineBounds(category, count); err != nil {
 		return nil, err
 	}
-	link, err := c.quoteConnection(code)
+	link, err := c.klineConnection(code, category, protocol.KlinePage)
 	if err != nil {
 		return nil, err
 	}
 	return link.klinePage(category, code, start, count)
 }
 
+func (c *MarketClient) klineConnection(code string, category uint8, mode protocol.KlineMode) (protocolClient, error) {
+	return c.quoteConnection(code, func(i protocol.Instrument, info protocol.InstrumentRules) error {
+		_, err := klineVolumeScale(i, info.Kline(category, mode))
+		return err
+	})
+}
+
+// quoteRoute 离线校验已知品种。需要在线确认归属时只确定协议，留给扩展连接探测。
+func quoteRoute(code string) (protocol.Instrument, protocol.MarketProtocol, error) {
+	i, err := protocol.ResolveInstrument(code, nil)
+	if err != nil {
+		kind, err := protocol.QuoteProtocol(code)
+		return protocol.Instrument{}, kind, err
+	}
+	route, _ := i.Exchange.Route()
+	_, err = volumeScale(i)
+	return i, route.Protocol, err
+}
+
 // GetQuote 保持输入顺序（包括重复代码）；任一请求失败返回错误，不返回部分结果。
 func (c *MarketClient) GetQuote(codes ...string) ([]Quote, error) {
-	protocols := make([]protocol.MarketProtocol, len(codes))
-	var indexes []int
-	var standard []string
+	type batch struct {
+		kind    protocol.MarketProtocol
+		link    protocolClient
+		codes   []string
+		indexes []int
+	}
+	standard := batch{kind: protocol.ProtocolStandard}
+	extended := batch{kind: protocol.ProtocolExtended}
 	for j, code := range codes {
-		kind, err := protocol.QuoteProtocol(code)
+		_, kind, err := quoteRoute(code)
 		if err != nil {
 			return nil, err
 		}
-		protocols[j] = kind
-		if kind == protocol.ProtocolStandard {
-			i, err := protocol.ParseInstrument(code)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := volumeScale(i); err != nil {
-				return nil, err
-			}
-			indexes = append(indexes, j)
-			standard = append(standard, i.QueryCode())
+		group := &standard
+		if kind == protocol.ProtocolExtended {
+			group = &extended
 		}
+		group.indexes = append(group.indexes, j)
+		group.codes = append(group.codes, code)
 	}
 	// 2 字节通讯类型 + 10 字节固定请求体 + 每个标准品种 7 字节。
-	if len(standard) > (65535-12)/7 {
+	if len(standard.codes) > (65535-12)/7 {
 		return nil, errors.New("标准报价请求超过协议 uint16 帧长上限")
 	}
-	for j, kind := range protocols {
-		if kind == protocol.ProtocolStandard {
+	for _, group := range []*batch{&standard, &extended} {
+		if len(group.codes) == 0 {
 			continue
 		}
-		link, err := c.connectionForProtocol(kind)
+		link, err := c.connectionForProtocol(group.kind)
 		if err != nil {
 			return nil, err
 		}
-		i, _, err := link.instrument(codes[j])
-		if err != nil {
-			return nil, err
-		}
-		if _, err := volumeScale(i); err != nil {
-			return nil, err
-		}
+		group.link = link
 	}
+	// 先由扩展连接完成归属探测并复用报价，探测失败时不发送标准报价。
 	out := make([]Quote, len(codes))
-	if len(standard) > 0 {
-		link, err := c.connectionForProtocol(protocol.ProtocolStandard)
-		if err != nil {
-			return nil, err
+	for _, group := range []*batch{&extended, &standard} {
+		if group.link == nil {
+			continue
 		}
-		quotes, err := link.GetQuote(standard...)
+		quotes, err := group.link.GetQuote(group.codes...)
 		if err != nil {
 			return nil, err
 		}
 		for j, q := range quotes {
-			out[indexes[j]] = q
+			out[group.indexes[j]] = q
 		}
-	}
-	for j, kind := range protocols {
-		if kind == protocol.ProtocolStandard {
-			continue
-		}
-		link, err := c.connectionForProtocol(kind)
-		if err != nil {
-			return nil, err
-		}
-		quotes, err := link.GetQuote(codes[j])
-		if err != nil {
-			return nil, err
-		}
-		out[j] = quotes[0]
 	}
 	return out, nil
 }
@@ -409,7 +424,9 @@ func (c *MarketClient) GetQuoteList(market, category uint8, start, count uint16)
 }
 
 func (c *MarketClient) minutePage(date, code string) (*MinuteResp, error) {
-	link, err := c.quoteConnection(code)
+	link, err := c.quoteConnection(code, func(i protocol.Instrument, info protocol.InstrumentRules) error {
+		return checkTickRule(i, "分时", info.TimeShare)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +434,8 @@ func (c *MarketClient) minutePage(date, code string) (*MinuteResp, error) {
 }
 
 func (c *MarketClient) tradePage(date, code string, start, count uint16) (*TradeResp, error) {
-	link, err := c.quoteConnection(code)
+	// 分笔在 tradeInstrument 中已校验，历史查询也会先校验再检查日线。
+	link, err := c.quoteConnection(code, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +499,7 @@ func (c *MarketClient) GetKlineRange(code, startDate, endDate string) (*KlineRes
 	if _, _, err := klineRangeDates(startDate, endDate); err != nil {
 		return nil, err
 	}
-	link, err := c.quoteConnection(code)
+	link, err := c.klineConnection(code, protocol.TypeKlineMinute, protocol.KlineRange)
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +695,7 @@ func standardKline(k *protocol.Kline) Kline {
 }
 
 // Klines 复制标准 K 线并按每 100 个最小单位换算成交量，供指标和本地文件编码使用。
-// 无法整除时返回错误。保留可转债十张粒度请直接使用 List 中的张数。
+// 一分钟线使用中间件处理后的业务时间和量价。分钟金额缺失或成交量无法整除时返回错误。
 func (r *KlineResp) Klines() (protocol.Klines, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {
 		return nil, errors.New("扩展 K线不能转换为标准协议数据")
@@ -695,6 +713,21 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 		}
 		copy := *k.Standard
 		copy.Volume = protocol.FromShares(k.Volume)
+		// 只有一分钟查询执行分钟中间件，原始 Standard 保留给 StandardResponse。
+		if r.Category == protocol.TypeKlineMinute || r.Category == protocol.TypeKlineMinute2 {
+			if k.Amount == nil {
+				return nil, fmt.Errorf("%s 缺少成交额，无法转换为标准 K 线", k.Time)
+			}
+			at, err := time.ParseInLocation(protocol.TimeLayout, k.Time, protocol.Location())
+			if err != nil {
+				return nil, err
+			}
+			copy.Time, copy.Amount = at, *k.Amount
+			copy.Open, copy.High, copy.Low, copy.Close = k.Open, k.High, k.Low, k.Close
+			if len(out) > 0 {
+				copy.Last = out[len(out)-1].Close
+			}
+		}
 		out = append(out, &copy)
 	}
 	return out, nil

@@ -24,20 +24,13 @@ func parseCode(s string, resolve func(protocol.InstrumentLookup) (protocol.Instr
 	if s == "" {
 		return model.Code{}, fmt.Errorf("pull: 空代码")
 	}
-	// Unit names can contain dots. Match the longest registered name.
-	for p := strings.LastIndexByte(s, '.'); p > 0; p = strings.LastIndexByte(s[:p], '.') {
-		u, ok := Get(s[:p])
-		if !ok {
-			continue
+	if name, body, ok := strings.Cut(s, "."); ok {
+		if u, ok := customUnit(name); ok {
+			if body == "" {
+				return model.Code{}, fmt.Errorf("pull: 市场 %s 缺少代码", u.Name())
+			}
+			return model.Code{Market: protocol.MarketID(u.Name()), Code: body}, nil
 		}
-		market := protocol.MarketID(u.Name())
-		if _, wired := market.Exchange(); wired {
-			continue
-		}
-		if p == len(s)-1 {
-			return model.Code{}, fmt.Errorf("pull: 市场 %s 缺少代码", market)
-		}
-		return model.Code{Market: market, Code: s[p+1:]}, nil
 	}
 	i, err := protocol.ResolveInstrument(s, resolve)
 	if err != nil {

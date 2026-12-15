@@ -13,7 +13,29 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 - 标准证券列表、`CodeModel.FullCode()`、`model.StandardCode` 和股本事件使用点分隔的查询代码。股本快照以规范查询代码为键。SQLite 内部沪深北股本事件键、行情文件和调度分区保持原样。构造持久化证券时使用 `pull.ParseCode`。
 - `Instrument.CodeKey()` 返回完整市场键形式，例如 `sh/stock.600000`。`QueryCode()` 可用于再次查询，保留已确定的港股路由。`AddPrefix` 仅供主动转换裸数字，返回点分隔代码。独立的交易所参数仍按 `ParseExchange` 解析。
-- 外部市场需将 `RouteInfo.Kinds` 迁移到 `MarketInfo.Products`，每个品种填写一条 `protocol.ProductInfo{Exchange: 编号, Kind: 品种}`。同一编号只声明一条 `RouteInfo`，可以注册多个品种。品种键由 `Prefix/Kind` 组成。共享路由 ID 不能与任一已声明的品种键相同，路由名称也不能与其他协议编号的品种键重名。注册时会拒绝冲突配置，不会自动修改存储键或迁移文件。多路由注册须为每个编号提供独立 ID，避免共享简称覆盖首条路由。若需更改已落库的自定义路由 ID，先备份并为新定义准备独立数据集。`BareSymbols` 和 `PreferBareSymbol` 仅保留原有存储指纹，不再启用裸代码。
+- 外部市场需将 `RouteInfo.Kinds` 迁移到 `MarketInfo.Products`，每个品种填写一条 `protocol.ProductInfo{Exchange: 编号, Kind: 品种}`。同一编号只声明一条 `RouteInfo`，可以注册多个品种。品种键由 `Prefix/Kind` 组成。共享路由 ID 不能与任一已声明的品种键相同，路由名称也不能与其他协议编号的品种键重名。注册时会拒绝冲突配置，不会自动修改存储键或迁移文件。多路由注册须为每个编号提供独立 ID，避免共享简称覆盖首条路由。若需更改已落库的自定义路由 ID，先备份并为新定义准备独立数据集。
+
+## 自定义市场定义变更
+
+已删除 `MarketInfo.PreferBareSymbol` 和 `RouteInfo.BareSymbols`。请移除初始化或访问这两个字段的代码。证券代码仍须带市场前缀。
+
+自行实现 `protocol.Market` 并通过 `protocol.Register` 注册的市场，即使两个旧字段均为零值，各条路由的定义指纹也会变化。已有旧绑定时，`pull` 在拉取该路由前报错，保留旧绑定和历史数据。请备份旧库，在新数据集中重建，或核对代码归属、量价单位及历史覆盖后显式迁移。不要只改写绑定值。
+
+内置市场和直接通过 `protocol.NewMarket` 创建并注册的市场不受本次变更影响。只使用 SDK 查询的应用无需迁移数据。
+
+## 查询与拉取边界
+
+- 自定义 `pull.Unit` 的名称须符合[命名规则](../extend/pull/README.md)。含点或使用保留字 `hi`、`unknown` 的名称会在注册时被拒绝。改名时同步调整代码前缀、存储键和调度配置。旧数据不会自动迁移。
+- `pull.Config.Schedules` 只接受与拉取任务同名的键。将 `sz/stock` 改成 `sz`，保留有独立路由的 `hk/fund`。普通分钟拉取期间规则变更会在 `Retry` 预算内按新规则重拉。
+- 标准行情的跨日历史分笔按固定东八区取交易日。沪深北历史分时超过 240 条、扩展分时记录超出当天范围时返回错误。独立的 09:30 集合竞价分钟不计入历史分时。
+- 扩展分笔按具体品种的 `Trade.Nature` 解码。`protocol.ExTradeCache` 新增可选的 `Nature`，按位置初始化的调用方请改用具名字段，如 `protocol.ExTradeCache{Market: 31}`。只传市场号时按市场默认编码解析。
+- 港股首次 `GetQuote` 直接复用本次确认归属的有效报价。查询取消时停止等待归属保存，已开始的 `AssignmentStore.Save` 仍会完成。自定义存储须自行控制超时。
+- `protocol.Trade.Number <= 0` 时，`AvgVolume()` 和 `AvgAmount()` 均返回 0。需要区分缺少单数与真实零值时，请先检查 `Number`。
+
+## 行情写入与竞价口径
+
+- SQLite 无需迁移表结构。自定义后端可实现 `storage.DayTailStore`，在日线提交时校验请求前的尾记录，变化时返回 `storage.ErrDayTailChanged`。仅提供 `BarStore` 时保留原调用方式，应用仍须协调同一证券的写入。
+- 已拆出独立竞价的日期，切换为未拆分的首分钟回补时可能收到集合竞价冲突错误。请核对该日的拆分配置和量额，再按同一口径回补。不会自动删除竞价或修正旧库里已重复计算的分钟。
 
 ## 分钟数据与复权修正
 
@@ -21,11 +43,14 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 - 关闭分笔补线后，历史重扫保留原生响应缺少的本地分钟。已有合成数据且原生响应未覆盖全部旧时间点的交易日整日保留，该年继续接受复查。开启补线时，复核失败的旧日保留原记录。SQLite 查询覆盖时会返回文件系统读取错误。存储接口和表结构不变。
 - `Trades.Klines(date)` 及分笔补线在当日首次有效成交前以 0 表示未知价格。使用合成线回测时，应跳过这些无成交、无价格的分钟。升级不会重算已保存的数据，已取得覆盖标记的历史日需要另行核查。
+- `Klines.Merge`、`Merge241`、`pull.MinuteToPeriod` 和 `pull.MinuteToSessions` 在计算四价时跳过尚无价格的占位分钟，保留原始零价。首笔成交所在周期的开盘和最低价可能变化。受影响的旧周期 CSV 需重新导出。协议合成线的无价标记仅在内存中保留，请先合并再序列化 `protocol.Kline`。保存扩展分钟线时请保留 `Source`。
 - `ApplyQFQ` 和 `ApplyHFQ` 按上一交易日的因子转换非零昨收，零值继续表示缺失。因子集不含更早交易日时仍按首日因子转换。计算区间起点的除权日收益时，请在生成因子时包含前一交易日，复权后再裁剪输出。
-- 北交所代码报表的损坏行会导致整次快照获取失败。只有获取成功才应替换旧目录。
+- 北交所代码报表为空、仅有注释或存在损坏行时，整次快照获取失败。只有获取成功才应替换旧目录。
 - 已移除 `protocol.FixKlineTime` 和 `TradingSession.LunchTimeFix()`。直接构造 `protocol.KlineCache` 时请移除 `Session` 字段。沪深北日内 K 线使用 `All`、`Until` 或标准区间查询即可自动校正午休时间，删除合页后手动修正的调用。单页和 `stop` 仍使用报文时间。
+- 原生分钟回补会核对跨快照的午休时间。只有市场规则和原生量价都匹配时才合并为一个时间点，无法判定时返回冲突。旧库已经同时存有两个时间点时不会自动删行，需结合原始报文复核。
+- 自定义分钟处理后，指标和本地文件请用 `KlineResp.Klines()`。它使用处理后的一分钟时间、四价和量额，金额缺失时返回错误。读取原始记录请用 `StandardResponse()`。
 - 自行合页时，先按报文时间排序去重，通过 `instrument.Rules()` 取得规则。若 `fix := rules.KlineTimeFix(category)` 非 nil，将相邻三根标准协议时间传给 `fix(prev, current, next)`，用返回值更新中间一根时间。已有 11:30 或上下文不足时保留 13:00。
-- 将 `bars := ks.Merge241(n)` 改为 `bars, err := ks.Merge241(n)`，检查错误后再使用结果。周期为正时，空记录、同一天内重复的分钟、标准 241 个时刻以外的分钟都会返回错误和空结果（`nil`）。例如原生 K 线的 13:00 无法直接归入 11:30 或 13:01，请先核实来源。正常输入的补齐与合并规则不变。
+- 将 `bars := ks.Merge241(n)` 改为 `bars, err := ks.Merge241(n)`，检查错误后再使用结果。周期为正时，空记录、同一天内重复的分钟、标准 241 个时刻以外的分钟都会返回错误和空结果（`nil`）。例如原生 K 线的 13:00 无法直接归入 11:30 或 13:01，请先核实来源。
 - `metadata.Gbbq.GetEquity` 和 `GetXRXDMap` 统一按北京时间确定交易日。用 UTC 等时区表示同一事件不再改变股本生效日和除权日期键，原始事件时间和复权公式保持不变。
 
 ## 公开接口契约收敛
@@ -111,9 +136,11 @@ go.mod 将 github.com/injoyai/logs 标为 indirect：上游 ios 仍依赖它，�
 
 `update.Store`、`update.Tracker`、`update.NewWithStore` 和 `pull.Config.Tracker` 已删除，不提供兼容包装。lib/update 只保留定时工具，StartTimer 仍立即执行一次再启动调度；第三个参数改为 func() error，不再提供 Updater 接口。
 
-行情调用方只配置 `pull.Config.Store`。`storage.BarStore` 直接定义 `LoadUpdate(key) (unix int64, has bool, err error)` 和 `SaveUpdate(key, unix) error`，已有行情后端无需改方法签名。pull 按市场计算更新边界，读取完成时间并比较 `has && unix >= cutoff.Unix()`，市场任务全部成功后保存当前 Unix 秒。读写错误继续返回，失败不会被视为完成。
+行情调用方只配置 `pull.Config.Store`。`storage.BarStore` 直接定义 `LoadUpdate(key) (unix int64, has bool, err error)` 和 `SaveUpdate(key, unix) error`，已有行情后端无需改方法签名。pull 按市场计算更新边界，读取完成时间并比较 `has && unix >= cutoff.Unix()`。市场任务全部成功后保存本轮开始时选定的窗口边界 `cutoff.Unix()`。读写错误继续返回，失败不会被视为完成。
 
-原来为其他业务使用 Tracker 的调用方，应在应用自己的存储中管理标记和业务边界。sqlite 的标记组件已收为 PullStore 内部实现。SQLite 的 `updated.db`、`update` 表和 Key/Time 列、pull 的任务键均保持不变；原先单独通过 Tracker 保存到其他数据库的标记不会自动迁入行情 Store，首次调用可能重新执行增量检查。
+任务键按当前市场计算，排除其他市场的代码、调度和定义。原多市场任务或含其他市场调度的任务，升级后首次调用可能多执行一次增量检查。旧标记保留，行情数据和年度覆盖无需迁移。
+
+原来为其他业务使用 Tracker 的调用方，应在应用自己的存储中管理标记和业务边界。sqlite 的标记组件已收为 PullStore 内部实现。SQLite 的 `updated.db`、`update` 表和 Key/Time 列保持不变。原先单独通过 Tracker 保存到其他数据库的标记不会自动迁入行情 Store，首次调用可能重新执行增量检查。
 
 ## 扩展能力目录
 
@@ -156,7 +183,9 @@ pull 保持 github.com/injoyai/tdx/v2/extend/pull，按协议注册表直接提�
 | update.NewSQLStore / update.Record | 行情通过 BarStore 读写完成标记；SQLite 标记实现为 PullStore 内部细节 |
 | 独立数据库模块 | 主模块 storage/sqlite，其他后端由应用实现接口 |
 
-pull.New 不联网、不启动定时任务。显式调用 FetchCodes、FetchGbbq、FetchWorkdays 获取元数据，或 UpdateContext 同步行情。元数据获取仅需 Pool，成功返回经过完整性校验的快照，失败返回零值；应用决定是否持久化及何时发布。使用 SQLite 时显式调用 ReplaceCodes、ReplaceGbbq、SaveWorkdays，数据与刷新时间仍在单次事务中提交。
+`pull.New` 不启动定时任务。仅配置 `Pool` 获取元数据时，构造服务不联网。配置 `Store` 后，解析 `hk.00823` 等[指定代码](../extend/pull/README.md#代码自动路由)可能通过 `ExPool` 查询品种表，可用 `pull.NewContext` 限制查询时间。
+
+显式调用 FetchCodes、FetchGbbq、FetchWorkdays 获取元数据，或 UpdateContext 同步行情。元数据获取成功返回经过完整性校验的快照，失败返回零值。应用决定是否持久化及何时发布。使用 SQLite 时显式调用 ReplaceCodes、ReplaceGbbq、SaveWorkdays，数据与刷新时间仍在单次事务中提交。
 
 共享业务模型位于 model。代码记录不再包含数据库 ID、InDate、EditDate，HTTP 代码 JSON 同步移除这些字段；日线不再含 FloatStock、TotalStock、Turnover。保留原始行情的源时间和量价口径，SQLite 旧额外列不会自动删除。新合并后端 sqlite.New(dir) 在 metadata.db 保存元数据；旧独立元数据库和不带覆盖信息的 workday 表不会自动搬迁／推断覆盖范围。
 
@@ -180,7 +209,9 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 
 `Quote`、`KlineResp`、`MinuteResp`、`TradeResp` 移除 `VolumeUnit`，`VolumeUnknown` 和 `protocol.VolumeUnit` 枚举也移除。统一成交量及五档买卖量使用股票股数、期货合约张数；HTTP、分页结果和停止回调使用相同口径。调用方删除原先依据单位再乘 100 的代码，避免重复转换。原始 `Standard/Extended/RangeExtended` 与 `StandardResponse()` 保留各自的协议单位；指标或本地文件编码使用 `KlineResp.Klines()`，由它将统一股数转为整数手。
 
-`protocol.KlineInfo.VolumeUnit` 改为换算倍率 `VolumeScale`。报价以及原始槽位提供成交量的分时和分笔使用 `InstrumentRules` 下对应的 `Quote`、`TimeShare`、`Trade` 规则。标准指数日、周、月、季、年线的解码量乘 100，与统一报价口径一致。标准指数分时和分笔的调用方改读 `Amount`，其中分时原始量乘 10,000、分笔原始量乘 100，单位元，两者的 `Volume` 均为 0。旧版 SDK 已入库的记录需在受影响范围内重新获取。国内其他尚未校准的品种或接口默认 100，期货用 1。
+`protocol.KlineInfo.VolumeUnit` 改为换算倍率 `VolumeScale`。报价以及原始槽位提供成交量的分时和分笔使用 `InstrumentRules` 下对应的 `Quote`、`TimeShare`、`Trade` 规则。标准指数日、周、月、季、年线的解码量乘 100，与统一报价口径一致。标准指数分时和分笔的调用方改读 `Amount`，其中分时原始量乘 10,000、分笔原始量乘 100，单位元，两者的 `Volume` 均为 0。旧版 SDK 已入库的记录需在受影响范围内重新获取。期货倍率为 1。
+
+沪深北未匹配品种规则的代码不再默认将成交量乘 100。解析和代码名录保持不变，缺少成交量倍率的报价、K 线、分时及分笔查询会返回错误。批量报价只要包含一项此类代码，整批失败。调用方按所需接口检查 `Fields.Volume` 和 `VolumeScale`，避免仅凭 `SecurityOther` 排除已声明倍率的市场。升级不会改写已存数据，旧记录的实际单位需按品种和接口核实。
 
 配置和存储字段中的市场键类型改为 `protocol.MarketID`。`MarketID.Info()` 读取市场资料及其全部协议路由。单个编号的协议及代码表配置从 `Exchange.Route()` 读取。量价规则从 `Instrument.Rules()` 读取，按周期和报文布局调用 `rules.Kline(category, mode)`。港股股票、基金、指数共用 `hk` 市场定义，各自的拉取和存储键仍对应 31、49、27。
 
@@ -215,7 +246,7 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 
 沪深可转债日线改用类型 4。SDK 和 HTTP 的日线 `Category` 从 9 改为 4，`Standard.Volume` 与 `StandardResponse()` 中的成交量从千张数改为手数，每手 10 张。统一结果 `List` 和 pull 仍使用张数，调用方不要再次乘倍率。直接解码存档报文时，按实际类型调用 `StandardKlineBusinessVolume`，旧类型 9 仍按千张换算。旧库的成交量已经是张数，缺失的余量只能通过重新拉取对应日期恢复。
 
-可转债的日线、分钟线和报价/分时/分笔按 ×10 归一为张，周月季年线仍按 ×1000 换算。分时和分笔分别按各自编码校准价格。其他国内默认品种尚未逐接口校准。港股指数 K 线返回指数点位和 `Volume=0`，报文金额 ×1,000,000 转为原币种 `Amount`。港股指数报价、分时和分笔的成交数量接口返回错误。港股个股 K 线仅有百股精度。完整边界见 [数据契约](unified-client.md#数据契约)。以下历史迁移条目的量单位说明以本节为准。
+可转债的日线、分钟线和报价/分时/分笔按 ×10 归一为张，周月季年线仍按 ×1000 换算。分时和分笔分别按各自编码校准价格。港股指数 K 线返回指数点位和 `Volume=0`，报文金额 ×1,000,000 转为原币种 `Amount`。港股指数报价、分时和分笔的成交数量接口返回错误。港股个股 K 线仅有百股精度。完整边界见 [数据契约](unified-client.md#数据契约)。以下历史迁移条目的量单位说明以本节为准。
 
 美股日线从周期 9 改为 4：相同 AAPL 日期，旧周期单根返回 1,172,584，多根末条返回 395,396；周期 4 单根、多根均为 39,539,690 股，与独立报价一致。此类旧数据不能整体乘倍数修正，应保留旧库后重新拉取或逐条核对。
 
@@ -328,13 +359,13 @@ _ = vwap
 
 `GetKlineRange(code,startDate,endDate)` 固定查询一分钟线，日期使用 YYYYMMDD，包含两端日期。扩展保留原区间协议的固定请求周期 7（与普通扩展一分钟查询的周期映射不同），持仓和结算价等字段在 `RangeExtended`，金额未确认时保持未知，成交量转换为股/张，无法确认单位时报错；标准通过分页筛选日期区间，超出可读取分页范围时报错。未接入的协议市场仍须使用 `SendFrame`。
 
-`GetKlineMinuteUntil(code, stop)` 默认返回原生分钟，所有内置市场的中间件初始为空。需要拆竞价时先调用 `protocol.MarketSH.Use(protocol.SplitAuction)` 并检查错误，深圳、北京分别注册。参见[运行时配置](unified-client.md#分钟中间件)。如需始终跳过分钟中间件，使用 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。单页、全量和区间查询行为不变。
+`GetKlineMinuteUntil(code, stop)` 默认返回原生分钟，所有内置市场的分钟中间件初始为空。需要拆竞价时先调用 `protocol.MarketSH.Use(protocol.SplitAuction)` 并检查错误，深圳、北京分别注册。参见[运行时配置](unified-client.md#分钟中间件)。如需始终跳过分钟中间件，使用 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。单页、全量和区间查询行为不变。
 
 `Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北股票和沪深 ETF/LOF 遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
 
 `GetKlineAll` 和 `GetKlineUntil` 的返回列表严格按时间升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
 
-代码查询在 `Client` 与 `MarketClient` 上使用相同签名：`GetCount(exchange) (int, error)`、`GetCode(exchange, start uint32, count uint16) (*CodeResp, error)`、`GetCodeAll(exchange) (*CodeResp, error)`。原标准 `GetCode(exchange, start)` 需增加 `count`（旧分页大小为 1000）；`code.Code` 改为 `code.Instrument.Code`，小数位等特有元数据从 `code.Standard` 读取。分页 `count` 为 1..1000；扩展协议需扫描全局列表再按市场过滤，偏移按过滤后的列表计算。北交所数量和分页使用报表与预置指数合并后的完整列表。
+代码查询在 `Client` 与 `MarketClient` 上使用相同签名：`GetCount(exchange) (int, error)`、`GetCode(exchange, start uint32, count uint16) (*CodeResp, error)`、`GetCodeAll(exchange) (*CodeResp, error)`。原标准 `GetCode(exchange, start)` 需增加 `count`（旧分页大小为 1000）；`code.Code` 改为 `code.Instrument.Code`，小数位等特有元数据从 `code.Standard` 读取。分页 `count` 为 1..1000；扩展协议需扫描全局列表再按市场过滤，偏移按过滤后的列表计算。北交所数量和分页包含指数名录补充的记录。
 
 `GetMarkets()` 在标准连接上返回内置沪深北，在扩展连接上返回服务器市场表；`NewClient().GetMarkets()` 合并两者，并在扩展发现失败时返回错误。服务器列出的市场不一定已接入统一行情查询。需要旧扩展全局总数或全局分页时，使用既有 `SendFrame(protocol.MEx.FrameCount())` / `SendFrame(protocol.MEx.FrameInstrument(start, count))`，不能用任意单市场查询替代。历史 HTTP `/ex/count`、`/ex/instruments` 继续通过协议层保持原全局语义。pull 的全局品种快照入口改名 `Service.GetInstruments()`，本轮缓存范围保持不变。
 
@@ -369,11 +400,13 @@ HTTP 查询直接返回统一函数的结果，包含证券标识和单位；不
 
 `protocol.Klines` 成为唯一指标实现。VWAP 按每个成交量单位代表 100 个最小单位换算，成交额为元。股票从 `pull` 取得股数后须先转为整数手。转债数量不能整除 100 时，可直接用统一结果的总成交额除以总张数。标准指数日内成交量不可用，日线量额之比也不能表示指数点位。
 
-ATR 使用最近 n 个真实波幅，RSI 在纯上涨窗口返回 100、平盘窗口返回 0。RSI/ATR 为已有的简单滚动窗口口径，不改为其他平滑算法。
+ATR 使用最近 n 个真实波幅，RSI 使用最近 n 次涨跌，纯上涨窗口返回 100，平盘、周期无效或不足 n+1 根时返回 0。RSI/ATR 为已有的简单滚动窗口口径，不改为其他平滑算法。
 
 第三方爬虫使用 `spider.Factor/Factors`，它们是数据源返回的比例模型，不等同于通达信仿射复权模型。
 
 ## 请求等待与超时
+
+两种连接均在解码前校验响应命令。`GetGbbq` 拒绝与请求证券不符的响应和混入其他证券的明细。扩展报价、分时和 K 线遇到非有限浮点价格或成交额时返回错误，整数持仓仍按原始位读取。
 
 `SendFrame` 先注册回调再发送，避免快速响应早于等待注册而被丢弃；回调注册与响应处理互斥，超时或写入失败会清理回调与请求缓存，迟到响应会被忽略。标准行情默认请求超时仍为 2 秒，扩展行情仍为 10 秒，覆盖排队、发送和等待响应全过程。发送中途超时或短写会关闭当次连接，避免残缺帧污染后续请求；仅排队或等待响应超时则保留连接。
 
@@ -435,7 +468,9 @@ HTTP 元数据客户端只提供 New 和 FetchCodes/FetchGbbq，不持有后台�
 
 成交查询使用 `GetTrade` / `GetTradeAll` 和 `GetHistoryTrade` / `GetHistoryTradeDay`，支持边界见 [统一 Client](unified-client.md)。
 
-北交所代码通过通达信 `zhb.zip` 中的 `tdxbjmore.cfg` 获取，SDK 在报表末尾补入缺少的北证50和北证专精特新指数。升级后刷新北交所代码快照即可取得合并结果。需要带 `bj` 前缀的代码时，对 `CodeResp.List` 中的记录调用 `item.Instrument.CodeKey()`。报表可能包含已分配但尚未上市的代码。示例见 [GetCodeAll](../examples/GetCodeAll/main.go)，使用 `-exchange 2 -all`。
+北交所以通达信 `zhb.zip` 中的 `tdxbjmore.cfg` 为主表。由于报表未完整收录指数，[北交所指数名录中间件](unified-client.md#北交所指数名录)默认补入北证50（`bj.899050`）和北证专精特新（`bj.899601`）。报表同码记录优先。`GetIndexCodeAll` 现在按沪、深、北顺序筛选，读取北交所报表失败时返回错误。已有快照需重新获取才会反映名录变化。
+
+需要带 `bj` 前缀的代码时，对 `CodeResp.List` 中的记录调用 `item.Instrument.CodeKey()`。报表可能包含已分配但尚未上市的代码。示例见 [GetCodeAll](../examples/GetCodeAll/main.go)，使用 `-exchange 2 -all`。
 
 ## K 线拉取服务
 
@@ -492,7 +527,7 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 
 ## 数据库支持
 
-storage 仅定义行情 BarStore；SQLite 实现在主模块 storage/sqlite。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
+`storage` 定义行情存储接口和可选的条件写入接口，SQLite 实现在主模块 `extend/storage/sqlite`。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
 
 已移除 `pull.Config.TradeFallback` 和 `Service.TradeFallbackEnabled()`。删除原配置项，在需要补线的市场或品种上调用 `Use(protocol.TradeFallback)`。用 `rules.MinuteMiddlewares.Has(protocol.TradeFallback)` 判断当前证券是否启用补线。注册在进程内共享，内置市场默认不补线。任务去重标记的计算方式已变化，升级后同一窗口可能再执行一次增量更新。历史覆盖字段 `MinuteCoverage.TradeFallback` 保留，无需迁移。
 
@@ -500,7 +535,9 @@ storage 仅定义行情 BarStore；SQLite 实现在主模块 storage/sqlite。sq
 
 自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。[分钟存储契约](storage.md#行情契约)
 
-已实现 `MinuteRangeStore` 的后端同步期货分钟时也会收到 `ReplaceMinuteRange` 调用。请支持无覆盖标记的增量批次，以及只设置 `Coverage.From`、替换至年末的原生历史完成批次。快照冲突须返回 `storage.ErrMinuteRangeChanged`。仅实现 `BarStore` 的后端无需改动。
+美股分钟增量与期货一样从最后源日期的 00:00 回读。若更早日期已漏存凌晨分钟，需指定 `StartAt` 和 `EndAt` 回补对应日期。
+
+已实现 `MinuteRangeStore` 的后端现在对所有内置市场的普通分钟同步都会收到 `ReplaceMinuteRange` 调用。请支持无覆盖标记的增量批次，以及只设置 `Coverage.From`、替换至年末的原生历史完成批次。快照冲突须返回 `storage.ErrMinuteRangeChanged`。仅实现 `BarStore` 的后端无需改动。
 
 ## 存量数据库
 
@@ -687,6 +724,8 @@ Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换
 
 调用方将 import 改为 `github.com/injoyai/tdx/v2/extend/pull`，并更新构造函数和类型名。分笔请求、交易日遍历、错误传播、取消检查、CSV 路径、各周期合成及量额口径保持不变；CSV 编码仍由 `extend/export` 负责。该下载器直接使用调用方提供的连接池和交易日历，代码表仅用于导出名称，不引入 K 线 Service 的数据库和更新标记初始化。
 
+重导已有年度 CSV 时，交易日历还要提供 `Status(time.Time) (bool, bool)`，第二个返回值表示来源是否覆盖该日。`metadata.Workday` 已实现。仅有 `RangeYear` 的自定义日历仍可首次导出。覆盖不足或没有可替换的数据时返回错误并保留旧文件。详见[历史分笔下载](../extend/pull/README.md#历史分笔下载与-csv-导出)。
+
 ### pull 直接接入连接池与存储
 
 Config.Pool／ExPool 提供来源连接，Store 提供行情持久化。元数据获取仅需 Pool，不需要存储或行情市场注册。CodesStore、GbbqStore、WorkdayStore 接口及同名配置字段已删除；SQLite 的具体元数据读写方法保留，由应用显式调用。
@@ -699,14 +738,16 @@ Client 原方法集保留；tdx.WithContext(ctx, client) 建立共享连接的�
 
 自定义行情市场需补充 Schedule() pull.Schedule 或 Config.Schedules 对应条目；内置市场的默认更新时点见 [pull 收盘后更新](../extend/pull/README.md#收盘后更新)。Schedule.Delay=0 表示不延迟。显式调度变化参与任务去重；原标记保留，不删除历史数据。空发现不写完成标记。自动证券池变化后，可更新 UniverseVersion 并重新构造服务以触发同窗口补拉。
 
-pull 默认不创建终端进度条；需要展示时配置 OnProgress（见 examples/pull）。回调串行执行且 Completed 包含最终失败项，应及时返回且不能同步重入 Update。Retry 是每阶段最大尝试次数；仅瞬时错误重试，RetryDelay 默认五秒、倍增至最多三十秒。自定义可重试错误实现 Temporary() bool 并返回 true。
+pull 默认不创建终端进度条；需要展示时配置 OnProgress（见 examples/pull）。回调串行执行且 Completed 包含最终失败项，应及时返回且不能同步重入 Update。Retry 是每阶段最大尝试次数，适用于瞬时错误、日线与分钟快照冲突和分钟中间件版本变化。RetryDelay 默认五秒、倍增至最多三十秒。自定义可重试错误实现 Temporary() bool 并返回 true。
 
 
 ## 更新选项、阶段事件与公开验收
 
 `Update(true)` 仍仅表示允许提前执行。新增 `UpdateWithOptions(ctx, pull.UpdateOptions{Recheck: true})`，在收盘允许窗口内忽略完成标记，再次执行原增量检查；提前复查同时设置 `AllowEarly: true`。不会重扫已覆盖历史或清空分钟空扫描缓存。复查失败不删除旧成功标记，再试继续使用 Recheck。
 
-`OnProgress` 和 `Progress` 保留原逐证券通知契约。新增 `Config.OnEvent` 接收阶段／市场终态，状态为 skipped、no_data、success、failed。第三方 Unit 可选实现 ResultUnit，提供最后一次尝试的记录数及最新源时间；旧 Unit 仍可运行，但 Result.Known=false，不得把未知计数显示成确定的零。Config 应使用带字段名的结构字面量。详见[公开契约](public-contracts.md)。
+`OnProgress` 和 `Progress` 保留原逐证券通知契约。新增 `Config.OnEvent` 接收阶段／市场终态，状态为 skipped、no_data、success、failed。第三方任务可实现 `ResultUnit`，提供最后一次尝试的记录数及最新源时间。仅实现 `Unit` 的任务无需修改，事件中 `Result.Known=false` 表示计数未知。Config 应使用带字段名的结构字面量。详见[公开契约](public-contracts.md)。
+
+以前未配置 `OnEvent` 时，更新会调用普通拉取方法。现在只要任务实现了 `ResultUnit`，更新就会调用结果方法。若自定义包装器嵌入了 `ResultUnit` 实现，原先只覆写了 `FetchDay` 或 `FetchMinute`，请同步覆写对应的 `FetchDayResult` 或 `FetchMinuteResult`，否则更新时会绕过包装器的自定义逻辑。
 
 其他存储后端导入 `extend/storage/storagetest`，以独立空测试数据集运行基础契约；设置 Fixture.Fail 可验证实际事务失败回滚，无故障钩子时三个事务用例显示 SKIP。[接入说明](../extend/storage/storagetest/README.md)。BarStore 及 Unit 原方法集不变。
 

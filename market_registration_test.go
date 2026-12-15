@@ -141,6 +141,39 @@ func TestApplicationMarketRegistration(t *testing.T) {
 		}
 	}
 
+	t.Run("reject old definition binding", func(t *testing.T) {
+		// v2.0.2-beta.4 对上面 testex 定义生成的绑定，包含已废弃的裸代码配置。
+		const oldToken int64 = -6394377140607064126
+		key := "pull:definition:" + testCash.String()
+		store, err := sqlite.NewPull(t.TempDir(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		if err := store.SaveUpdate(key, oldToken); err != nil {
+			t.Fatal(err)
+		}
+		code := model.Code{Market: testCash, Code: "Aa12"}
+		const date = "2026-01-05"
+		if err := store.SaveDay(code, date, []*model.KlineDay{{Time: date, Close: 42}}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := pull.New(&pull.Config{Store: store, Codes: []string{code.Key()}, Day: true, StartAt: "20260101"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.Update(true); err == nil || !strings.Contains(err.Error(), "定义指纹") {
+			t.Fatalf("expected definition mismatch before fetching, got %v", err)
+		}
+		if token, ok, err := store.LoadUpdate(key); err != nil || !ok || token != oldToken {
+			t.Fatal("old binding changed", token, ok, err)
+		}
+		if rows, err := store.QueryDay(code, "", ""); err != nil || len(rows) != 1 || rows[0].Time != date || rows[0].Close != 42 {
+			t.Fatal("old data changed", rows, err)
+		}
+	})
+
 	source := newMarketFixture(t)
 	for _, tc := range []struct {
 		input string

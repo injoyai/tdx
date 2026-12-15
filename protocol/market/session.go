@@ -42,17 +42,18 @@ func (s TradingSession) MinuteOfDay(index int) (int, error) {
 	if index < 0 {
 		return 0, fmt.Errorf("分钟序号 %d 不能为负", index)
 	}
-	morning := s.LunchStart - s.Open
-	var value int
-	if s.HasLunchBreak() && index >= morning {
-		value = s.LunchEnd + index - morning + 1
-	} else {
-		value = s.Open + index + 1
+	base := s.Open
+	if s.HasLunchBreak() && index >= s.LunchStart-s.Open {
+		base += s.LunchEnd - s.LunchStart
 	}
-	if value >= 24*60 {
+	last := 24*60 - 1
+	if s.AuctionMinute() {
+		last = domesticClose
+	}
+	if index >= last-base {
 		return 0, fmt.Errorf("分钟序号 %d 超出交易时段 %+v", index, s)
 	}
-	return value, nil
+	return base + index + 1, nil
 }
 
 // HourMinute formats the index-th bar clock as HH:MM.

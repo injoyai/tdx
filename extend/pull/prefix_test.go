@@ -55,6 +55,7 @@ func TestMarketPrefixForms(t *testing.T) {
 		{[]string{"csi.932000CN"}, protocol.MarketCSI, "932000CN"},
 		{[]string{"wi.A_IXIC", "global/index.a_ixic"}, protocol.MarketInternationalIndex, "A_IXIC"},
 		{[]string{"test.one", "TEST.one"}, "test", "one"},
+		{[]string{"test.Brk.B", "TEST.Brk.B"}, "test", "Brk.B"},
 	} {
 		for _, input := range tt.inputs {
 			t.Run(input, func(t *testing.T) {
@@ -98,7 +99,7 @@ func TestParseCodeRejectsInvalidMarketForms(t *testing.T) {
 		"HK00700", "hk00700", "600000", "600000.sh", "600000.1", "上海600000", "hkHSI", "HSI", "00700.31", "Aa12.TESTEX",
 		"sh/index.600000", "sh/stock.000001", "sz/block.880001", "bj/fund.920001", "sh/other.019001",
 		"ANT", "SHOP", "BRK.B", "usANT", "usBRK.B", "us/stockAAPL",
-		"cffIF2609", "cff/IF2609", "CSI000300", "WIA_IXIC", "hk/indexHSI", "TESTone", "test/one",
+		"cffIF2609", "cff/IF2609", "CSI000300", "WIA_IXIC", "hk/indexHSI", "TESTone", "test/one", "test.", "hi.HSI",
 	} {
 		if code, err := ParseCode(input); err == nil {
 			t.Errorf("ParseCode(%q) accepted %+v", input, code)
@@ -162,11 +163,11 @@ func TestMarketRegistryIsCaseInsensitive(t *testing.T) {
 }
 
 func TestRegisterRejectsReservedMarketAlias(t *testing.T) {
-	for _, name := range []string{"hk", "US", "ShF"} {
+	for _, name := range []string{"hk", "US", "ShF", "hi", "HI", "unknown", "us.BRK", "custom/hi", "custom//stock", "9market", "bad name"} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				if recover() == nil {
-					t.Fatal("自定义市场占用了内置简称")
+					t.Fatalf("允许注册无效或保留的市场名 %q", name)
 				}
 			}()
 			Register(&mockUnit{name: name})

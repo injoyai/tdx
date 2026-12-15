@@ -27,7 +27,10 @@ func (products productRules) domesticRules(i Instrument, exchange Exchange) (Ins
 	}
 	rules, ok := products.lookup(i)
 	if !ok {
+		// 保留标准报文布局和数量字段。没有匹配的品种规则时，不能假定数量单位为百股。
 		rules = StandardRules()
+		rules.Day.VolumeScale, rules.Minute.VolumeScale, rules.LongVolumeScale = 0, 0, 0
+		rules.setTickVolume(0)
 	}
 	rules.fixLunch = true
 	return rules, nil

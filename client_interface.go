@@ -45,9 +45,11 @@ type Client interface {
 	// GetCode 按指定市场内的偏移分页；start 从 0 开始，count 为 1..1000。
 	// 扩展市场先扫描全局品种列表，再过滤和分页；沪深 start 不得超过 65535。
 	GetCode(exchange protocol.Exchange, start uint32, count uint16) (*CodeResp, error)
-	// GetCodeAll 获取指定市场的品种列表；扩展市场按 GetInstruments 的返回范围过滤，北交所报表补入缺少的预置指数。
+	// GetCodeAll 获取指定市场的品种列表。扩展市场按 GetInstruments 过滤。
+	// 北交所在有效通达信报表后追加 bj/index 中间件补充的缺失指数，空报表返回错误。
 	GetCodeAll(exchange protocol.Exchange) (*CodeResp, error)
-	// GetInstruments 重新扫描扩展服务器的全局品种表并刷新品种路由索引。
+	// GetInstruments 重新扫描扩展服务器的全局品种表，不自动更新港股归属表。
+	// 批量导入港股归属需显式调用 protocol.MarketHK.Use(protocol.WithInstruments(items))。
 	// 报告总数高于实读数时，SDK 复查尾部后可返回实读列表并记录告警；其他缺页报错。
 	// 标准连接返回不支持错误。
 	GetInstruments() ([]protocol.ExInstrument, error)
@@ -61,7 +63,7 @@ type Client interface {
 	GetETFCodeAll() ([]string, error)
 	// GetFinanceInfo 获取标准证券财务信息，不支持可转债。字段单位见 protocol.FinanceInfo。
 	GetFinanceInfo(code string) (*protocol.FinanceInfo, error)
-	// GetGbbq 获取标准证券的股本、除权除息记录。
+	// GetGbbq 获取标准证券的股本、除权除息记录，响应品种与请求不符时返回错误。
 	GetGbbq(code string) (*protocol.GbbqResp, error)
 	// GetGbbqAll 逐只查询标准股票的股本、除权除息记录，以带前缀代码为键。
 	GetGbbqAll() (map[string][]*protocol.Gbbq, error)
@@ -71,13 +73,13 @@ type Client interface {
 	// 查询前检查该日期日线，无对应日线时返回空列表，检查失败则返回错误。
 	GetHistoryTrade(date, code string, start, count uint16) (*TradeResp, error)
 	// GetHistoryTradeBefore 从最早可用月线所在月份起，按日历读取到 before 的整日分笔。
-	// calendar 必须匹配证券市场且非 nil；结束边界沿用日历的 Range 语义。
+	// calendar 必须匹配证券市场且非 nil。标准行情按固定东八区取交易日，结束边界沿用日历的 Range 语义。
 	GetHistoryTradeBefore(code string, calendar TradingCalendar, before time.Time) (*TradeResp, error)
 	// GetHistoryTradeDay 分页读取指定日期全部可用分笔；无对应日线时返回空列表。
 	GetHistoryTradeDay(date, code string) (*TradeResp, error)
 	// GetHistoryTradeFull 按指定市场日历读取截至当前时间的可用历史分笔。
 	GetHistoryTradeFull(code string, calendar TradingCalendar) (*TradeResp, error)
-	// GetIndexCodeAll 获取沪深指数代码及北交所预置指数 bj.899050、bj.899601，返回值带市场前缀。
+	// GetIndexCodeAll 从沪深北证券列表中筛选指数，返回值带市场前缀。
 	GetIndexCodeAll() ([]string, error)
 	// GetKline15Minute 获取十五分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline15Minute(code string, start, count uint16) (*KlineResp, error)
@@ -141,7 +143,7 @@ type Client interface {
 	// GetKlineUntil 由近到远分页，页内按时间从新到旧调用非 nil 的 stop，直到首次命中。
 	// 自动分页在标准连接使用 uint16 偏移，扩展连接使用 uint32。超限返回错误。
 	// 同一时间仅检查偏移较小的页内最后一根。结果从命中记录开始，按时间严格升序。
-	// 回调使用报文时间和页内 Standard.Last。最终结果按已读记录衔接前收。
+	// 回调使用报文时间和页内 Standard.Last。合页时仅在返回结果中衔接前收，回调保留的页内昨收不变。
 	// 沪深北日内合页结果中，前后相邻记录能确认午休错标时，将 13:00 修正为 11:30。
 	GetKlineUntil(category uint8, code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineWeek 获取周 K 线的一页数据，分页参数同 GetKline。

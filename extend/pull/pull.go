@@ -45,10 +45,12 @@ type Service struct {
 	discovery   *instrumentDiscovery
 }
 
-// New 构建拉取服务。配置通过代码参数传入（本库作为第三方引用，不写配置文件）。
+// New 用传入的配置构建拉取服务，不写配置文件，也不启动定时任务。
+// 配置 Store 后，若解析 Codes 需要品种快照且未提供已加载的快照，
+// 构造时可能通过 ExPool 查询品种表。
 func New(cfg *Config) (*Service, error) { return NewContext(context.Background(), cfg) }
 
-// NewContext constructs the service and bounds any required Hong Kong snapshot fetch.
+// NewContext 与 New 相同，可通过 ctx 限制构造时查询品种表的时间。
 func NewContext(ctx context.Context, cfg *Config) (*Service, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("pull: nil context")
@@ -97,10 +99,8 @@ func NewContext(ctx context.Context, cfg *Config) (*Service, error) {
 	snapshot.Codes = append([]string(nil), cfg.Codes...)
 	snapshot.Schedules = make(map[protocol.MarketID]Schedule, len(cfg.Schedules))
 	for market, schedule := range cfg.Schedules {
-		if _, builtin := market.Exchange(); !builtin {
-			if u, ok := Get(market.String()); !ok || u.Name() != market.String() {
-				return nil, fmt.Errorf("pull: 未定义的调度市场 %q", market)
-			}
+		if u, ok := Get(market.String()); !ok || u.Name() != market.String() {
+			return nil, fmt.Errorf("pull: 未定义的调度市场 %q", market)
 		}
 		if _, err := schedule.boundary(time.Now()); err != nil {
 			return nil, fmt.Errorf("pull: 市场 %s 调度: %w", market, err)
@@ -491,43 +491,42 @@ func (s *Service) bindDefinition(key string, token int64) (bool, error) {
 	return err == nil, err
 }
 
-// updateKey 将去重标记限定到实际配置；代码和市场顺序不影响任务身份。
+// updateKey 只计入当前市场的任务配置，其他市场的增删或变更不影响完成标记。
 func (s *Service) updateKey(prefix string) string {
 	var codes, units []string
 	identities := map[string]string{}
 	minuteRules := map[string]string{}
-	for market, override := range s.overrides {
-		for _, code := range override {
-			codes = append(codes, market.String()+"."+code.Code)
-		}
-	}
-	for _, unit := range s.units {
-		units = append(units, unit.Name())
-		if s.minute && (prefix == "pull" || prefix == "pull:"+unit.Name()) {
-			if identity := protocol.MarketID(unit.Name()).MinuteIdentity(); identity != "" {
-				minuteRules[unit.Name()] = identity
-			}
-		}
-		if identified, ok := unit.(interface{ Identity() string }); ok {
-			if identity := identified.Identity(); identity != "" {
-				identities[unit.Name()] = identity
-			}
-		}
-	}
-	sort.Strings(codes)
-	sort.Strings(units)
-	schedules := make(map[protocol.MarketID]Schedule, len(s.cfg.Schedules))
-	for market, schedule := range s.cfg.Schedules {
-		schedules[market] = schedule
-	}
+	schedules := map[protocol.MarketID]Schedule{}
 	for _, u := range s.units {
-		id := protocol.MarketID(u.Name())
-		if _, known := id.Info(); !known || id.Identity() != "" {
+		name := u.Name()
+		if prefix != "pull" && prefix != "pull:"+name {
+			continue
+		}
+		id := protocol.MarketID(name)
+		units = append(units, name)
+		for _, code := range s.overrides[id] {
+			codes = append(codes, name+"."+code.Code)
+		}
+		if s.minute {
+			if identity := id.MinuteIdentity(); identity != "" {
+				minuteRules[name] = identity
+			}
+		}
+		if identified, ok := u.(interface{ Identity() string }); ok {
+			if identity := identified.Identity(); identity != "" {
+				identities[name] = identity
+			}
+		}
+		if schedule, ok := s.cfg.Schedules[id]; ok {
+			schedules[id] = schedule
+		} else if _, known := id.Info(); !known || identities[name] != "" {
 			if schedule, err := s.schedule(u); err == nil {
 				schedules[id] = schedule
 			}
 		}
 	}
+	sort.Strings(codes)
+	sort.Strings(units)
 	// 配置仅含 JSON 支持的标量、切片和 map。
 	data, _ := json.Marshal(struct {
 		Dir, StartAt    string
@@ -593,7 +592,7 @@ func (s *Service) updateUnit(u Unit) error {
 						return err
 					}
 					attempts++
-					if unit, ok := u.(ResultUnit); ok && s.cfg.OnEvent != nil {
+					if unit, ok := u.(ResultUnit); ok {
 						if stage == StageDay {
 							result, err = unit.FetchDayResult(s, code)
 						} else {
@@ -608,8 +607,9 @@ func (s *Service) updateUnit(u Unit) error {
 					if err == nil {
 						return nil
 					}
-					minuteConflict := stage == StageMinute && errors.Is(err, storage.ErrMinuteRangeChanged)
-					if (!minuteConflict && !retryable(err)) || attempt+1 == s.retry {
+					conflict := (stage == StageDay && errors.Is(err, storage.ErrDayTailChanged)) ||
+						(stage == StageMinute && (errors.Is(err, storage.ErrMinuteRangeChanged) || errors.Is(err, errMinuteRulesChanged)))
+					if (!conflict && !retryable(err)) || attempt+1 == s.retry {
 						return err
 					}
 					if waitErr := s.retryWait(s.Context(), attempt); waitErr != nil {

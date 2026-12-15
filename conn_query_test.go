@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -58,7 +59,7 @@ func TestCodeListsAndReports(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name == protocol.FileTdxBjMore {
-			if _, err = w.Write([]byte("44|920001|2|BJ|1|\n")); err != nil {
+			if _, err = w.Write([]byte("44|920001|2|BJ|1|\n44|899601|2|Reported|1|\n")); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -99,7 +100,7 @@ func TestCodeListsAndReports(t *testing.T) {
 	}{
 		{"stocks", c.GetStockCodeAll, []string{"sh.600000", "sz.000001", "bj.920001"}},
 		{"etfs", c.GetETFCodeAll, []string{"sh.510300", "sz.159001"}},
-		{"indexes", c.GetIndexCodeAll, []string{"bj.899050", "bj.899601", "sh.000001", "sh.880001", "sz.399001"}},
+		{"indexes", c.GetIndexCodeAll, []string{"sh.000001", "sh.880001", "sz.399001", "bj.899601", "bj.899050"}},
 	} {
 		got, err := tc.get()
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
@@ -247,30 +248,195 @@ func TestClientUnifiedBjCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("BJ count=%d", all.Count)
-	if all.Count != 4 || len(all.List) != 4 {
+	wantCodes := []protocol.Code{
+		{Code: "920000", Name: "First"}, {Code: "920001", Name: "Second"},
+		{Code: "899050", Name: "北证50"}, {Code: "899601", Name: "北证专精特新"},
+	}
+	if all.Count != len(wantCodes) || len(all.List) != len(wantCodes) {
 		t.Fatal(all)
 	}
-	for j, want := range []protocol.Code{{Code: "899050", Name: "北证50"}, {Code: "899601", Name: "北证专精特新"}} {
-		item := all.List[j+2]
-		if item.Instrument.Exchange != protocol.ExchangeBJ || item.Instrument.Code != want.Code || item.Instrument.Kind() != protocol.SecurityIndex ||
+	for j, want := range wantCodes {
+		item := all.List[j]
+		kind := protocol.SecurityStock
+		if j >= 2 {
+			kind = protocol.SecurityIndex
+		}
+		if item.Instrument.Exchange != protocol.ExchangeBJ || item.Instrument.Code != want.Code || item.Instrument.Kind() != kind ||
 			item.Name != want.Name || item.Standard == nil || *item.Standard != want {
-			t.Fatalf("index %d: %+v", j, item)
+			t.Fatalf("code %d: %+v", j, item)
 		}
 	}
 	if n, err := c.GetCount(protocol.ExchangeBJ); err != nil || n != all.Count {
 		t.Fatal(n, err)
 	}
 	page, err := c.GetCode(protocol.ExchangeBJ, 1, 2)
-	if err != nil || page.Count != 2 || page.List[0].Instrument.Code != "920001" || page.List[0].Standard.Name != "Second" || page.List[1].Instrument.Code != "899050" {
+	if err != nil || page.Count != 2 || !reflect.DeepEqual(page.List, all.List[1:3]) {
+		t.Fatal(page, err)
+	}
+	page, err = c.GetCode(protocol.ExchangeBJ, 3, 2)
+	if err != nil || page.Count != 1 || !reflect.DeepEqual(page.List, all.List[3:]) {
 		t.Fatal(page, err)
 	}
 }
 
-func TestBjIndexReportPrecedence(t *testing.T) {
+func TestBjReportedIndex(t *testing.T) {
 	c := bjReportClient(t, "44|899601|2|Reported|1|\n44|920001|2|Stock|1|\n")
 	all, err := c.GetCodeAll(protocol.ExchangeBJ)
-	if err != nil || all.Count != 3 || all.List[0].Standard.Name != "Reported" || all.List[2].Instrument.Code != "899050" {
+	if err != nil || all.Count != 3 || len(all.List) != 3 ||
+		all.List[0].Instrument.Code != "899601" || all.List[0].Instrument.Kind() != protocol.SecurityIndex ||
+		all.List[0].Name != "Reported" || all.List[0].Standard == nil || all.List[0].Standard.Name != "Reported" ||
+		all.List[1].Instrument.Code != "920001" || all.List[2].Instrument.Code != "899050" {
 		t.Fatal(all, err)
+	}
+}
+
+func TestBjIndexCodeMiddleware(t *testing.T) {
+	const indexes = protocol.MarketID("bj/index")
+	defaults := protocol.ExchangeBJ.SupplementalCodes()
+	clear := protocol.WithCodes(nil)
+	t.Cleanup(func() {
+		if err := indexes.Use(clear); err != nil {
+			t.Error(err)
+		}
+		if err := indexes.Use(protocol.WithCodes(defaults)); err != nil {
+			t.Error(err)
+		}
+	})
+
+	entries := []protocol.CodeEntry{{Code: "899999", Name: "测试指数"}}
+	step := protocol.WithCodes(entries)
+	entries[0].Name = "已修改"
+	for _, m := range []protocol.MarketID{"bj", "bj/stock", "sh/index", "hk/index"} {
+		if err := m.Use(step); err == nil {
+			t.Fatalf("%s accepted index supplements", m)
+		}
+	}
+	if err := indexes.Use(step, protocol.SplitAuction); err == nil {
+		t.Fatal("accepted mixed middleware")
+	}
+	if err := indexes.Use(step); err != nil {
+		t.Fatal(err)
+	}
+	c := bjReportClient(t, "44|920001|2|Stock|1|\n")
+	all, err := c.GetCodeAll(protocol.ExchangeBJ)
+	if err != nil || all.Count != 4 || all.List[3].Instrument.Code != "899999" || all.List[3].Name != "测试指数" {
+		t.Fatal(all, err)
+	}
+	if err := indexes.Use(protocol.WithCodes(entries)); err != nil {
+		t.Fatal(err)
+	}
+	want := append(defaults, entries[0])
+	for _, bad := range []protocol.CodeEntry{
+		{Code: "920001", Name: "Stock"}, {Code: "bj.899050", Name: "Prefix"},
+		{Code: "89900X", Name: "Invalid"}, {Code: "899998", Name: "  "},
+	} {
+		if err := indexes.Use(protocol.WithCodes([]protocol.CodeEntry{{Code: "899999", Name: "不可发布"}, bad})); err == nil {
+			t.Fatalf("accepted invalid entry %+v", bad)
+		}
+		if got := protocol.ExchangeBJ.SupplementalCodes(); !reflect.DeepEqual(got, want) {
+			t.Fatal("partial or duplicate import", got)
+		}
+	}
+	t.Run("concurrent imports", func(t *testing.T) {
+		const n = 16
+		var wg sync.WaitGroup
+		for j := range n {
+			wg.Go(func() {
+				entry := protocol.CodeEntry{Code: strconv.Itoa(899900 + j), Name: "测试指数"}
+				if err := indexes.Use(protocol.WithCodes([]protocol.CodeEntry{entry})); err != nil {
+					t.Error(err)
+				}
+				snapshot := protocol.ExchangeBJ.SupplementalCodes()
+				snapshot[0].Name = "只改副本"
+			})
+		}
+		wg.Wait()
+		got := protocol.ExchangeBJ.SupplementalCodes()
+		if len(got) != len(want)+n || !reflect.DeepEqual(got[:len(want)], want) {
+			t.Fatal("lost imports or shared snapshot", got)
+		}
+	})
+	if err := indexes.Use(clear); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.GetCount(protocol.ExchangeBJ); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestBjRejectsEmptyReport(t *testing.T) {
+	for _, raw := range []string{"", " \r\n", "  # comment\r\n\r\n"} {
+		c := bjReportClient(t, raw)
+		if got, err := c.GetCodeAll(protocol.ExchangeBJ); err == nil || got != nil || !strings.Contains(err.Error(), protocol.FileTdxBjMore) {
+			t.Errorf("GetCodeAll(%q) = %+v, %v", raw, got, err)
+		}
+		if got, err := c.GetCode(protocol.ExchangeBJ, 0, 1); err == nil || got != nil {
+			t.Errorf("GetCode(%q) = %+v, %v", raw, got, err)
+		}
+		if n, err := c.GetCount(protocol.ExchangeBJ); err == nil || n != 0 {
+			t.Errorf("GetCount(%q) = %d, %v", raw, n, err)
+		}
+	}
+}
+
+func TestBjIndexQueryWithoutReport(t *testing.T) {
+	c := respondingTestClient(t, false, func(h, b []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeKline || b[0] != protocol.ExchangeBJ.Uint8() {
+			t.Error("unexpected index request", h, b)
+			return nil
+		}
+		return testStandardBar(true)
+	})
+	for _, code := range []string{"899050", "899601"} {
+		got, err := c.GetKlineDay("bj."+code, 0, 1)
+		if err != nil || got.Count != 1 || got.Instrument.Code != code || got.Instrument.Kind() != protocol.SecurityIndex {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestGbbqChecksResponseIdentity(t *testing.T) {
+	response := func(market byte, code string, count int) []byte {
+		data := make([]byte, 11+29*count)
+		data[0], data[2] = 1, market
+		copy(data[3:9], code)
+		binary.LittleEndian.PutUint16(data[9:], uint16(count))
+		for j := range count {
+			row := data[11+29*j:]
+			copy(row, data[2:9])
+			binary.LittleEndian.PutUint32(row[8:], 20260102)
+			row[12] = 1
+		}
+		return data
+	}
+	var reply atomic.Value
+	c := marketTestClient(t, func(_, _ []byte) []byte { return reply.Load().([]byte) }, nil)
+	rowMarket := response(1, "600000", 2)
+	rowMarket[11] = 0
+	rowCode := response(1, "600000", 2)
+	copy(rowCode[11+29+1:], "600001")
+	for name, data := range map[string][]byte{
+		"wrong market":     response(0, "600000", 1),
+		"wrong code":       response(1, "600001", 1),
+		"wrong empty":      response(1, "600001", 0),
+		"first row market": rowMarket,
+		"second row code":  rowCode,
+	} {
+		reply.Store(data)
+		if got, err := c.GetGbbq("sh600000"); err == nil || got != nil {
+			t.Errorf("%s: accepted mismatched response %+v, %v", name, got, err)
+		}
+	}
+	for _, data := range [][]byte{make([]byte, 11), response(1, "600000", 0)} {
+		reply.Store(data)
+		if got, err := c.GetGbbq("sh.600000"); err != nil || got.Count != 0 || len(got.List) != 0 {
+			t.Fatal("empty response", got, err)
+		}
+	}
+	reply.Store(response(1, "600000", 2))
+	got, err := c.GetGbbq("sh/stock.600000")
+	if err != nil || got.Count != 2 || len(got.List) != 2 || got.List[0].Code != "sh.600000" || got.List[1].Code != "sh.600000" {
+		t.Fatal("subsequent valid response", got, err)
 	}
 }
 
@@ -693,7 +859,7 @@ func TestGetBlockDataPropagatesParseErrors(t *testing.T) {
 	}
 }
 
-func TestBjRejectsPartialReportBeforeAddingIndexes(t *testing.T) {
+func TestBjRejectsPartialReport(t *testing.T) {
 	for _, bad := range []string{"44|920002|2", "44|920002|2|Second", "44||2|Second|1|", "44|920002|2||1|", "44|920002|1|Second|1|", "44|92000x|2|Second|1|"} {
 		c := bjReportClient(t, "# comment\r\n44|920001|2|First|1|\r\n"+bad)
 		if resp, err := c.GetCodeAll(protocol.ExchangeBJ); err == nil || !strings.Contains(err.Error(), protocol.FileTdxBjMore) || !strings.Contains(err.Error(), "第 3 行") || resp != nil {

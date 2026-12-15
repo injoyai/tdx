@@ -67,15 +67,18 @@ func (gbbq) Decode(bs []byte) (*GbbqResp, error) {
 		Count: count,
 		List:  make([]*Gbbq, 0, count),
 	}
+	identity := [7]byte(bs[2:9])
+	code := (Instrument{Exchange: Exchange(identity[0]), Code: string(identity[1:])}).QueryCode()
 	bs = bs[11:]
 
 	for i := uint16(0); i < count; i++ {
+		if [7]byte(bs) != identity {
+			return nil, fmt.Errorf("股本变迁记录 %d 的品种与响应头不一致: 预期 %s，收到 %d.%q", i, code, bs[0], bs[1:7])
+		}
 		at, err := decodeTime([4]byte(bs[8:12]), TypeKlineDay)
 		if err != nil {
 			return nil, fmt.Errorf("股本变迁记录 %d: %w", i, err)
 		}
-		i := Instrument{Exchange: Exchange(bs[0]), Code: string(bs[1:7])}
-		code := i.QueryCode()
 		g := &Gbbq{
 			Code:     code,
 			Time:     at,

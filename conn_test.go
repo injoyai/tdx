@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/base/maps"
 	"github.com/injoyai/base/maps/wait"
 	"github.com/injoyai/conv"
 	"github.com/injoyai/ios"
@@ -137,6 +136,33 @@ func TestTradeDecodeErrorReachesRequester(t *testing.T) {
 	}
 }
 
+func TestRejectMismatchedCommandAndReuseConnection(t *testing.T) {
+	for _, ex := range []bool{false, true} {
+		code, wrong := "sh.600000", uint16(protocol.TypeCount)
+		valid := testStandardBar(false)
+		if ex {
+			code, wrong = "us.AAPL", protocol.TypeExCount
+			valid = testExtendedBar(20261009)
+		}
+		c := respondingTestClient(t, ex, func(h, _ []byte) []byte {
+			if binary.LittleEndian.Uint32(h[1:5]) == 1 {
+				binary.LittleEndian.PutUint16(h[10:], wrong)
+				if ex {
+					return make([]byte, 23)
+				}
+				return []byte{1, 0}
+			}
+			return valid
+		})
+		if got, err := c.GetKlineDay(code, 0, 1); got != nil || err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s: unexpected response %v, %v", code, got, err)
+		}
+		if got, err := c.GetKlineDay(code, 0, 1); err != nil || got.Count != 1 {
+			t.Fatalf("%s: connection not reusable %v, %v", code, got, err)
+		}
+	}
+}
+
 func TestFrameDecodeErrorReachesRequester(t *testing.T) {
 	c := pipeTestClient(t, false, func(s net.Conn) {
 		if _, _, err := readTestFrame(s); err != nil {
@@ -161,7 +187,7 @@ func TestFrameDecodeErrorReachesRequester(t *testing.T) {
 	if c.wait.IsWait("1") {
 		t.Fatal("failed request callback leaked")
 	}
-	if _, ok := c.m.Get("1"); ok {
+	if _, ok := c.pending["1"]; ok {
 		t.Fatal("failed request cache leaked")
 	}
 }
@@ -396,7 +422,7 @@ func (w frameTestWriter) Write(data []byte) (int, error) { return w(data) }
 func TestSendFrameLifecycle(t *testing.T) {
 	for _, mode := range []string{"immediate", "timeout", "write failure", "short write"} {
 		t.Run(mode, func(t *testing.T) {
-			c := &conn{native: client.New(nil), wait: wait.New(time.Second), m: maps.NewSafe()}
+			c := &conn{native: client.New(nil), wait: wait.New(time.Second), pending: make(map[string]pendingRequest)}
 			c.SetTimeout(10 * time.Millisecond)
 			c.native.MoreWriter = ios.NewMoreWrite(frameTestWriter(func(data []byte) (int, error) {
 				if mode == "write failure" {
@@ -438,7 +464,7 @@ func TestSendFrameLifecycle(t *testing.T) {
 			if c.wait.IsWait(key) {
 				t.Fatal("request callback leaked")
 			}
-			if _, ok := c.m.Get(key); ok {
+			if _, ok := c.pending[key]; ok {
 				t.Fatal("request cache leaked")
 			}
 		})
@@ -446,7 +472,7 @@ func TestSendFrameLifecycle(t *testing.T) {
 }
 
 func TestSendFrameConcurrentImmediateResponses(t *testing.T) {
-	c := &conn{native: client.New(nil), wait: wait.New(time.Second), m: maps.NewSafe()}
+	c := &conn{native: client.New(nil), wait: wait.New(time.Second), pending: make(map[string]pendingRequest)}
 	c.SetTimeout(time.Second)
 	writer := ios.NewMoreWrite(frameTestWriter(func(data []byte) (int, error) {
 		id := binary.LittleEndian.Uint32(data[1:5])
@@ -474,7 +500,7 @@ func TestSendFrameConcurrentImmediateResponses(t *testing.T) {
 }
 
 func TestSendFrameTimeoutWithBlockedWriter(t *testing.T) {
-	c := &conn{native: client.New(nil), wait: wait.New(time.Second), m: maps.NewSafe()}
+	c := &conn{native: client.New(nil), wait: wait.New(time.Second), pending: make(map[string]pendingRequest)}
 	c.SetTimeout(20 * time.Millisecond)
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -506,7 +532,7 @@ func TestSendFrameTimeoutWithBlockedWriter(t *testing.T) {
 	if c.wait.IsWait(key) {
 		t.Fatal("timed-out request callback leaked")
 	}
-	if _, ok := c.m.Get(key); ok {
+	if _, ok := c.pending[key]; ok {
 		t.Fatal("timed-out request cache leaked")
 	}
 }

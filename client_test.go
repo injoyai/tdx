@@ -557,9 +557,9 @@ func TestMarketClientCapturedHKDay(t *testing.T) {
 	t.Logf("2026-10-09 HK00700: volume=%d shares, amount=%.0f HKD", r.List[0].Volume, *r.List[0].Amount)
 }
 
-func TestMarketClientExtendedKlineAmount(t *testing.T) {
-	const amount float32 = 34_495_488 // 腾讯控股 2026-11-17 15:58 的通达信原值。
-	c := marketTestClient(t, nil, func(h, b []byte) []byte {
+func extendedKlineAmountClient(t *testing.T, bits uint32) *MarketClient {
+	t.Helper()
+	return marketTestClient(t, nil, func(h, b []byte) []byte {
 		bar := testExtendedBar(0)
 		category := uint8(binary.LittleEndian.Uint16(b[10:12]))
 		if protocol.IsIntraday(category) {
@@ -568,12 +568,38 @@ func TestMarketClientExtendedKlineAmount(t *testing.T) {
 		} else {
 			binary.LittleEndian.PutUint32(bar[20:24], 20261117)
 		}
-		binary.LittleEndian.PutUint32(bar[40:44], math.Float32bits(amount))
+		binary.LittleEndian.PutUint32(bar[40:44], bits)
 		if binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeExBarsRange {
 			return bar[6:] // 区间协议的响应头短 6 字节，记录布局一致。
 		}
 		return bar
 	})
+}
+
+func TestExtendedKlineSharedPosition(t *testing.T) {
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		bits := math.Float32bits(float32(value))
+		c := extendedKlineAmountClient(t, bits)
+		if got, err := c.GetKline(protocol.TypeKlineMinute, "us.AAPL", 0, 1); err == nil || got != nil {
+			t.Errorf("accepted amount %v: %v, %v", value, got, err)
+		}
+		if got, err := c.GetKlineRange("us.AAPL", "20261117", "20261117"); err == nil || got != nil {
+			t.Errorf("accepted range amount %v: %v, %v", value, got, err)
+		}
+		got, err := c.GetKline(protocol.TypeKlineMinute, "cff.IF2609", 0, 1)
+		if err != nil || len(got.List) != 1 || got.List[0].Amount != nil || got.List[0].Extended.Position != bits {
+			t.Fatalf("lost position %08x: %v, %v", bits, got, err)
+		}
+		got, err = c.GetKlineRange("cff.IF2609", "20261117", "20261117")
+		if err != nil || len(got.List) != 1 || got.List[0].Amount != nil || got.List[0].RangeExtended.Position != bits {
+			t.Fatalf("lost range position %08x: %v, %v", bits, got, err)
+		}
+	}
+}
+
+func TestMarketClientExtendedKlineAmount(t *testing.T) {
+	const amount float32 = 34_495_488 // 腾讯控股 2026-11-17 15:58 的通达信原值。
+	c := extendedKlineAmountClient(t, math.Float32bits(amount))
 	for _, tc := range []struct {
 		code     string
 		category uint8
@@ -1558,5 +1584,66 @@ func TestStandardQuotePreservesWireRoute(t *testing.T) {
 	}
 	if _, err := routeClient.GetGbbq(secondCode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type tradeRuleMarket struct{}
+
+func (tradeRuleMarket) Info() protocol.MarketInfo {
+	return protocol.MarketInfo{Prefix: "ticktest", Routes: []protocol.RouteInfo{
+		{ID: "ticktest", Exchange: 219, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
+	}}
+}
+
+func (tradeRuleMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
+	return protocol.Instrument{Exchange: c.Exchange, Code: c.Symbol}, nil
+}
+
+func (tradeRuleMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error) {
+	r := protocol.ExtendedRules(protocol.SecurityStock)
+	r.Trade = protocol.TickRule{Supported: true, Fields: protocol.Fields{Price: true, Volume: true}, PriceDivisor: 1000, VolumeScale: 1}
+	if i.Code == "ABC" {
+		r.Trade.Nature = protocol.TradeHK
+	}
+	return r, nil
+}
+
+func TestExtendedTradeNatureByInstrument(t *testing.T) {
+	if _, ok := protocol.MarketID("ticktest").Exchange(); !ok {
+		if err := protocol.Register(tradeRuleMarket{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := respondingTestClient(t, true, func(h, b []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBars {
+			if binary.LittleEndian.Uint32(b[14:]) == 0 {
+				return testExtendedBar(20261009)
+			}
+			return make([]byte, 20)
+		}
+		m := make([]byte, 32)
+		binary.LittleEndian.PutUint16(m[14:], 1)
+		binary.LittleEndian.PutUint16(m[16:], 571)
+		binary.LittleEndian.PutUint16(m[30:], 256)
+		return m
+	})
+	for _, tc := range []struct {
+		code string
+		dir  int
+		name string
+	}{{"ticktest.ABC", -1, "S"}, {"ticktest.DEF", 0, ""}} {
+		for _, get := range []func() (*TradeResp, error){
+			func() (*TradeResp, error) { return c.GetTrade(tc.code, 0, 1) },
+			func() (*TradeResp, error) { return c.GetHistoryTrade("20261009", tc.code, 0, 1) },
+		} {
+			r, err := get()
+			if err != nil || len(r.List) != 1 {
+				t.Fatal(tc.code, r, err)
+			}
+			k := r.List[0]
+			if k.Direction != tc.dir || k.Extended.Direction != tc.dir || k.Extended.NatureName != tc.name || k.Extended.Nature != 256 {
+				t.Fatal(tc.code, r.Date, k, k.Extended)
+			}
+		}
 	}
 }

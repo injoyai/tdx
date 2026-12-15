@@ -33,6 +33,18 @@ type BarStore interface {
 	SaveMinuteEmptyScan(code model.Code, year int, scan model.MinuteEmptyScan) error
 }
 
+// ErrDayTailChanged 表示日线末条记录已变化，调用方须重新读取后再试。
+var ErrDayTailChanged = errors.New("日线末条记录已变化")
+
+// DayTailStore 为增量日线提供可选的条件写入。LastDay 返回最新记录的快照，
+// 无记录时返回 nil。ReplaceDayTail 在同一事务中比较当前最新记录与 previous 的
+// 全部字段（包括金额是否为空），一致才按 SaveDay 的语义写入，否则返回 ErrDayTailChanged。
+// previous 为 nil 表示预期空库。from 不得早于 previous，rows 不得早于 from。空批次不写入。
+type DayTailStore interface {
+	LastDay(code model.Code) (*model.KlineDay, error)
+	ReplaceDayTail(code model.Code, from string, previous *model.KlineDay, rows []*model.KlineDay) error
+}
+
 // ErrMinuteRangeChanged 表示快照已变化，调用方须重新读取后再试。
 var ErrMinuteRangeChanged = errors.New("分钟范围或覆盖状态已变化")
 
@@ -46,7 +58,7 @@ type MinuteRange struct {
 	PreviousCoverage, Coverage *model.MinuteCoverage
 }
 
-// MinuteRangeStore 为指定日期回补、分笔兜底和期货分钟同步提供有界写入。实现须在同一事务内比较分钟快照
+// MinuteRangeStore 为分钟同步和指定日期回补提供有界写入。实现须在同一事务内比较分钟快照
 // 和覆盖状态，再替换指定区间并保存覆盖。快照不符时返回 ErrMinuteRangeChanged，
 // 区间外记录不参与替换。Rows 为空时不写入。
 type MinuteRangeStore interface {

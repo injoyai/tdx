@@ -47,13 +47,19 @@ func (t *Trade) StatusString() string {
 	}
 }
 
-// AvgVolume 平均每单成交量
+// AvgVolume 返回平均每单成交量。单数不可用（Number <= 0）时返回 0。
 func (t *Trade) AvgVolume() float64 {
+	if t.Number <= 0 {
+		return 0
+	}
 	return float64(t.Volume) / float64(t.Number)
 }
 
-// AvgAmount 返回平均每单成交额，单位为元。
+// AvgAmount 按股票每手百股返回平均每单成交额（元）。单数不可用时返回 0。
 func (t *Trade) AvgAmount() float64 {
+	if t.Number <= 0 {
+		return 0
+	}
 	return t.AvgVolume() * t.Price * SharesPerLot
 }
 
@@ -189,6 +195,7 @@ func (ts Trades) Kline(t time.Time, last float64) *Kline {
 		k.Amount += v.Amount()
 		first++
 	}
+	k.noPrice = first == 0 && last == 0
 	return k
 }
 

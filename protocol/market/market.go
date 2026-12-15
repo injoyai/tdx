@@ -38,11 +38,8 @@ type MarketInfo struct {
 	Products  []ProductInfo
 
 	// Version identifies the Resolve and Rules contract of an application market.
-	// Change it when either changes stored data or code assignment.
+	// Change it when symbol assignment or the meaning of market data changes.
 	Version string
-
-	// Deprecated: retained only for the persistent market fingerprint. Queries always require a market.
-	PreferBareSymbol bool
 }
 
 // ProductInfo registers a prefix/kind key on a wire route. Several products
@@ -88,9 +85,7 @@ type RouteInfo struct {
 	Protocol       MarketProtocol
 	CodeSource     CodeSource
 	DiscoverBlocks bool
-	// Deprecated: retained only for the persistent market fingerprint. Bare input is rejected.
-	BareSymbols []string
-	Snapshot    bool
+	Snapshot       bool
 	// Report selects the archive member and parser for report-backed code lists.
 	// It must be set when CodeSource is CodeListZHBReport.
 	Report *CodeReport
@@ -153,8 +148,9 @@ func checkExchange(got, want Exchange) error {
 
 type registeredRoute struct {
 	RouteInfo
-	owner   *registeredMarket
-	minutes map[SecurityKind]minuteRegistration
+	owner      *registeredMarket
+	minutes    map[SecurityKind]minuteRegistration
+	indexCodes []CodeEntry
 }
 
 type registeredMarket struct {
@@ -202,12 +198,11 @@ func register(m Market, external bool) error {
 	if configured, ok := m.(customMarket); ok {
 		entry.identity = configured.identity()
 	} else if external {
-		// Schedules and product keys do not change the persisted data.
+		// Schedules and product aliases are independent of the wire routes.
 		data, _ := json.Marshal(struct {
-			Prefix, Version  string
-			PreferBareSymbol bool
-			Routes           []RouteInfo
-		}{info.Prefix, info.Version, info.PreferBareSymbol, info.Routes})
+			Prefix, Version string
+			Routes          []RouteInfo
+		}{info.Prefix, info.Version, info.Routes})
 		entry.identity = string(data)
 	}
 
@@ -380,7 +375,6 @@ func cloneRoute(info RouteInfo) RouteInfo {
 		report := *info.Report
 		info.Report = &report
 	}
-	info.BareSymbols = slices.Clone(info.BareSymbols)
 	return info
 }
 
@@ -391,8 +385,8 @@ func routeFor(ex Exchange) (registeredRoute, bool) {
 	return route, ok
 }
 
-// Identity returns the persistent data definition of an application market.
-// Built-in markets retain their existing data namespace.
+// Identity identifies the registered definition of an application market.
+// All routes of the same market share it. Built-in markets return an empty string.
 func (m ID) Identity() string {
 	if ex, ok := m.Exchange(); ok {
 		route, _ := routeFor(ex)

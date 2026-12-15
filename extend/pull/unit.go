@@ -2,6 +2,7 @@ package pull
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -32,15 +33,19 @@ var registry = struct {
 	units map[string]Unit
 }{units: make(map[string]Unit)}
 
-// Register 注册自定义 Unit。名称与协议路由、市场别名或其他 Unit 冲突时 panic。
+var unitKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+// Register 注册自定义 Unit。名称不是有效市场键或与协议路由、市场别名、其他 Unit 冲突时 panic。
 // 在应用启动时先完成 protocol.Register，再注册自定义 Unit。
 func Register(u Unit) {
 	if isNil(u) {
 		panic("pull: 注册的市场 Unit 不能为 nil")
 	}
 	name := u.Name()
-	if name == "" || name != strings.TrimSpace(name) {
-		panic("pull: 注册的市场 Unit 的 Name 无效")
+	for _, part := range strings.Split(name, "/") {
+		if !unitKey.MatchString(part) || strings.EqualFold(part, "hi") || strings.EqualFold(part, "unknown") {
+			panic(fmt.Sprintf("pull: 无效的市场 Unit 名称 %q", name))
+		}
 	}
 	if protocolName(name) {
 		panic(fmt.Sprintf("pull: 市场 Unit %q 占用协议市场名称", name))
@@ -91,6 +96,10 @@ func Get(name string) (Unit, bool) {
 	if u, ok := protocolUnit(protocol.MarketID(strings.ToLower(name))); ok {
 		return u, true
 	}
+	return customUnit(name)
+}
+
+func customUnit(name string) (Unit, bool) {
 	if protocolName(name) {
 		return nil, false
 	}

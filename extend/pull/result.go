@@ -34,8 +34,9 @@ const (
 // Known=false means an older Unit does not supply metrics; zeros are then unknown.
 // Fetched counts bars returned by the primary source scan to the save pipeline,
 // before save-range filtering (not fallback trades/bars or protocol-page traffic).
-// Saved counts rows in successful save calls, including replacements/fallback rows;
-// it is not the number of newly inserted timestamps. Partial saves survive errors.
+// Saved counts successfully saved rows, including replacements and fallback rows.
+// A local prefix retained only for the incremental snapshot check is excluded.
+// Partial saves survive errors.
 // LatestTime is the latest primary source time, without timezone conversion.
 type FetchResult struct {
 	Known      bool
@@ -45,10 +46,10 @@ type FetchResult struct {
 	SkipReason SkipReason
 }
 
-// ResultUnit optionally supplies metrics when OnEvent is configured, without
-// changing the Unit method set. Its methods must perform the same work as
-// FetchDay/FetchMinute. Wrappers overriding either legacy fetch method must also
-// override its result method if they embed an existing ResultUnit.
+// ResultUnit adds fetch metrics to Unit. Service updates always use the result
+// methods when available, regardless of OnEvent. They must perform the same work
+// as FetchDay and FetchMinute. Wrappers embedding a ResultUnit must also override
+// the corresponding result method when overriding either fetch method.
 type ResultUnit interface {
 	Unit
 	FetchDayResult(*Service, model.Code) (FetchResult, error)

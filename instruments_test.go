@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,6 +227,29 @@ func useTestHKStore(t *testing.T) string {
 	return dir
 }
 
+func TestMarketClientReusesOnlyCurrentProbeQuote(t *testing.T) {
+	useTestHKStore(t)
+	var requests atomic.Int32
+	c := marketTestClient(t, func(_, b []byte) []byte { return testQuoteResponse(b) }, func(_, b []byte) []byte {
+		n := requests.Add(1)
+		q := make([]byte, 150)
+		copy(q, b)
+		if b[0] == 49 {
+			binary.LittleEndian.PutUint32(q[14:], math.Float32bits(float32(n)))
+		}
+		return q
+	})
+	rows, err := c.GetQuote("hk.02800", "sz.000001", "hk.02800")
+	if err != nil || len(rows) != 3 || requests.Load() != 3 || rows[0].PreClose != 2 ||
+		rows[1].Instrument.Exchange != protocol.ExchangeSZ || rows[2].PreClose != 3 {
+		t.Fatalf("expected two probes and a fresh quote for the duplicate: %+v, %v (%d requests)", rows, err, requests.Load())
+	}
+	rows, err = c.GetQuote("hk.02800")
+	if err != nil || len(rows) != 1 || rows[0].PreClose != 4 || requests.Load() != 4 {
+		t.Fatal("reused a previous request's quote", rows, err, requests.Load())
+	}
+}
+
 func TestHongKongMarketRouting(t *testing.T) {
 	useTestHKStore(t)
 	var quotes atomic.Int32
@@ -321,6 +345,28 @@ func TestHongKongMarketRouting(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) || got != nil {
 			t.Fatalf("%s: %+v %v", tc.input, got, err)
 		}
+	}
+}
+
+func TestHongKongProbeRejectsNonFiniteQuote(t *testing.T) {
+	dir := useTestHKStore(t)
+	c := respondingTestClient(t, true, func(_, body []byte) []byte {
+		data := make([]byte, 150)
+		copy(data, body)
+		if body[0] == protocol.ExchangeHK.Uint8() {
+			binary.LittleEndian.PutUint32(data[14:], math.Float32bits(float32(math.NaN())))
+		}
+		return data
+	})
+	const code = "hk.97987"
+	if got, err := c.GetQuote(code); err == nil || got != nil {
+		t.Error("accepted a non-finite quote", got, err)
+	}
+	if i, err := protocol.ResolveInstrument(code, nil); err == nil {
+		t.Error("cached invalid assignment", i)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hk.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("unexpected assignment file", err)
 	}
 }
 
@@ -498,4 +544,29 @@ func TestHongKongImportedMarketRouting(t *testing.T) {
 		t.Fatal("expected the file replacement to fail")
 	}
 	checkRoutes()
+}
+
+func TestQuoteBatchValidatesBeforeRequests(t *testing.T) {
+	useTestHKStore(t)
+	var standard, extended atomic.Int32
+	serve := func(_, b []byte) []byte {
+		extended.Add(1)
+		q := make([]byte, 150)
+		copy(q, b)
+		return q
+	}
+	c := marketTestClient(t, func(_, b []byte) []byte {
+		standard.Add(1)
+		return testQuoteResponse(b)
+	}, serve)
+	ex := respondingTestClient(t, true, serve)
+	for _, client := range []Client{c, ex.protocolClient} {
+		if rows, err := client.GetQuote("hk.02800", "hk.HSI"); err == nil || rows != nil || extended.Load() != 0 {
+			t.Errorf("invalid batch triggered a probe: %v, %v, requests=%d", rows, err, extended.Load())
+		}
+	}
+	extended.Store(0)
+	if rows, err := c.GetQuote("sz.000001", "hk.99999"); err == nil || rows != nil || standard.Load() != 0 || extended.Load() != 2 {
+		t.Fatalf("expected only two probes on ambiguous batch: %v, %v, requests=%d/%d", rows, err, standard.Load(), extended.Load())
+	}
 }

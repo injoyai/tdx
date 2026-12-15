@@ -2,8 +2,11 @@ package sqlite
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/injoyai/tdx/v2/extend/model"
+	"github.com/injoyai/tdx/v2/extend/storage"
 	"github.com/injoyai/tdx/v2/protocol"
 	"xorm.io/xorm"
 )
@@ -39,26 +42,40 @@ func LastTime(db *xorm.Engine, table any) (string, error) {
 	return "", errors.New("pull: LastTime 不支持的表格类型")
 }
 
-// upsertDay 增量写日线：删除 Time>=from 后批量插入新数据（事务内，幂等）。
-// from 通常为 last.Time（覆盖最新可能变动的一根）。
-// 空数据跳过写入：既避免创建空库文件，也防止"只删不插"侵蚀已有数据。
-func upsertDay(db *xorm.Engine, from string, ks []*model.KlineDay) error {
-	if len(ks) == 0 {
-		return nil
+func lastDay(db xorm.Interface) (*model.KlineDay, error) {
+	var row model.KlineDay
+	has, err := db.Desc("Time").Get(&row)
+	if err != nil || !has {
+		return nil, err
 	}
-	return transaction(db, func(session *xorm.Session) error {
-		if _, err := session.Where("Time >= ?", from).Delete(new(model.KlineDay)); err != nil {
-			return err
-		}
-		return insertBatch(session, dayCols, func(start, end int) error {
-			_, err := session.Insert(ks[start:end])
-			return err
-		}, len(ks))
-	})
+	return &row, nil
 }
 
-func writeMin(session *xorm.Session, from, before string, ks []*model.KlineMinute) error {
-	del := session.Where("Time >= ?", from)
+func writeDay(session *xorm.Session, from string, ks []*model.KlineDay) error {
+	if _, err := session.Where("Time >= ?", from).Delete(new(model.KlineDay)); err != nil {
+		return err
+	}
+	return insertBatch(session, dayCols, func(start, end int) error {
+		_, err := session.Insert(ks[start:end])
+		return err
+	}, len(ks))
+}
+
+func writeMin(session *xorm.Session, batch storage.MinuteRange) error {
+	from, before, ks := batch.From, batch.Before, batch.Rows
+	condition := "Time >= ?"
+	// 范围核对需要完整快照，已核对且未变的前缀无需删掉再插入。
+	if len(batch.Previous) > 0 && slices.IsSortedFunc(ks, func(a, b *model.KlineMinute) int {
+		return strings.Compare(a.Time, b.Time)
+	}) {
+		for _, old := range batch.Previous {
+			if len(ks) == 0 || !sameMinute(old, ks[0]) {
+				break
+			}
+			condition, from, ks = "Time > ?", old.Time, ks[1:]
+		}
+	}
+	del := session.Where(condition, from)
 	if before != "" {
 		del = del.And("Time < ?", before)
 	}

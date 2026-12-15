@@ -1,6 +1,7 @@
 package pull
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -87,6 +88,29 @@ func TestMinuteToPeriod(t *testing.T) {
 	}
 	if out[1].Open != 6 || out[1].Close != 10 || out[1].Volume != 40 {
 		t.Errorf("第二根错误: %+v", out[1])
+	}
+}
+
+func TestMinuteMergeNativeZeroAndUnknownAmount(t *testing.T) {
+	ks := []*model.KlineMinute{
+		{Time: "2026-01-05 09:31", Amount: testAmount(0)},
+		{Time: "2026-01-05 09:32", Open: -3, High: -1, Low: -5, Close: -2, Volume: 7},
+	}
+	// 即使周期大到换算为秒会溢出，两种分组也应得到同一根。
+	for _, n := range []int{5, math.MaxInt/2 + 1} {
+		aligned, err := MinuteToSessions(ks, n, []TradingSession{{570, 690}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rows := range [][]*model.KlineMinute{MinuteToPeriod(ks, n), aligned} {
+			if len(rows) != 1 {
+				t.Fatalf("n=%d got %d bars", n, len(rows))
+			}
+			k := rows[0]
+			if k.Open != 0 || k.High != 0 || k.Low != -5 || k.Close != -2 || k.Amount != nil || k.Volume != 7 || k.Source != "" {
+				t.Fatalf("n=%d 合并丢失原生零价、负价或未知金额: %+v", n, k)
+			}
+		}
 	}
 }
 

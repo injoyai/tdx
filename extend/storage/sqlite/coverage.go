@@ -54,7 +54,7 @@ func saveMinuteRows(db *xorm.Engine, batch storage.MinuteRange) error {
 			if before != "" {
 				return storage.ErrMinuteRangeChanged
 			}
-			return writeMin(session, writeFrom, before, ks)
+			return writeMin(session, batch)
 		}
 		query := session.ID(1)
 		if coverage == nil && before == "" {
@@ -88,7 +88,7 @@ func saveMinuteRows(db *xorm.Engine, batch storage.MinuteRange) error {
 				}
 			}
 		}
-		if err := writeMin(session, writeFrom, before, ks); err != nil {
+		if err := writeMin(session, batch); err != nil {
 			return err
 		}
 		if coverage == nil {

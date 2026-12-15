@@ -218,6 +218,28 @@ func TestMerge241Periods(t *testing.T) {
 	}
 }
 
+func TestMerge241DistinguishesMissingAndZeroPrice(t *testing.T) {
+	at := time.Date(2026, 1, 5, 9, 31, 0, 0, Location())
+	ks := Klines{
+		{Time: at}, // 原始零价，不能用后一根的开盘价覆盖。
+		{Time: at.Add(time.Minute), Open: -3, High: -1, Low: -5, Close: -2, wireVolume: 7},
+	}
+	got, err := ks[1:].Merge241(5)
+	if err != nil || len(got) != 49 {
+		t.Fatalf("Merge241 got %d bars, %v", len(got), err)
+	}
+	if k := got[1]; k.Open != -3 || k.High != -1 || k.Low != -5 || k.Close != -2 {
+		t.Fatalf("补齐的空分钟影响价格: %+v", k)
+	}
+	if k := ks.Merge(2)[0]; k.Open != 0 || k.High != 0 || k.Low != -5 || k.Close != -2 {
+		t.Fatalf("原始零价被忽略: %+v", k)
+	}
+	one, err := ks.Merge241(1)
+	if err != nil || len(one) != 241 || one[2] == ks[1] || one[2].WireVolume() != 0 || ks[1].WireVolume() != 7 {
+		t.Fatalf("合并结果复用了原始记录或数量槽位: %v", err)
+	}
+}
+
 func TestMerge241RejectsUnrepresentableMinutes(t *testing.T) {
 	day := time.Date(2026, 12, 14, 0, 0, 0, 0, Location())
 	bar := func(hour, minute int) *Kline {

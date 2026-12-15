@@ -61,6 +61,9 @@ func (c *ExConn) klinePage(category uint8, code string, start uint32, count uint
 		}
 		if rule.AmountField == protocol.AmountInAmount {
 			amount := k.Amount * rule.AmountScale
+			if math.IsNaN(amount) || math.IsInf(amount, 0) {
+				return nil, fmt.Errorf("%s 扩展K线 %s 成交额无效", code, k.Datetime)
+			}
 			row.Amount = &amount
 		}
 		row.applyFields(rule.Fields)
@@ -74,9 +77,23 @@ func (c *ExConn) klinePage(category uint8, code string, start uint32, count uint
 // GetQuote 逐品种获取扩展五档报价，任一请求失败不返回部分结果。
 func (c *ExConn) GetQuote(codes ...string) ([]Quote, error) {
 	instruments := make([]protocol.Instrument, len(codes))
-	quotes := make([]*protocol.ExQuote, len(codes))
+	var pending []int
 	for j, code := range codes {
-		i, _, quote, err := c.instrumentWithQuote(code)
+		i, kind, err := quoteRoute(code)
+		if err != nil {
+			return nil, err
+		}
+		if kind != protocol.ProtocolExtended {
+			return nil, protocolMismatch()
+		}
+		if i.Code == "" {
+			pending = append(pending, j)
+		}
+		instruments[j] = i
+	}
+	quotes := make([]*protocol.ExQuote, len(codes))
+	for _, j := range pending {
+		i, _, quote, err := c.instrumentWithQuote(codes[j])
 		if err != nil {
 			return nil, err
 		}
@@ -326,16 +343,18 @@ func (c *ExConn) tradePage(date, code string, start, count uint16) (*TradeResp, 
 		return nil, err
 	}
 	out := &TradeResp{Instrument: i, Date: date}
-	var ticks []protocol.ExTradeTick
+	var frame *protocol.Frame
 	if date == "" {
-		ticks, err = c.getExtendedTrade(i.Exchange.Uint8(), i.Code, start, count)
+		frame = protocol.MEx.FrameTrade(i.Exchange.Uint8(), i.Code, start, count)
 	} else {
 		n, _ := parseMarketDate(date)
-		ticks, err = c.getExtendedHistoryTrade(i.Exchange.Uint8(), i.Code, n, start, count)
+		frame = protocol.MEx.FrameHistTrade(i.Exchange.Uint8(), i.Code, n, start, count)
 	}
+	result, err := c.SendFrame(frame, protocol.ExTradeCache{Market: i.Exchange.Uint8(), Nature: &rule.Nature})
 	if err != nil {
 		return nil, err
 	}
+	ticks := result.([]protocol.ExTradeTick)
 	for j := range ticks {
 		k := &ticks[j]
 		volume, amount, err := tickVolumeAmount(int64(k.Volume), rule)
@@ -396,6 +415,9 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 		}
 		if rule.AmountField == protocol.AmountInPosition {
 			amount := float64(math.Float32frombits(k.Position)) * rule.AmountScale
+			if math.IsNaN(amount) || math.IsInf(amount, 0) {
+				return nil, fmt.Errorf("%s 扩展区间K线 %s 成交额无效", code, k.Datetime)
+			}
 			row.Amount = &amount
 		}
 		row.applyFields(rule.Fields)
@@ -602,24 +624,6 @@ func (c *ExConn) getExtendedHistoryMinute(market uint8, code string, date uint32
 		return nil, err
 	}
 	return r.([]protocol.ExMinuteTick), nil
-}
-
-// getExtendedTrade 当日分笔成交。
-func (c *ExConn) getExtendedTrade(market uint8, code string, start, count uint16) ([]protocol.ExTradeTick, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameTrade(market, code, start, count), protocol.ExTradeCache{Market: market})
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.ExTradeTick), nil
-}
-
-// getExtendedHistoryTrade 历史分笔成交(date=YYYYMMDD)。
-func (c *ExConn) getExtendedHistoryTrade(market uint8, code string, date uint32, start, count uint16) ([]protocol.ExTradeTick, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameHistTrade(market, code, date, start, count), protocol.ExTradeCache{Market: market})
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.ExTradeTick), nil
 }
 
 // getExtendedKlineRange 历史K线区间(date/date2=YYYYMMDD)。

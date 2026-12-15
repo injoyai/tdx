@@ -66,6 +66,119 @@ func (tradeDay) RangeYear(year int, fn func(time.Time) bool) {
 	fn(time.Date(year, 1, 2, 15, 0, 0, 0, protocol.Location()))
 }
 
+type yearTradeClient struct {
+	tdx.Client
+	clock string
+	calls int
+}
+
+func (c *yearTradeClient) GetHistoryTradeDay(date, code string) (*tdx.TradeResp, error) {
+	c.calls++
+	i, err := protocol.ParseInstrument(code)
+	if err != nil {
+		return nil, err
+	}
+	resp := &tdx.TradeResp{Instrument: i, Date: date}
+	if c.clock != "" {
+		tr := &protocol.Trade{Time: c.clock, Price: 10, Volume: 1}
+		resp.Count = 1
+		resp.List = []tdx.Trade{{Date: date, Time: c.clock + ":00", Price: &tr.Price, Volume: 100, Standard: tr}}
+	}
+	return resp, nil
+}
+
+func TestTradeYearCoverage(t *testing.T) {
+	calendar := func(from, through string, dates ...string) *metadata.Workday {
+		t.Helper()
+		w, err := metadata.NewWorkday(model.WorkdaySnapshot{
+			Market: protocol.MarketSH, Source: "fixture", From: from, Through: through, Dates: dates,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	const start, end, day = "2025-01-01", "2025-12-31", "2025-01-02"
+	full := calendar(start, end, day)
+	partial := calendar(day, end, day)
+	t.Run("missing volume scale", func(t *testing.T) {
+		p := NewTrade(t.TempDir())
+		c := &yearTradeClient{clock: "09:31"}
+		p.Pool, p.Workday = tradeTestPool{c: c}, full
+		err := p.PullYear(context.Background(), 2025, "sh.019001")
+		if err == nil || !strings.Contains(err.Error(), "成交量倍率") || c.calls != 0 {
+			t.Fatal(err, c.calls)
+		}
+		if entries, err := os.ReadDir(p.Dir); err != nil || len(entries) != 0 {
+			t.Fatal(entries, err)
+		}
+	})
+	t.Run("current year", func(t *testing.T) {
+		p := Trade{Workday: calendar(start, day, day)}
+		at := time.Date(2025, 1, 2, 15, 59, 0, 0, time.UTC)
+		if !p.coversYear(2025, at) || p.coversYear(2025, at.Add(time.Minute)) {
+			t.Fatal("当年日历应覆盖到北京时间当天")
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		days interface {
+			RangeYear(int, func(time.Time) bool)
+		}
+		oldDir string
+		clock  string
+		calls  int
+		want   string
+	}{
+		{"uncovered", calendar("2026-12-11", "2026-12-11", "2026-12-11"), "分时成交", "", 0, "keep"},
+		{"missing start", partial, "分时成交", "09:31", 0, "keep"},
+		{"missing end", calendar(start, day, day), "60分钟", "09:31", 0, "keep"},
+		{"unknown coverage", tradeDay{}, "分时成交", "09:31", 0, "keep"},
+		{"no trading dates", calendar(start, end), "分时成交", "", 0, "keep"},
+		{"empty response", full, "分时成交", "", 1, "keep"},
+		{"no intraday rows", full, "60分钟", "15:05", 1, "keep"},
+		{"empty first scan", calendar("", ""), "", "", 0, "skip"},
+		{"first observed dates", partial, "", "09:31", 1, "write"},
+		{"first custom calendar", tradeDay{}, "", "09:31", 1, "write"},
+		{"complete refresh", full, "分时成交", "09:31", 1, "write"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewTrade(t.TempDir())
+			c := &yearTradeClient{clock: tc.clock}
+			p.Pool, p.Workday = tradeTestPool{c: c}, tc.days
+			const file = "sz000001-2025.csv"
+			old := filepath.Join(p.Dir, tc.oldDir, file)
+			if tc.oldDir != "" {
+				if err := os.MkdirAll(filepath.Dir(old), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(old, []byte("previous"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := p.PullYear(context.Background(), 2025, "sz.000001")
+			if (err != nil) != (tc.want == "keep") || c.calls != tc.calls {
+				t.Fatalf("err=%v requests=%d want=%s requests=%d", err, c.calls, tc.want, tc.calls)
+			}
+			for _, dir := range []string{"分时成交", "1分钟", "5分钟", "15分钟", "30分钟", "60分钟"} {
+				data, err := os.ReadFile(filepath.Join(p.Dir, dir, file))
+				switch {
+				case tc.want == "write":
+					if err != nil || !strings.Contains(string(data), day) {
+						t.Fatalf("%s 未写入交易日 %s: %v", dir, day, err)
+					}
+				case dir == tc.oldDir:
+					if err != nil || string(data) != "previous" {
+						t.Fatalf("%s 原文件被替换: %v", dir, err)
+					}
+				case !os.IsNotExist(err):
+					t.Fatalf("%s 意外创建了文件: %v", dir, err)
+				}
+			}
+		})
+	}
+}
+
 type repeatedTradeDay struct{}
 
 func (repeatedTradeDay) RangeYear(year int, fn func(time.Time) bool) {
@@ -282,4 +395,44 @@ func testTradePeriods(t *testing.T, code, volumeTitle string, units, price, trad
 			t.Fatal("export started before checking the minutes", err)
 		}
 	})
+}
+
+func TestTradeYearInterruptedExport(t *testing.T) {
+	for _, cancelExport := range []bool{true, false} {
+		p := NewTrade(t.TempDir())
+		days, err := metadata.NewWorkday(model.WorkdaySnapshot{
+			Market: protocol.MarketSH, Source: "fixture", From: "2025-01-01", Through: "2025-12-31", Dates: []string{"2025-01-02"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Pool, p.Workday = tradeTestPool{c: &yearTradeClient{clock: "09:31"}}, days
+		old := filepath.Join(p.Dir, "分时成交", "sz000001-2025.csv")
+		if err := os.MkdirAll(filepath.Dir(old), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(old, []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		p.CodeName = func(string) string {
+			if cancelExport {
+				cancel()
+			} else if err := os.WriteFile(filepath.Join(p.Dir, "60分钟"), []byte("blocked"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return "name"
+		}
+		err = p.PullYear(ctx, 2025, "sz.000001")
+		cancel()
+		if err == nil || errors.Is(err, context.Canceled) != cancelExport {
+			t.Fatalf("cancel=%v: %v", cancelExport, err)
+		}
+		if data, err := os.ReadFile(old); err != nil || string(data) != "old" {
+			t.Fatal("old file replaced", err)
+		}
+		if paths, err := filepath.Glob(filepath.Join(p.Dir, ".trade-*")); err != nil || len(paths) != 0 {
+			t.Fatal("staging directory leaked", paths, err)
+		}
+	}
 }

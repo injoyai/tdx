@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/injoyai/tdx/v2/extend/storage"
 	"github.com/injoyai/tdx/v2/protocol"
 )
+
+var errMinuteRulesChanged = errors.New("查询期间分钟中间件发生变化，请重试")
 
 type minuteTarget struct {
 	year       int
@@ -47,18 +50,21 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	if err != nil {
 		return result, err
 	}
-	futures := false
+	rules, ok := i.Rules()
+	if !ok {
+		return result, fmt.Errorf("pull: %s 缺少品种规则", code.Key())
+	}
+	wholeDay := rules.MinuteClockWraps()
 	if info.Protocol == protocol.ProtocolExtended {
-		futures = i.Kind() == protocol.SecurityFuture
 		// 扩展源时区未知。等最晚进入新年的 UTC−12 也跨年后，才认证上一年。
 		historyBefore = now.UTC().Add(-12 * time.Hour).Year()
 	}
 	resume := func(year int) (string, error) {
 		last, err := s.LastMinuteTime(code, year)
-		if err != nil || !futures || last == "" {
+		if err != nil || !wholeDay || last == "" {
 			return last, err
 		}
-		// 期货夜盘和日盘可共用源日期，23:59 之后的 00:00 和日盘都小于库内最大键。
+		// 同一源日期跨午夜时，随后到达的凌晨记录会排在库内最大键之前。
 		if err := model.ValidateSourceTime(last, protocol.TimeLayout); err != nil {
 			return "", err
 		}
@@ -68,7 +74,8 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	var earliest string
 	rangeStore, _ := s.store.(storage.MinuteRangeStore)
 	bounded := !s.end.IsZero()
-	replaceRange := bounded || (futures && rangeStore != nil)
+	replaceRange := bounded || (supplement == nil && rangeStore != nil)
+	auctionPair := hasAuctionPair(rules, info.Session)
 	lastYear := max(start.Year(), now.Year())
 	var before string
 	if bounded {
@@ -79,7 +86,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			before = min(before, now.Add(time.Minute).Format(protocol.TimeLayout))
 			lastYear = min(lastYear, now.Year())
 		}
-	} else if replaceRange && now.Year() < 9999 {
+	} else if replaceRange && info.Protocol == protocol.ProtocolExtended && now.Year() < 9999 {
 		// 年末夜盘可能已使用下一年的源日期，须在发起请求前一并读取快照。
 		lastYear = max(lastYear, now.Year()+1)
 	}
@@ -94,7 +101,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			if through <= from {
 				continue
 			}
-		} else if !historical && !replaceRange {
+		} else if !historical && supplement != nil {
 			through = now.Add(time.Minute).Format(protocol.TimeLayout)
 		}
 		coverage, err := s.QueryMinuteCoverage(code, year)
@@ -145,10 +152,16 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 				}
 			}
 		}
-		targets = append(targets, minuteTarget{year: year, from: from, historical: historical, through: through, coverage: coverage})
 		if earliest == "" || from < earliest {
 			earliest = from
 		}
+		// 分页仍从原生首分钟续跑，存储快照要同时包含可能已拆出的竞价。
+		if auctionPair {
+			if date, first := strings.CutSuffix(from, " "+fallbackMinutes[1]); first {
+				from = date + " " + fallbackMinutes[0]
+			}
+		}
+		targets = append(targets, minuteTarget{year: year, from: from, historical: historical, through: through, coverage: coverage})
 	}
 	if len(targets) == 0 {
 		result.SkipReason = SkipCovered
@@ -172,11 +185,6 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 				return result, err
 			}
 		}
-	}
-	// 普通拉取由 Client 自行读取中间件。若查询期间切换了规则，不能用另一份竞价起点提交。
-	rules, ok := i.Rules()
-	if !ok {
-		return result, fmt.Errorf("pull: %s 缺少品种规则", code.Key())
 	}
 	ks, err := fetch(earliest)
 	if err != nil {
@@ -203,23 +211,15 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		// 扩展源时区未知，原生查询按实际返回年份落库。分笔补线只写入已有快照的范围。
 		if !bounded && supplement == nil && year > now.Year() && !planned[year] && k.Time >= startValue {
 			from := max(fmt.Sprintf("%04d-01-01 00:00", year), startValue)
-			last, err := resume(year)
-			if err != nil {
-				return result, err
-			}
-			from = max(from, last)
-			target := minuteTarget{year: year, from: from, through: fmt.Sprintf("%04d-01-01 00:00", year+1)}
-			if replaceRange {
-				target.coverage, err = s.QueryMinuteCoverage(code, year)
+			// 计划外的源年没有请求前快照，条件提交只能接受空范围。
+			if !replaceRange {
+				last, err := resume(year)
 				if err != nil {
 					return result, err
 				}
-				target.previous, err = s.QueryMinute(code, from, fmt.Sprintf("%04d-12-31 23:59", year))
-				if err != nil {
-					return result, err
-				}
+				from = max(from, last)
 			}
-			targets = append(targets, target)
+			targets = append(targets, minuteTarget{year: year, from: from, through: fmt.Sprintf("%04d-01-01 00:00", year+1)})
 			planned[year] = true
 		}
 		byYear[year] = append(byYear[year], k)
@@ -271,8 +271,13 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		}
 		return result, errors.Join(failures...)
 	}
-	if current, ok := i.Rules(); !ok || current.MinuteRevision != rules.MinuteRevision {
-		return result, fmt.Errorf("pull: %s 查询期间分钟中间件发生变化，请重试", code.Key())
+	// 普通拉取由 Client 自行读取中间件。若查询期间切换了规则，不能用另一份竞价起点提交。
+	current, ok := i.Rules()
+	if !ok {
+		return result, fmt.Errorf("pull: %s 缺少品种规则", code.Key())
+	}
+	if current.MinuteRevision != rules.MinuteRevision {
+		return result, fmt.Errorf("pull: %s %w", code.Key(), errMinuteRulesChanged)
 	}
 	auction, err := rules.Auction(i.Exchange)
 	if err != nil {
@@ -296,15 +301,19 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			continue
 		}
 		complete := false
-		if target.historical || futures || bounded {
-			// 有界替换要保留整段快照中未返回的分钟，包括期货夜盘。
+		writeFrom := firstMinuteTime(out)
+		if replaceRange || target.historical || wholeDay || (auctionPair && strings.HasSuffix(target.from, " "+fallbackMinutes[0])) {
+			// 回读时保留本次响应未返回的本地分钟。
 			if !replaceRange {
 				target.previous, err = s.QueryMinute(code, target.from, fmt.Sprintf("%04d-12-31 23:59", target.year))
 				if err != nil {
 					return result, err
 				}
 			}
-			out, complete = mergeNativeMinutes(target.previous, out, replaceRange)
+			out, complete, err = mergeNativeMinutes(target.previous, out, replaceRange, rules, info.Session)
+			if err != nil {
+				return result, fmt.Errorf("pull: %s: %w", code.Key(), err)
+			}
 			if len(out) == 0 {
 				continue
 			}
@@ -327,24 +336,114 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			err = s.SaveMinuteComplete(code, target.year, target.from, out)
 		} else {
 			// 保留服务器滚动历史窗口之前的本地记录。
-			writeFrom := out[0].Time
-			for _, k := range out[1:] {
-				writeFrom = min(writeFrom, k.Time)
-			}
-			err = s.SaveMinute(code, target.year, writeFrom, out)
+			err = s.SaveMinute(code, target.year, firstMinuteTime(out), out)
 		}
 		if err != nil {
 			return result, err
+		}
+		// 普通增量只统计实际覆盖的尾部。未返回的前缀仅参与快照核对。
+		if replaceRange && !wholeDay && !bounded {
+			for len(out) > 0 && out[0].Time < writeFrom {
+				out = out[1:]
+			}
 		}
 		result.Saved += len(out)
 	}
 	return result, nil
 }
 
+// 午休两侧可能在不同页。完整回补和随后到达的短页都不能使同一根分钟出现两次。
+// 只标记已确认的旧时间，保留用于并发校验的原始快照。
+func replacedMinuteKeys(local, native []*model.KlineMinute, keepDay map[string]bool,
+	rules protocol.InstrumentRules, session protocol.TradingSession) (map[string]bool, error) {
+	fix := rules.KlineTimeFix(protocol.TypeKlineMinute)
+	if fix == nil {
+		return nil, nil
+	}
+	clock := func(m int) string { return fmt.Sprintf(" %02d:%02d", m/60, m%60) }
+	start, end := clock(session.LunchStart), clock(session.LunchEnd)
+	find := func(rows []*model.KlineMinute, key string) (int, bool) {
+		j := sort.Search(len(rows), func(j int) bool { return rows[j].Time >= key })
+		return j, j < len(rows) && rows[j].Time == key
+	}
+	at := func(r *model.KlineMinute) time.Time {
+		// 两份快照的源时间均已在读写边界校验。
+		t, _ := time.Parse(protocol.TimeLayout, r.Time)
+		return t
+	}
+	replaced := make(map[string]bool)
+	check := func(rows, other []*model.KlineMinute) error {
+		for _, row := range rows {
+			if row.Source != "" || !strings.HasSuffix(row.Time, end) || keepDay[row.Time[:10]] {
+				continue
+			}
+			key := row.Time[:10] + start
+			k, found := find(other, key)
+			if !found || other[k].Source != "" {
+				continue
+			}
+			// 同一快照同时给出了两个时间，说明它们是独立记录。
+			if _, both := find(rows, key); both {
+				continue
+			}
+			if _, both := find(other, row.Time); both {
+				continue
+			}
+			bar := other[k]
+			if k == 0 || k+1 == len(other) || other[k-1].Source != "" || other[k+1].Source != "" ||
+				!fix(at(other[k-1]), at(row), at(other[k+1])).Equal(at(bar)) ||
+				row.Open != bar.Open || row.High != bar.High || row.Low != bar.Low || row.Close != bar.Close ||
+				row.Volume != bar.Volume || row.Amount == nil || bar.Amount == nil || *row.Amount != *bar.Amount {
+				return fmt.Errorf("分钟时间冲突 %s 与 %s，无法确认同源", row.Time, key)
+			}
+			replaced[row.Time] = true
+		}
+		return nil
+	}
+	if err := check(local, native); err != nil {
+		return nil, err
+	}
+	return replaced, check(native, local)
+}
+
+func hasAuctionPair(rules protocol.InstrumentRules, session protocol.TradingSession) bool {
+	return rules.Protocol == protocol.ProtocolStandard && session.AuctionMinute() &&
+		(rules.Security == protocol.SecurityStock || rules.Security == protocol.SecurityFund)
+}
+
+// 旧竞价和新首分钟可能包含同一批成交。缺少成对的新记录时不能推断应删除哪一根。
+func checkAuctionOverlap(local, native []*model.KlineMinute, keepDay map[string]bool) error {
+	if len(local) == 0 || len(native) == 0 {
+		return nil
+	}
+	auctions := make(map[string]bool)
+	for _, k := range local {
+		if k.Time[11:] == fallbackMinutes[0] && !keepDay[k.Time[:10]] &&
+			(k.Volume != 0 || k.Amount == nil || *k.Amount != 0) {
+			auctions[k.Time[:10]] = true
+		}
+	}
+	if len(auctions) == 0 {
+		return nil
+	}
+	for _, k := range native {
+		if k.Time[11:] == fallbackMinutes[0] {
+			delete(auctions, k.Time[:10])
+		}
+	}
+	for _, k := range native {
+		if k.Time[11:] == fallbackMinutes[1] && auctions[k.Time[:10]] {
+			return fmt.Errorf("%s 与已存集合竞价可能重复，请核对拆分配置或迁移该日数据", k.Time)
+		}
+	}
+	return nil
+}
+
 // mergeNativeMinutes 保留未返回的本地分钟。没有待复查的合成日时，历史年才可标记完成。
-func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool) ([]*model.KlineMinute, bool) {
+func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool,
+	rules protocol.InstrumentRules, session protocol.TradingSession) ([]*model.KlineMinute, bool, error) {
 	if len(local) == 0 {
-		return native, true
+		return native, true, nil
 	}
 	incoming := make(map[string]bool, len(native))
 	for _, row := range native {
@@ -363,10 +462,19 @@ func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool) ([]
 			keepDay[row.Time[:10]] = true
 		}
 	}
+	if hasAuctionPair(rules, session) {
+		if err := checkAuctionOverlap(local, native, keepDay); err != nil {
+			return nil, false, err
+		}
+	}
+	replaced, err := replacedMinuteKeys(local, native, keepDay, rules, session)
+	if err != nil {
+		return nil, false, err
+	}
 	out := native[:0]
 	writeFrom := ""
 	for _, row := range native {
-		if keepDay[row.Time[:10]] {
+		if keepDay[row.Time[:10]] || replaced[row.Time] {
 			continue
 		}
 		out = append(out, row)
@@ -375,15 +483,15 @@ func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool) ([]
 		}
 	}
 	if len(out) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	for _, row := range local {
 		// 快照替换从读取起点开始，普通删尾写入只从首根原生分钟开始。
-		if (!keepPrefix && row.Time < writeFrom) || (incoming[row.Time] && !keepDay[row.Time[:10]]) {
+		if replaced[row.Time] || (!keepPrefix && row.Time < writeFrom) || (incoming[row.Time] && !keepDay[row.Time[:10]]) {
 			continue
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
-	return out, len(keepDay) == 0
+	return out, len(keepDay) == 0, nil
 }

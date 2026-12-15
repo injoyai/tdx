@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 )
 
 var _ storage.BarStore = (*PullStore)(nil)
+var _ storage.DayTailStore = (*PullStore)(nil)
 var _ storage.MinuteRangeStore = (*PullStore)(nil)
 var _ storage.DefinitionStore = (*PullStore)(nil)
 
@@ -132,22 +134,28 @@ func (s *PullStore) QueryDay(code model.Code, start, end string) ([]*model.Kline
 
 // LastDayTime 查询某代码日线库内最后一条记录的源时间；空库返回空字符串，读取失败返回错误。
 func (s *PullStore) LastDayTime(code model.Code) (string, error) {
-	if err := validateCode(code); err != nil {
+	last, err := s.LastDay(code)
+	if err != nil || last == nil {
 		return "", err
+	}
+	return last.Time, nil
+}
+
+// LastDay 读取最新日线快照，缺库或空表返回 nil。
+func (s *PullStore) LastDay(code model.Code) (*model.KlineDay, error) {
+	if err := validateCode(code); err != nil {
+		return nil, err
 	}
 	ok, err := fileExists(s.DayFile(code))
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", nil
+	if err != nil || !ok {
+		return nil, err
 	}
 	db, release, err := s.openDay(code)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer release()
-	return LastTime(db, new(model.KlineDay))
+	return lastDay(db)
 }
 
 // LastMinuteTime 查询某代码指定年份分钟库内最后一条记录的源时间；空库返回空字符串，读取失败返回错误。
@@ -173,6 +181,15 @@ func (s *PullStore) LastMinuteTime(code model.Code, year int) (string, error) {
 // SaveDay 打开某代码日线库并增量写入（删除 Time>=from 后插入，事务内幂等）。
 // 空数据直接跳过（不打开库文件，避免创建空库）。
 func (s *PullStore) SaveDay(code model.Code, from string, ks []*model.KlineDay) error {
+	return s.saveDay(code, from, nil, ks, false)
+}
+
+// ReplaceDayTail 在同一事务中核对最新日线并替换尾部，previous 为 nil 表示预期空表。
+func (s *PullStore) ReplaceDayTail(code model.Code, from string, previous *model.KlineDay, rows []*model.KlineDay) error {
+	return s.saveDay(code, from, previous, rows, true)
+}
+
+func (s *PullStore) saveDay(code model.Code, from string, previous *model.KlineDay, ks []*model.KlineDay, checkTail bool) error {
 	if err := validateCode(code); err != nil {
 		return err
 	}
@@ -182,12 +199,38 @@ func (s *PullStore) SaveDay(code model.Code, from string, ks []*model.KlineDay) 
 	if err := model.ValidateDays(from, ks); err != nil {
 		return err
 	}
+	if checkTail {
+		if previous != nil {
+			if err := model.ValidateSourceTime(previous.Time, time.DateOnly); err != nil {
+				return err
+			}
+			if from < previous.Time {
+				return fmt.Errorf("sqlite: 日线替换起点 %s 早于快照末日 %s", from, previous.Time)
+			}
+		}
+		for _, row := range ks {
+			if row.Time < from {
+				return fmt.Errorf("sqlite: 日线 %s 早于替换起点 %s", row.Time, from)
+			}
+		}
+	}
 	db, release, err := s.openDay(code)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return upsertDay(db, from, ks)
+	return transaction(db, func(session *xorm.Session) error {
+		if checkTail {
+			current, err := lastDay(session)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(current, previous) {
+				return storage.ErrDayTailChanged
+			}
+		}
+		return writeDay(session, from, ks)
+	})
 }
 
 // SaveMinute 原子保存分钟数据及仍然有效的分笔覆盖标记。

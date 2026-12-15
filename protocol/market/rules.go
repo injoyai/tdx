@@ -16,7 +16,7 @@ const (
 // KlineInfo 记录请求类型及原始解码量转为最小单位的倍率。
 type KlineInfo struct {
 	Category    uint8
-	VolumeScale int64 // 转为股数或张数的倍率，0 表示协议不提供成交量
+	VolumeScale int64 // 转为股数或张数的倍率。Fields.Volume 为真时必须大于 0。
 }
 
 // ToStorageVolume 换算为最小单位；禁止零/负倍率、负数量和整数溢出。
@@ -153,6 +153,7 @@ type InstrumentRules struct {
 	MinuteMiddlewares                     MinuteMiddlewares `json:"-"`
 	MinuteRevision                        uint64            `json:"-"` // 路由内的运行时配置版本，仅用于检测并发修改
 	fixLunch                              bool
+	minuteClockWrap                       bool
 	Quote                                 QuoteRule
 	TimeShare, Trade                      TickRule
 
@@ -164,6 +165,11 @@ type InstrumentRules struct {
 	StandardMinuteVolumeDivisor int64
 	FinanceSharesScale          float64
 	FinanceAmountScale          float64
+}
+
+// MinuteClockWraps 表示同一源日期的分钟线可能按报文顺序从 23:59 回到 00:00。
+func (m InstrumentRules) MinuteClockWraps() bool {
+	return m.Protocol == ProtocolExtended && (m.Security == SecurityFuture || m.minuteClockWrap)
 }
 
 func (m *InstrumentRules) setTickVolume(scale int64) {
@@ -190,7 +196,7 @@ func (m InstrumentRules) KlineVolumeScale(category uint8) int64 {
 // HasKlineVolume 报告该市场及周期是否提供可用的成交数量。
 func (m InstrumentRules) HasKlineVolume(category uint8) bool {
 	rule := m.Kline(category, KlinePage)
-	return rule.Supported && rule.Fields.Volume
+	return rule.Supported && rule.Fields.Volume && rule.VolumeScale > 0
 }
 
 // PriceScale 将标准报价解码值校准到品种固定精度或代码表提供的精度。
@@ -254,6 +260,9 @@ func (m InstrumentRules) StandardKlineBusinessVolume(volume int64, category uint
 	}
 	scale := m.KlineVolumeScale(category)
 	if scale <= 0 {
+		if m.Kline(category, KlinePage).Fields.Volume {
+			return 0, fmt.Errorf("周期 %d 的成交量倍率无效", category)
+		}
 		return 0, nil
 	}
 	if kind == KindIndex {

@@ -55,3 +55,40 @@ func enableTestAuction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMinuteKlinesUseBusinessFields(t *testing.T) {
+	t.Cleanup(markettest.SnapshotMinutes())
+	err := protocol.MarketSH.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+		v := 2200.0
+		day.Bars[0] = protocol.MinuteBar{Time: day.Date + " 09:32", Open: 11, High: 12, Low: 10, Close: 11, Volume: 200, Amount: &v}
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := respondingTestClient(t, false, func(_, _ []byte) []byte {
+		return completionStandardBars([]uint32{20261009, 20261009}, []uint16{571, 573}, false)
+	})
+	r, err := c.GetKlineMinuteUntil("sh.600000", func(k Kline) bool { return k.Time == "2026-10-09 09:31" })
+	if err != nil || r.Count != 2 {
+		t.Fatal(r, err)
+	}
+	ks, err := r.Klines()
+	if err != nil || len(ks) != 2 {
+		t.Fatal(ks, err)
+	}
+	first := ks[0]
+	if first.Time.Format(protocol.TimeLayout) != "2026-10-09 09:32" || first.Open != 11 || first.High != 12 ||
+		first.Low != 10 || first.Close != 11 || first.Volume != 2 || first.Amount != 2200 || ks[:1].VWAP() != 11 || ks[1].Last != 11 {
+		t.Fatal(ks)
+	}
+	raw, err := r.StandardResponse()
+	if err != nil || raw.List[0].Time.Format(protocol.TimeLayout) != "2026-10-09 09:31" ||
+		raw.List[0].Close != 10 || raw.List[0].Amount != 1000 || raw.List[1].Last != 10 {
+		t.Fatal(raw, err)
+	}
+	r.List[0].Amount = nil
+	if got, err := r.Klines(); err == nil || got != nil {
+		t.Fatal("missing business amount accepted", got, err)
+	}
+}

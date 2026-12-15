@@ -11,6 +11,7 @@ import (
 	"github.com/injoyai/tdx/v2"
 	"github.com/injoyai/tdx/v2/extend/model"
 	"github.com/injoyai/tdx/v2/extend/storage"
+	"github.com/injoyai/tdx/v2/internal/markettest"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -178,6 +179,124 @@ func TestMinuteRangeMiddleware(t *testing.T) {
 			mark, err := s.QueryMinuteCoverage(code, 2025)
 			if err != nil || (name == "fallback" && (mark == nil || mark.Through != "2025-01-07 00:00" || !mark.TradeFallback)) || (name == "split" && mark != nil) {
 				t.Fatal(err, mark)
+			}
+		})
+	}
+}
+
+func TestMinuteAuctionLayoutChange(t *testing.T) {
+	for _, mode := range []string{"backfill", "fallback", "incremental", "historical"} {
+		t.Run(mode, func(t *testing.T) {
+			reset := markettest.SnapshotMinutes()
+			t.Cleanup(reset)
+			if err := protocol.MarketSZ.Use(protocol.SplitAuction); err != nil {
+				t.Fatal(err)
+			}
+			amount := 6700.0
+			client := &rangeClient{minuteMiddlewareClient: &minuteMiddlewareClient{requests: map[string]int{}}, rows: []tdx.Kline{
+				{Time: "2025-01-06 09:31", Open: 10, High: 12, Low: 10, Close: 11, Volume: 600, Amount: &amount},
+			}}
+			code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
+			cfg := Config{Store: minuteTestStore(t), Codes: []string{code.Key()}, Pool: fixedPool{client}, Minute: true, StartAt: "20250106", EndAt: "20250106"}
+			open := func() *Service {
+				s, err := New(&cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.Close() })
+				return s
+			}
+			s := open()
+			if err := s.Update(true); err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.QueryMinute(code, "", "")
+			if err != nil || len(before) != 2 || before[0].Volume != 100 || before[1].Volume != 500 ||
+				before[0].Amount == nil || before[1].Amount == nil || *before[0].Amount+*before[1].Amount != amount {
+				t.Fatal(before, err)
+			}
+			reset()
+			switch mode {
+			case "fallback":
+				if err := protocol.MarketSZ.Use(protocol.TradeFallback); err != nil {
+					t.Fatal(err)
+				}
+			case "incremental", "historical":
+				cfg.EndAt = ""
+			}
+			s = open()
+			if mode == "incremental" || mode == "historical" {
+				now := s.Start().Add(10 * time.Hour)
+				if mode == "historical" {
+					now = now.AddDate(1, 0, 0)
+				}
+				err = pullMinutes(s, code, now, func(from string) ([]*model.KlineMinute, error) {
+					return []*model.KlineMinute{minuteRow(client.rows[0])}, nil
+				}, nil)
+			} else {
+				err = s.UpdateWithOptions(t.Context(), UpdateOptions{AllowEarly: true, Recheck: true})
+			}
+			if err == nil || !strings.Contains(err.Error(), "集合竞价") {
+				t.Fatalf("应报告拆分口径冲突，得到 %v", err)
+			}
+			if after, err := s.QueryMinute(code, "", ""); err != nil || !reflect.DeepEqual(after, before) {
+				t.Fatalf("竞价和首分钟应保留原值，得到 %+v, %v", after, err)
+			}
+			if mark, err := s.QueryMinuteCoverage(code, 2025); err != nil || mark != nil {
+				t.Fatal("冲突时不应扩大覆盖范围", mark, err)
+			}
+		})
+	}
+}
+
+func TestMinuteLunchBackfill(t *testing.T) {
+	const date = "2025-01-06 "
+	at := func(clock string, volume int64) *model.KlineMinute {
+		amount := float64(volume) * 10
+		return &model.KlineMinute{Time: date + clock, Open: 10, High: 11, Low: 9, Close: 10, Volume: volume, Amount: &amount}
+	}
+	early, prev, raw, fixed, next := at("11:28", 100), at("11:29", 200), at("13:00", 300), at("11:30", 300), at("13:01", 400)
+	original := []*model.KlineMinute{early, prev, raw}
+	corrected := []*model.KlineMinute{prev, fixed, next}
+	want := []*model.KlineMinute{early, prev, fixed, next}
+	independent := []*model.KlineMinute{prev, fixed, raw, next}
+	changed := *fixed
+	changed.Close++
+	trade := at("09:31", 100)
+	trade.Source = model.MinuteSourceTrade
+	tomorrow := &model.KlineMinute{Time: "2025-01-07 09:31", Volume: 500}
+	for _, tc := range []struct {
+		name            string
+		old, rows, want []*model.KlineMinute
+		conflict        bool
+	}{
+		{"correct", original, corrected, want, false},
+		{"keep entire synthetic date", []*model.KlineMinute{trade, prev, raw},
+			[]*model.KlineMinute{prev, fixed, next, tomorrow}, []*model.KlineMinute{trade, prev, raw, tomorrow}, false},
+		{"same key missing right neighbor", original, original[1:], original, false},
+		{"shorter response after correction", want, original[1:], want, false},
+		{"two actual bars", original[1:], independent, independent, false},
+		{"previously independent", independent, corrected, independent, false},
+		{"different values", original, []*model.KlineMinute{prev, &changed, next}, original, true},
+		{"missing context", original, corrected[1:], original, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := minuteTestService(t, Config{Codes: []string{"sz.000001"}, StartAt: "20250106", EndAt: "20250107"})
+			code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
+			if err := s.SaveMinute(code, 2025, "", tc.old); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				err := pullMinutes(s, code, s.Start().AddDate(1, 0, 0), func(string) ([]*model.KlineMinute, error) {
+					return append([]*model.KlineMinute(nil), tc.rows...), nil
+				}, nil)
+				if (err != nil) != tc.conflict {
+					t.Fatalf("conflict=%v, err=%v", tc.conflict, err)
+				}
+				got, err := s.QueryMinute(code, "", "")
+				if err != nil || !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("got %d rows, want %d rows, err=%v", len(got), len(tc.want), err)
+				}
 			}
 		})
 	}

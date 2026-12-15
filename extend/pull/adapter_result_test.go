@@ -30,12 +30,12 @@ func TestFetchResultFilteringAndPartialSave(t *testing.T) {
 	c := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	failure := errors.New("write failed")
 	store := &failingYearStore{BarStore: testStore(t.Name()), year: 2025, err: failure}
-	s, err := New(&Config{Store: store, Codes: []string{"sz.000001"}, StartAt: "20240101"})
+	s, err := New(&Config{Store: store, Codes: []string{"sz.000001"}, StartAt: "20240102"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	day, err := saveDaysResult(s, c, "2024-01-02", []*model.KlineDay{{Time: "2024-01-01"}, {Time: "2024-01-03"}, {Time: "2024-01-02"}})
+	day, err := pullDaysResult(s, c, dayResponse(t, "2024-01-02", tdx.Kline{Time: "2024-01-01"}, tdx.Kline{Time: "2024-01-03"}, tdx.Kline{Time: "2024-01-02"}))
 	if err != nil || !day.Known || day.Fetched != 3 || day.Saved != 2 || day.LatestTime != "2024-01-03" {
 		t.Fatal(day, err)
 	}
@@ -135,15 +135,17 @@ func TestMinuteAuctionResume(t *testing.T) {
 	for _, tc := range []struct {
 		input     string
 		old, next int64
+		from      string
 		saved     int
 	}{
-		{"sz.000001", 0, 100, 2},
-		{"sz.000001", 100, 0, 2},
-		{"sz.000001", 100, 100, 2},
-		{"sh.510300", 0, 100, 2},
-		{"bj.920001", 100, 0, 2},
-		{"sh.000001", 100, 100, 1},
-		{"us.AAPL", 100, 100, 1},
+		{"sz.000001", 0, 100, first, 2},
+		{"sz.000001", 100, 0, first, 2},
+		{"sz.000001", 100, 100, first, 2},
+		{"sh.510300", 0, 100, first, 2},
+		{"bj.920001", 100, 0, first, 2},
+		{"sh.000001", 100, 100, first, 1},
+		{"hk/stock.00700", 100, 100, first, 1},
+		{"us.AAPL", 100, 100, "2026-01-05 00:00", 2},
 	} {
 		t.Run(fmt.Sprintf("%s/%d-to-%d", tc.input, tc.old, tc.next), func(t *testing.T) {
 			c, err := ParseCode(tc.input)
@@ -156,8 +158,8 @@ func TestMinuteAuctionResume(t *testing.T) {
 			}
 			now := time.Date(2026, 1, 5, 9, 32, 0, 0, protocol.Location())
 			result, err := pullMinutesResult(s, c, now, func(from string) ([]*model.KlineMinute, error) {
-				if from != first {
-					t.Fatalf("raw minute boundary = %q", from)
+				if from != tc.from {
+					t.Fatalf("raw minute boundary = %q, want %q", from, tc.from)
 				}
 				return pair(tc.next), nil
 			}, nil)
@@ -198,5 +200,25 @@ func TestMinuteAuctionRollback(t *testing.T) {
 	rows, err := s.QueryMinute(c, "", "")
 	if err != nil || len(rows) != 2 || rows[0].Time != auction || rows[0].Volume != 100 || rows[1].Time != first || rows[1].Volume != 200 {
 		t.Fatal("old auction pair not preserved", rows, err)
+	}
+}
+
+func TestMinuteAuctionOverlapOnlyChecksPairedTimes(t *testing.T) {
+	const day = "2026-01-05 "
+	zero := 0.0
+	open := &model.KlineMinute{Time: day + "09:30", Volume: 100}
+	first := &model.KlineMinute{Time: day + "09:31", Volume: 200}
+	for _, tc := range []struct {
+		name            string
+		local, incoming []*model.KlineMinute
+	}{
+		{"zero placeholder", []*model.KlineMinute{{Time: open.Time, Amount: &zero}}, []*model.KlineMinute{first}},
+		{"complete pair", []*model.KlineMinute{open, first}, []*model.KlineMinute{open, first}},
+		{"later page", []*model.KlineMinute{open, first}, []*model.KlineMinute{{Time: day + "09:32"}}},
+		{"different day", []*model.KlineMinute{open, first}, []*model.KlineMinute{{Time: "2026-01-06 09:31"}}},
+	} {
+		if err := checkAuctionOverlap(tc.local, tc.incoming, nil); err != nil {
+			t.Error(tc.name, err)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package market
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -18,6 +19,7 @@ func TestTradingSessionClock(t *testing.T) {
 		{"domestic last", DomesticSession, 239, "15:00"},
 		{"continuous 121st", TradingSession{Open: 570}, 120, "11:31"},
 		{"continuous first", TradingSession{Open: 570}, 0, "09:31"},
+		{"continuous last", TradingSession{Open: 23*60 + 58}, 0, "23:59"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.session.HourMinute(tc.index)
@@ -50,6 +52,11 @@ func TestTradingSessionCapabilities(t *testing.T) {
 	}
 	if _, err := DomesticSession.HourMinute(24 * 60); err == nil {
 		t.Fatal("clock beyond day accepted")
+	}
+	for _, s := range []TradingSession{DomesticSession, continuous} {
+		if _, err := s.HourMinute(math.MaxInt); err == nil {
+			t.Fatal("overflowing index accepted", s)
+		}
 	}
 }
 

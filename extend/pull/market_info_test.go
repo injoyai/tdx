@@ -20,7 +20,7 @@ func TestMarketInfoRouting(t *testing.T) {
 	}{
 		{"sh.110075", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 4, 7, 10, 10},
 		{"sz.127045", protocol.MarketSZ, protocol.ProtocolStandard, protocol.KindStock, 4, 7, 10, 10},
-		{"sh.019001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, 100, 100},
+		{"sh.019001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, 0, 0},
 		{"sz.000001", protocol.MarketSZ, protocol.ProtocolStandard, protocol.KindStock, 9, 7, protocol.SharesPerLot, protocol.SharesPerLot},
 		{"sh.510300", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindStock, 9, 7, protocol.SharesPerLot, protocol.SharesPerLot},
 		{"sh.000001", protocol.MarketSH, protocol.ProtocolStandard, protocol.KindIndex, 9, 7, protocol.SharesPerLot, 0},

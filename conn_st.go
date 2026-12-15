@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"slices"
 	"time"
 
 	"github.com/injoyai/ios"
@@ -163,7 +162,7 @@ func (c *StConn) standardQuotes(instruments []protocol.Instrument, infos []proto
 	return c.getStandardQuotes(instruments, infos)
 }
 
-// GetCode 获取标准市场代码的一页；北交所先合并报表和预置指数再分页。
+// GetCode 获取标准市场代码的一页，报表来源按合并后的名录分页。
 func (c *StConn) GetCode(ex protocol.Exchange, start uint32, count uint16) (*CodeResp, error) {
 	if err := codePageBounds(ex, start, count); err != nil {
 		return nil, err
@@ -185,7 +184,7 @@ func (c *StConn) GetCode(ex protocol.Exchange, start uint32, count uint16) (*Cod
 	return codePage(standardCodes(ex, r), 0, count), nil
 }
 
-// GetCodeAll 获取标准市场完整代码列表，北交所报表末尾补入缺少的预置指数。
+// GetCodeAll 获取标准市场代码列表，报表原始记录在前，中间件补充的代码在后。
 func (c *StConn) GetCodeAll(ex protocol.Exchange) (*CodeResp, error) {
 	if err := protocolExchange(ex, false); err != nil {
 		return nil, err
@@ -197,7 +196,7 @@ func (c *StConn) GetCodeAll(ex protocol.Exchange) (*CodeResp, error) {
 	return standardCodes(ex, r), nil
 }
 
-// GetCount 返回标准市场品种数量；北交所统计包含预置指数。
+// GetCount 返回标准市场品种数量。
 func (c *StConn) GetCount(ex protocol.Exchange) (int, error) {
 	if err := protocolExchange(ex, false); err != nil {
 		return 0, err
@@ -374,10 +373,18 @@ func (c *StConn) getStandardCodeAll(exchange protocol.Exchange) (*protocol.CodeR
 		if err != nil {
 			return nil, fmt.Errorf("市场 %d: %w", exchange, err)
 		}
-		if exchange == protocol.ExchangeBJ {
-			for _, index := range bjIndexCodes() {
-				if !slices.ContainsFunc(list, func(row *protocol.Code) bool { return row.Code == index.Code }) {
-					list = append(list, index)
+		// 空报表不能证明市场没有品种，不能作为全量快照发布。
+		if len(list) == 0 {
+			return nil, fmt.Errorf("市场 %d: %s 未包含有效证券记录", exchange, route.Report.Member)
+		}
+		if extra := exchange.SupplementalCodes(); len(extra) > 0 {
+			reported := make(map[string]bool, len(list))
+			for _, item := range list {
+				reported[item.Code] = true
+			}
+			for _, entry := range extra {
+				if !reported[entry.Code] {
+					list = append(list, &protocol.Code{Code: entry.Code, Name: entry.Name})
 				}
 			}
 		}
@@ -414,32 +421,21 @@ func (c *StConn) getStandardCodeAll(exchange protocol.Exchange) (*protocol.CodeR
 
 // GetStockCodeAll 获取所有股票代码,带前缀例sz.000001
 func (c *StConn) GetStockCodeAll() ([]string, error) {
-	return c.codeList(nil, protocol.IsStock, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
+	return c.codeList(protocol.IsStock, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
 }
 
 // GetETFCodeAll 获取所有ETF代码,带前缀例sz.159399
 func (c *StConn) GetETFCodeAll() ([]string, error) {
-	return c.codeList(nil, protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
+	return c.codeList(protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
 
-// 北交所报表未完整收录交易所公布的指数。每次返回独立记录，供代码快照和指数列表共用。
-func bjIndexCodes() []*protocol.Code {
-	return []*protocol.Code{
-		{Code: "899050", Name: "北证50"},
-		{Code: "899601", Name: "北证专精特新"},
-	}
-}
-
-// GetIndexCodeAll 获取沪深指数代码并附加北交所预置指数，返回带市场前缀的代码。
+// GetIndexCodeAll 从沪深北代码列表筛选指数，返回带市场前缀的代码。
 func (c *StConn) GetIndexCodeAll() ([]string, error) {
-	var indexes []string
-	for _, index := range bjIndexCodes() {
-		indexes = append(indexes, (protocol.Instrument{Exchange: protocol.ExchangeBJ, Code: index.Code}).String())
-	}
-	return c.codeList(indexes, protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ)
+	return c.codeList(protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
 }
 
-func (c *StConn) codeList(ls []string, match func(string) bool, exchanges ...protocol.Exchange) ([]string, error) {
+func (c *StConn) codeList(match func(string) bool, exchanges ...protocol.Exchange) ([]string, error) {
+	var ls []string
 	for _, ex := range exchanges {
 		resp, err := c.getStandardCodeAll(ex)
 		if err != nil {
@@ -527,7 +523,7 @@ func (c *StConn) GetGbbq(code string) (*protocol.GbbqResp, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.SendFrame(f)
+	result, err := c.SendFrame(f, i)
 	if err != nil {
 		return nil, err
 	}
@@ -913,6 +909,13 @@ func (*StConn) decode(f *protocol.Response, val any) (resp any, err error) {
 		resp, err = protocol.MKline.Decode(f.Data, val.(protocol.KlineCache))
 
 	case protocol.TypeGbbq:
+		// 空响应可不带证券身份。其余响应在记录数之前回显市场和六位代码。
+		if i, ok := val.(protocol.Instrument); ok && len(f.Data) >= 11 {
+			empty := len(f.Data) == 11 && [11]byte(f.Data) == [11]byte{}
+			if !empty && (f.Data[2] != i.Exchange.Uint8() || string(f.Data[3:9]) != i.Code) {
+				return nil, fmt.Errorf("股本变迁响应品种与请求不一致: 请求 %s，收到 %d.%q", i, f.Data[2], f.Data[3:9])
+			}
+		}
 		resp, err = protocol.MGbbq.Decode(f.Data)
 
 	case protocol.TypeBlockMeta:

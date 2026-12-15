@@ -13,9 +13,9 @@ import (
 
 type resultTestUnit struct {
 	mockUnit
-	dayCalls    int
-	dayError    error
-	day, minute FetchResult
+	dayCalls, minuteCalls int
+	dayError              error
+	day, minute           FetchResult
 }
 
 func (u *resultTestUnit) FetchDayResult(*Service, model.Code) (FetchResult, error) {
@@ -26,14 +26,26 @@ func (u *resultTestUnit) FetchDayResult(*Service, model.Code) (FetchResult, erro
 	return u.day, nil
 }
 func (u *resultTestUnit) FetchMinuteResult(*Service, model.Code) (FetchResult, error) {
+	u.minuteCalls++
 	return u.minute, nil
 }
 
-func TestNoEventKeepsLegacyUnitEntryPoints(t *testing.T) {
-	s := testService(t)
-	u := &resultTestUnit{mockUnit: mockUnit{name: "test"}}
-	if err := s.updateUnit(u); err != nil || u.dayCalls != 0 {
-		t.Fatal("result methods replaced the legacy entry point without an event subscriber", u.dayCalls, err)
+func TestResultUnitDispatchIndependentOfOnEvent(t *testing.T) {
+	for name, onEvent := range map[string]func(Event){
+		"without_event": nil,
+		"with_event":    func(Event) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testService(t)
+			s.cfg.OnEvent = onEvent
+			u := &resultTestUnit{mockUnit: mockUnit{name: "test"}, dayError: temporaryTestError{errors.New("try again")}}
+			if err := s.updateUnit(u); err != nil {
+				t.Fatal(err)
+			}
+			if u.dayCalls != 2 || u.minuteCalls != 1 {
+				t.Fatalf("result calls: day=%d minute=%d, want 2 and 1", u.dayCalls, u.minuteCalls)
+			}
+		})
 	}
 }
 

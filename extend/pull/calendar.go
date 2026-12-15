@@ -113,7 +113,8 @@ func MinuteToSessions(ks []*model.KlineMinute, n int, sessions []TradingSession)
 	}
 	var previous bucket
 	var out []*model.KlineMinute
-	for _, k := range input {
+	start := 0
+	for pos, k := range input {
 		t, _ := time.Parse("2006-01-02 15:04", k.Time)
 		var current bucket
 		found := false
@@ -129,10 +130,10 @@ func MinuteToSessions(ks []*model.KlineMinute, n int, sessions []TradingSession)
 				if t.Before(begin) || t.After(end) {
 					continue
 				}
-				elapsed := int64(t.Sub(begin) / time.Second)
+				elapsed := int(t.Sub(begin) / time.Minute)
 				index := -1 // 开始时刻单独保留
 				if elapsed > 0 {
-					index = int((elapsed - 1) / (int64(n) * 60))
+					index = (elapsed - 1) / n
 				}
 				current, found = bucket{anchor: begin.Format("2006-01-02 15:04"), session: i, index: index}, true
 				break
@@ -144,20 +145,14 @@ func MinuteToSessions(ks []*model.KlineMinute, n int, sessions []TradingSession)
 		if !found {
 			return nil, fmt.Errorf("pull: %s 不在配置的交易时段内", t.Format(time.RFC3339))
 		}
-		if len(out) == 0 || current != previous {
-			copy := *k
-			out = append(out, &copy)
-		} else {
-			last := out[len(out)-1]
-			last.High, last.Low = max(last.High, k.High), min(last.Low, k.Low)
-			last.Close, last.Time = k.Close, k.Time
-			last.Volume += k.Volume
-			last.Amount = sumAmount(last.Amount, k.Amount)
-			if k.Source != "" {
-				last.Source = k.Source
-			}
+		if pos > 0 && current != previous {
+			out = append(out, mergeMinutes(input[start:pos]))
+			start = pos
 		}
 		previous = current
+	}
+	if start < len(input) {
+		out = append(out, mergeMinutes(input[start:]))
 	}
 	return out, nil
 }

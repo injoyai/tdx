@@ -64,8 +64,9 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 	if err != nil {
 		return nil, err
 	}
-	// 期货同一源日期的夜盘可能在 00:00 所在页之前。读到更早的日期才可停页。
-	wholeDay := protocol.IsIntraday(category) && i.Kind() == protocol.SecurityFuture
+	// 午夜所在页之后可能还有同一源日期的记录，读到更早日期才可停页。
+	rules, _ := i.Rules()
+	wholeDay := protocol.IsIntraday(category) && rules.MinuteClockWraps()
 	var out []tdx.Kline
 	err = p.DoContext(s.Context(), func(c tdx.Client) error {
 		c = tdx.WithContext(s.Context(), c)
@@ -128,25 +129,9 @@ func (u *exUnit) FetchDayResult(s *Service, code model.Code) (FetchResult, error
 		return FetchResult{Known: true}, err
 	}
 	info, _ := i.Rules()
-	last, err := s.LastDayTime(code)
-	if err != nil {
-		return FetchResult{Known: true}, err
-	}
-	from := max(last, s.Start().Format(time.DateOnly))
-	bars, err := u.bars(s, code, info.Day.Category, from)
-	if err != nil {
-		return FetchResult{Known: true}, err
-	}
-	out := make([]*model.KlineDay, 0, len(bars))
-	for _, k := range bars {
-		row := &model.KlineDay{
-			Time: k.Time, Open: k.Open, High: k.High,
-			Low: k.Low, Close: k.Close, Volume: k.Volume,
-		}
-		row.Amount = k.Amount
-		out = append(out, row)
-	}
-	return saveDaysResult(s, code, from, out)
+	return pullDaysResult(s, code, func(from string) ([]tdx.Kline, error) {
+		return u.bars(s, code, info.Day.Category, from)
+	})
 }
 
 // FetchMinute 多年份共用一次分页，成功扫描后才提交年度完成标记。

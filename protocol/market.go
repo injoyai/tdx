@@ -8,6 +8,7 @@ type (
 	RouteInfo        = market.RouteInfo
 	ProductInfo      = market.ProductInfo
 	CodeSource       = market.CodeSource
+	CodeEntry        = market.CodeEntry
 	MarketCode       = market.Code
 	KlineAmount      = market.KlineAmount
 	MarketInfo       = market.MarketInfo
@@ -112,6 +113,10 @@ func NewMarket(def MarketDef) (Market, error) { return market.New(def) }
 
 // Register adds a market and all its wire routes at application startup.
 func Register(m Market) error { return market.Register(m) }
+
+// WithCodes imports additional index codes for a report-backed market, e.g.
+// MarketID("bj/index"). An empty list clears all supplements, including defaults.
+func WithCodes(entries []CodeEntry) MarketMiddleware { return market.WithCodes(entries) }
 
 // StandardRules returns the base rules for an existing 7709 layout and security kind.
 func StandardRules(kind SecurityKind) InstrumentRules { return market.StandardRulesFor(kind) }

@@ -3,11 +3,12 @@
 - **项目**：通达信(tdx)协议 Go 实现（标准行情 7709 + 盘后数据 report file + 扩展行情 exhq 7727）。
 - **技术栈**：Go 1.25+，类型转换使用 `github.com/injoyai/conv`，日志使用标准库 `log/slog`。SDK 不修改全局日志配置；ios 的通讯日志通过私有适配器接入 slog，旧 logs 仅作为 ios 的间接依赖保留。
 - **目录**：
-  - 根包是 tdx SDK：client_interface.go 定义统一接口，client.go 为市场路由，conn_st.go / conn_ex.go 提供标准／扩展协议业务连接，conn.go 为内部传输，query.go 为共享查询。根包与 protocol 不导入 extend；报价精度只在连接内部保存 Decimal。
+  - 根包是 tdx SDK：client_interface.go 定义统一接口，client.go 为市场路由，conn_st.go / conn_ex.go 提供标准／扩展协议业务连接，conn.go 为内部传输，query.go 为共享查询。报价精度只在连接内部保存 Decimal。
   - `protocol/`：协议帧、编解码、市场规则及行情计算。
   - `extend/`：基于 SDK 的扩展。pull 获取元数据快照并同步行情；model 提供业务记录与快照；metadata 集中提供 Codes、Gbbq、Workday 内存查询；metadata/httpclient 提供显式 HTTP 刷新；storage 仅定义行情 BarStore 契约，storage/sqlite 集中实现 SQLite/XORM。local、export、spider、httpserver 分别负责文件读写、CSV、第三方数据源和 HTTP 服务。应用负责组件组装、调度、快照发布及资源关闭，不恢复 manage。其他行情后端由应用实现 BarStore；元数据获取不绑定存储，持久化由应用选择，不内置 MySQL。
-  - `lib/`：原始股本文件解密、update、zip 工具；北交所代码由 Client.GetCodeAll(ExchangeBJ) 获取。
+  - `lib/`：原始股本文件解密、update、zip 工具。
   - `examples/`：独立可运行示例，见 examples/README.md；`docs/` 保存接口、架构、迁移文档，图片集中在 docs/images。目录见 docs/structure.md，数据边界见 docs/data-architecture.md。
+- **依赖边界**　`protocol` 和根包 `tdx` 必须能脱离 `extend` 独立构建和使用。两者禁止依赖 `extend`，也禁止为兼容 `extend` 增设或保留字段、接口、序列化规则和行为分支。扩展所需的适配、兼容与迁移全部由 `extend` 自行处理。
 - **外部依赖**：真实连接通达信服务器（`Dial*`/`DialDefault`）；示例与测试大多需要联网，测试可能因行情服务器/数据源而异，失败时先排查网络与数据可用性。
 
 ### 8.2 输出数据统一放 `./output/`（约定）
@@ -28,6 +29,7 @@
 
 ### 8.4 证券代码与市场前缀
 
+- **北交所证券代码名录**　`Client.GetCodeAll(ExchangeBJ)` 只从通达信报表获取名录，不从北交所官网或其他第三方抓取。报表缺少的指数通过 [`bj/index` 中间件](docs/unified-client.md#北交所指数名录)枚举补充。此限制仅适用于名录来源，不限制应用主动调用 `extend/spider` 的新浪、同花顺接口。
 - 证券查询接受 `市场.代码` 或已注册的 `完整市场键.代码`，按第一个点分隔。市场键输入不区分大小写，规范输出使用小写。仅 `sh`、`sz`、`bj` 可直接拼接六位数字，如 `sh600000`、`sz000001`、`bj899050`。禁止裸代码、市场后缀、数字市场号和中文名称。代码主体按市场规则处理，港美股统一大写，期货和自定义合约保留大小写。
 - 通过 `MarketInfo.Products` 注册交易所与品种的组合，品种可共用协议编号，完整键，按 `Instrument.Kind()` 校验。沪市支持 `sh/stock`、`sh/index`、`sh/fund`、`sh/bond`、`sh/block`，深圳支持前四类，北京支持股票和指数。简写和完整写法只对应一个存储键与拉取任务，如 `sh.600000`、`sh/stock.600000` 均存为 `sh` 下的 `sh600000`。
 - 多个协议编号共用市场简称时，各路由须有独立的完整键。港股可用 `hk.00700`、`hk.02800`、`hk.HSI`，已知路由时用 `hk/stock.00700`、`hk/fund.02800`、`hk/index.HSI`。
@@ -73,6 +75,7 @@
 ### 8.9 全局禁止特殊处理
 
 - 全仓禁止为单只证券、单个日期、单台服务器、单条记录或某次验证样本添加临时分支、白名单、硬编码倍率、数据补丁或绕过校验的兜底。规则适用于协议、SDK、拉取、存储及其他调用方。
+- **任何特殊处理都必须事先获得用户明确确认。** 如确需例外，先说明通用规则为何无法满足需求、拟采用的处理方式、适用范围及风险。未经确认不得实施。用户对一般修复或优化的授权不包含特例，已确认的特例仅限约定范围，仍须满足第 8.10 节的证据要求。
 - 同一数据契约使用同一处理规则。协议、来源、市场、品种分类或周期确有差异时，按可验证的公开契约或报文规则统一建模。行情单位与字段语义由市场定义和品种规则提供，调用方通过 `protocol.Instrument.Rules()` 读取。已定义的代码格式与市场路由规则用于识别品种，不用于为单个代码覆盖数据口径。
 
 ### 8.10 全局禁止将未确认的内容写入代码

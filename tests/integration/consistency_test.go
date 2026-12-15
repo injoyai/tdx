@@ -238,6 +238,46 @@ func TestConsistencyHongKongFundStorage(t *testing.T) {
 	}
 }
 
+func TestConsistencyMinuteAggregation(t *testing.T) {
+	// 前五分钟无已知价格，第二组只有一笔成交，第三组沿用成交价。
+	bars, err := (protocol.Trades{{Time: "09:37", Price: 10, Volume: 1, Number: 2}}).Klines("20260105")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars = bars[1:16] // 去掉独立的竞价，让四个入口使用相同的分组。
+	var minutes []*model.KlineMinute
+	for _, k := range bars {
+		minutes = append(minutes, &model.KlineMinute{
+			Time: k.Time.Format(protocol.TimeLayout), Open: k.Open, High: k.High, Low: k.Low, Close: k.Close,
+			Volume: protocol.ToShares(k.Volume), Amount: &k.Amount, Source: model.MinuteSourceTrade,
+		})
+	}
+	grid, err := bars.Merge241(5)
+	if err != nil || len(grid) != 49 {
+		t.Fatalf("Merge241 got %d bars, %v", len(grid), err)
+	}
+	sessions, err := pull.MinuteToSessions(minutes, 5, []pull.TradingSession{{StartMinute: 570, EndMinute: 690}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed, period := bars.Merge(5), pull.MinuteToPeriod(minutes, 5)
+	if len(fixed) != 3 || len(period) != 3 || len(sessions) != 3 {
+		t.Fatalf("unexpected counts %d/%d/%d", len(fixed), len(period), len(sessions))
+	}
+	for i, price := range []float64{0, 10, 10} {
+		k := fixed[i]
+		if *k != *grid[i+1] || k.Time != bars[i*5+4].Time || k.Open != price || k.High != price || k.Low != price || k.Close != price {
+			t.Fatalf("group %d: Merge=%+v Merge241=%+v", i, k, grid[i+1])
+		}
+		for _, m := range []*model.KlineMinute{period[i], sessions[i]} {
+			if m.Time != k.Time.Format(protocol.TimeLayout) || m.Open != k.Open || m.High != k.High || m.Low != k.Low || m.Close != k.Close ||
+				m.Volume != protocol.ToShares(k.Volume) || m.Amount == nil || *m.Amount != k.Amount || m.Source != model.MinuteSourceTrade {
+				t.Fatalf("group %d: protocol=%+v pull=%+v", i, k, m)
+			}
+		}
+	}
+}
+
 func TestConsistencyIndexConsumers(t *testing.T) {
 	k := &protocol.Kline{Time: consistencyDay(19), Open: 10.8, High: 10.8, Low: 10.8, Close: 10.8, Volume: 20000, Amount: 216000}
 	r := &tdx.KlineResp{Instrument: protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "000001"}, List: []tdx.Kline{{Standard: k, Volume: k.Volume}}}

@@ -61,9 +61,13 @@ func (s *Service) saveMinuteCoverage(code model.Code, year int, ks []*model.Klin
 	if err := model.ValidateMinutes(year, coverage.From, ks); err != nil {
 		return err
 	}
-	writeFrom := ks[0].Time
-	for _, k := range ks {
-		writeFrom = min(writeFrom, k.Time)
+	return s.store.SaveMinute(code, year, firstMinuteTime(ks), ks, &coverage)
+}
+
+func firstMinuteTime(rows []*model.KlineMinute) string {
+	first := rows[0].Time
+	for _, row := range rows[1:] {
+		first = min(first, row.Time)
 	}
-	return s.store.SaveMinute(code, year, writeFrom, ks, &coverage)
+	return first
 }

@@ -10,17 +10,33 @@ import (
 	"sync"
 )
 
-// 每个需要消除代码歧义的市场持有一张归属表。writeMu 串行化变更，
+// 每个需要消除代码歧义的市场持有一张归属表。writeGate 串行化变更，
 // mu 保护内存读写，网络查询和文件读写均不占用 mu。
 type assignmentTable struct {
-	writeMu sync.Mutex
-	mu      sync.RWMutex
-	store   AssignmentStore
-	prefix  string
-	dirty   bool // 旧文件待合并保存，或上次探测结果尚未写入成功。
-	codes   map[string]Exchange
-	pending map[string]*assignmentProbe
+	writeGate chan struct{}
+	mu        sync.RWMutex
+	store     AssignmentStore
+	prefix    string
+	dirty     bool // 旧文件待合并保存，或上次探测结果尚未写入成功。
+	codes     map[string]Exchange
+	pending   map[string]*assignmentProbe
 }
+
+func (t *assignmentTable) lockWrite(ctx context.Context) bool {
+	t.mu.Lock()
+	if t.writeGate == nil {
+		t.writeGate = make(chan struct{}, 1)
+	}
+	t.mu.Unlock()
+	select {
+	case t.writeGate <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (t *assignmentTable) unlockWrite() { <-t.writeGate }
 
 type assignmentProbe struct {
 	ready    chan struct{}
@@ -71,30 +87,31 @@ func (t *assignmentTable) resolve(ctx context.Context, code string, query func()
 	// 探测不持锁。回调异常退出时也应唤醒等待者。
 	p.err = errors.New("证券归属探测已中断")
 	defer func() {
-		if saveErr := t.finishProbe(code, p); saveErr != nil {
-			slog.Warn("证券探测归属保存失败，当前进程继续使用内存缓存", "error", saveErr)
-		}
+		t.finishProbe(ctx, code, p)
 		ex, err = p.exchange, p.err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			ex, err = 0, ctxErr
+		}
 	}()
 	p.exchange, p.err = query()
 	return p.exchange, p.err
 }
 
-func (t *assignmentTable) finishProbe(code string, p *assignmentProbe) error {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-
+func (t *assignmentTable) finishProbe(ctx context.Context, code string, p *assignmentProbe) {
+	locked := t.lockWrite(ctx)
 	t.mu.Lock()
 	known, exists := t.codes[code]
 	if exists {
 		p.exchange, p.err = known, nil
+	} else if err := ctx.Err(); err != nil {
+		p.exchange, p.err = 0, err
 	}
 	// 加载目录时会更换 pending，之前发出的请求不能写入新表。
 	current := t.pending[code] == p
 	if current {
 		delete(t.pending, code)
 	}
-	save := current && !exists && p.err == nil
+	save := locked && current && !exists && p.err == nil
 	if save {
 		if t.codes == nil {
 			t.codes = make(map[string]Exchange)
@@ -103,12 +120,44 @@ func (t *assignmentTable) finishProbe(code string, p *assignmentProbe) error {
 	}
 	close(p.ready)
 	t.mu.Unlock()
-	if save && t.store != nil {
-		err := t.store.Save(t.prefix, maps.Clone(t.codes))
-		t.dirty = err != nil
-		return err
+	if !locked {
+		return
 	}
-	return nil
+	if !save || t.store == nil {
+		t.unlockWrite()
+		return
+	}
+	if ctx.Done() == nil {
+		t.saveProbe()
+		return
+	}
+	// Save 不可取消。持有写入权后才启动任务，取消只结束等待，
+	// 同一市场的后续保存、导入和存储切换必须等当前快照写完。
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t.saveProbe()
+	}()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
+}
+
+func (t *assignmentTable) saveProbe() {
+	defer t.unlockWrite()
+	var err error
+	defer func() {
+		// 保存可能已脱离调用方，外部存储的 panic 按本次写入失败处理。
+		if r := recover(); r != nil {
+			err = fmt.Errorf("证券归属存储异常: %v", r)
+		}
+		t.dirty = err != nil
+		if err != nil {
+			slog.Warn("证券探测归属保存失败，当前进程继续使用内存缓存", "error", err)
+		}
+	}()
+	err = t.store.Save(t.prefix, maps.Clone(t.codes))
 }
 
 // 批量导入可修正已有归属。配置存储时，成功保存后再发布新表。
@@ -116,8 +165,8 @@ func (t *assignmentTable) merge(changes map[string]Exchange) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+	t.lockWrite(context.Background())
+	defer t.unlockWrite()
 	changed := t.dirty
 	for code, ex := range changes {
 		if old, ok := t.codes[code]; !ok || old != ex {
@@ -146,6 +195,7 @@ func (t *assignmentTable) merge(changes map[string]Exchange) error {
 // AssignmentStore is the optional persistence middleware for one market.
 // Load returns the current code-to-exchange mapping, or nil for an empty store.
 // Save receives an isolated snapshot and must replace the stored mapping on success.
+// Canceling a query stops waiting for an active Save, which still runs to completion.
 // Calls for a market are serialized. They must not re-enter updates for that market.
 type AssignmentStore interface {
 	Load(prefix string) (map[string]Exchange, error)
@@ -154,8 +204,8 @@ type AssignmentStore interface {
 
 // 先加载和校验，成功后才替换存储与内存表。旧请求不能写入新存储。
 func (t *assignmentTable) useStore(store AssignmentStore, prefix string, valid func(string, Exchange) bool, legacy ...string) error {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+	t.lockWrite(context.Background())
+	defer t.unlockWrite()
 	var codes map[string]Exchange
 	var migrate bool
 	if store != nil {

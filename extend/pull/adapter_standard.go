@@ -92,39 +92,15 @@ func (u *stdUnit) FetchDayResult(s *Service, code model.Code) (FetchResult, erro
 	if err != nil {
 		return FetchResult{Known: true}, err
 	}
-	last, err := s.LastDayTime(code)
-	if err != nil {
-		return FetchResult{Known: true}, err
-	}
-	from := max(last, s.Start().Format(time.DateOnly))
-
-	query := i.QueryCode()
-	var ks []tdx.Kline
-	err = pool.DoContext(s.Context(), func(c tdx.Client) error {
-		c = tdx.WithContext(s.Context(), c)
-		var err error
-		ks, err = u.dayUntil(c, query, from)
-		return err
+	return pullDaysResult(s, code, func(from string) ([]tdx.Kline, error) {
+		var ks []tdx.Kline
+		err := pool.DoContext(s.Context(), func(c tdx.Client) error {
+			var err error
+			ks, err = u.dayUntil(tdx.WithContext(s.Context(), c), i.QueryCode(), from)
+			return err
+		})
+		return ks, err
 	})
-	if err != nil {
-		return FetchResult{Known: true}, err
-	}
-
-	out := make([]*model.KlineDay, 0, len(ks))
-	for _, k := range ks {
-		d := &model.KlineDay{
-			Time:   k.Time,
-			Open:   k.Open,
-			High:   k.High,
-			Low:    k.Low,
-			Close:  k.Close,
-			Volume: k.Volume,
-		}
-		d.Amount = k.Amount
-
-		out = append(out, d)
-	}
-	return saveDaysResult(s, code, from, out)
 }
 
 // FetchMinute 将全部待补年份合并为一次分页，股票/ETF 集合竞价也只拆分一次。

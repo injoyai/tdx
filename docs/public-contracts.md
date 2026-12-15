@@ -32,7 +32,9 @@
 
 `FetchCodes` 默认沪深北，可明确指定范围；`FetchGbbq` 必须有非空且有效的标准证券范围，返回这些证券的完整事件历史；`FetchWorkdays` 使用上证指数已观察日线生成日历，空返回不能认证覆盖，须报错。
 
-`Unit.FetchDay/FetchMinute` 的职责不同：它们执行获取和增量保存，只返回 error，方法集保持不变。可选 `ResultUnit` 增加 `FetchDayResult/FetchMinuteResult`，在配置 OnEvent 时返回 `FetchResult,error`；其数据行为必须与原方法一致。未配置 OnEvent 时仍调用旧方法。包装器若嵌入已有 ResultUnit 并覆盖旧 Fetch 方法，启用事件时也须覆盖对应 Result 方法，避免继承不匹配的行为。内置 Unit 均提供结果。第三方旧 Unit 无需改动，其事件中 `Result.Known=false`，零计数不能解释为无数据。
+`Unit.FetchDay` 和 `Unit.FetchMinute` 负责获取和增量保存，只返回 `error`。可选接口 `ResultUnit` 增加 `FetchDayResult` 和 `FetchMinuteResult`，返回 `(FetchResult, error)`。对应方法的拉取和保存行为必须一致。
+
+更新时，凡是实现了 `ResultUnit` 的任务都调用对应的结果方法，与是否配置 `OnEvent` 无关。内置任务均实现了 `ResultUnit`。包装器若嵌入了 `ResultUnit` 实现并覆写普通拉取方法，也必须覆写对应的结果方法。仅实现 `Unit` 的任务仍调用普通方法，其事件中 `Result.Known=false`，零计数不能解释为无数据。
 
 ## 更新与事件
 
@@ -59,7 +61,7 @@ err := service.UpdateWithOptions(ctx, pull.UpdateOptions{
 | `Attempts` | 阶段实际调用次数，包含重试；日线失败阻止分钟时为零 |
 | `Result.Known` | 是否提供计数；旧 Unit 为 false |
 | `Result.Fetched` | 最后一次尝试的主行情扫描向保存流程返回的记录数，保存范围过滤之前；不统计协议分页流量和兜底分笔／合成数据 |
-| `Result.Saved` | 最后一次尝试中已成功保存调用的行数，含覆盖和分笔合成，不是净新增行数；阶段失败时可能已有其他年份成功提交 |
+| `Result.Saved` | 最后一次尝试中成功保存的行数，含覆盖和分笔合成。普通分钟增量中仅用于快照核对的本地前缀不计入。阶段失败时可能已有其他年份成功提交 |
 | `Result.LatestTime` | 本次主行情扫描返回的最新源时间；未返回则为空，不是库中最新时间 |
 | `skipped` | Reason 明确：before_close、completed、empty_universe、covered、future_start、day_failed |
 | `no_data` | 指标已知，阶段无错误、无跳过，Fetched 和 Saved 均为零；不表示永久无数据 |
