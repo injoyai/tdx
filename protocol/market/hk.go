@@ -16,26 +16,42 @@ const (
 	ExchangeHI     Exchange = 27
 )
 
-var hkProducts = productRules{
-	{ExchangeHK, nil, hkEquityRules(SecurityStock)},
-	{ExchangeHKFund, nil, hkEquityRules(SecurityFund)},
-	{ExchangeHI, nil, hkIndexRules()},
+// 三条港股路由共用代码归属表。Resolve 确认协议编号后，每条路由只有一个品类。
+type hk struct {
+	allCodes
+	assignmentTable
 }
 
-type hk struct{ assignmentTable }
+type hkStock struct{ *hk }
+type hkFund struct{ *hk }
+type hkIndex struct{ *hk }
 
-var _ Market = (*hk)(nil)
-
-func (*hk) Info() MarketInfo {
-	return MarketInfo{
+func hkSpec(route RouteInfo) MarketSpec {
+	return MarketSpec{
 		Prefix: "hk", Name: "香港交易所", TimeZone: "Asia/Hong_Kong", CloseTime: "16:10",
-		Products: hkProducts.info(),
-		Routes: []RouteInfo{
-			{ID: MarketHK, Exchange: ExchangeHK, Name: "香港交易所", Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2},
-			{ID: MarketHKFund, Exchange: ExchangeHKFund, Name: "香港基金", Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2},
-			{ID: MarketHKIndex, Exchange: ExchangeHI, Name: "港股指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
-		},
+		Route: route,
 	}
+}
+
+func (hkStock) Info() MarketSpec {
+	return hkSpec(RouteInfo{
+		ID: MarketHK, Exchange: ExchangeHK, Name: "香港交易所",
+		Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2,
+	})
+}
+
+func (hkFund) Info() MarketSpec {
+	return hkSpec(RouteInfo{
+		ID: MarketHKFund, Exchange: ExchangeHKFund, Name: "香港基金",
+		Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2,
+	})
+}
+
+func (hkIndex) Info() MarketSpec {
+	return hkSpec(RouteInfo{
+		ID: MarketHKIndex, Exchange: ExchangeHI, Name: "港股指数",
+		Protocol: ProtocolExtended, CodeSource: CodeListExtended,
+	})
 }
 
 func (m *hk) Resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error) {
@@ -63,8 +79,18 @@ func (m *hk) Resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error)
 	return validateInstrument(ExchangeHI, code, valid && letter)
 }
 
-func (*hk) Rules(i Instrument) (InstrumentRules, error) {
-	return hkProducts.rules(i)
+func (hkStock) Rules(i Instrument) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, ExchangeHK); err != nil {
+		return InstrumentRules{}, err
+	}
+	return hkEquityRules(SecurityStock), nil
+}
+
+func (hkFund) Rules(i Instrument) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, ExchangeHKFund); err != nil {
+		return InstrumentRules{}, err
+	}
+	return hkEquityRules(SecurityFund), nil
 }
 
 func hkEquityRules(kind SecurityKind) InstrumentRules {
@@ -73,13 +99,16 @@ func hkEquityRules(kind SecurityKind) InstrumentRules {
 	return rules
 }
 
-func hkIndexRules() InstrumentRules {
+func (hkIndex) Rules(i Instrument) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, ExchangeHI); err != nil {
+		return InstrumentRules{}, err
+	}
 	rules := ExtendedRules(SecurityIndex)
 	const million = 1_000_000
 	rules.DayAmountScale, rules.MinuteAmountScale, rules.LongAmountScale, rules.RangeAmountScale = million, million, million, million
 	rules.DayFields = Fields{Price: true, Amount: true}
 	rules.IntradayFields, rules.LongFields = rules.DayFields, rules.DayFields
-	return rules
+	return rules, nil
 }
 
 func (m *hk) probe(ctx context.Context, lookup InstrumentLookup, query func() (Exchange, error)) (Exchange, error) {
@@ -112,4 +141,7 @@ func isHKStockOrFund(code string, exchange Exchange) bool {
 	return (exchange == ExchangeHK || exchange == ExchangeHKFund) && isHKCode(code)
 }
 
-func init() { registerMarket(&hk{}) }
+func init() {
+	m := &hk{}
+	registerMarket(hkStock{m}, hkFund{m}, hkIndex{m})
+}

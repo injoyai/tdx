@@ -76,11 +76,17 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 	switch category {
 	case TypeKlineDay, TypeKlineDay2:
 		category = m.Day.Category
+		if category != TypeKlineDay && category != TypeKlineDay2 {
+			return KlineRule{}
+		}
 	case TypeKlineMinute, TypeKlineMinute2:
 		category = m.Minute.Category
 		if mode == KlineRange && m.Protocol == ProtocolExtended {
 			// 扩展区间报文的周期固定为 7，与分页分钟的编号无关。
 			category = TypeKlineMinute
+		}
+		if category != TypeKlineMinute && category != TypeKlineMinute2 {
+			return KlineRule{}
 		}
 	}
 	rule := KlineRule{
@@ -88,7 +94,7 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 		Kind:      m.Kind,
 	}
 	switch {
-	case category == m.Day.Category:
+	case category == TypeKlineDay || category == TypeKlineDay2:
 		rule.Fields = m.DayFields
 	case IsIntraday(category):
 		rule.Fields = m.IntradayFields
@@ -161,7 +167,10 @@ type InstrumentRules struct {
 	MinuteMiddlewares                     MinuteMiddlewares `json:"-"`
 	MinuteRevision                        uint64            `json:"-"` // 路由内的运行时配置版本，仅用于检测并发修改
 	fixLunch                              bool
-	minuteClockWrap                       bool
+	MinuteClockWrap                       bool  // 同一源日期内允许分钟钟面跨午夜。
+	AuctionMinute                         bool  // 允许在支持的时段拆出竞价分钟。
+	Finance                               bool  // 支持标准财务报文。
+	Day9VolumeScale                       int64 // 类型 9 与当前日线的量纲不同才单独声明。
 	Quote                                 QuoteRule
 	TimeShare, Trade                      TickRule
 
@@ -177,7 +186,7 @@ type InstrumentRules struct {
 
 // MinuteClockWraps 表示同一源日期的分钟线可能按报文顺序从 23:59 回到 00:00。
 func (m InstrumentRules) MinuteClockWraps() bool {
-	return m.Protocol == ProtocolExtended && (m.minuteClockWrap || kindDefaults[m.Security].minuteClockWrap)
+	return m.Protocol == ProtocolExtended && m.MinuteClockWrap
 }
 
 func (m *InstrumentRules) setTickVolume(scale int64) {
@@ -189,8 +198,8 @@ func (m *InstrumentRules) setTickVolume(scale int64) {
 // KlineVolumeScale 返回实际报文周期的成交量倍率。请求别名应先通过 Kline 解析。
 func (m InstrumentRules) KlineVolumeScale(category uint8) int64 {
 	switch {
-	case category == TypeKlineDay && m.Protocol == ProtocolStandard && kindDefaults[m.Security].day9UsesLongScale:
-		return m.LongVolumeScale
+	case category == TypeKlineDay && m.Protocol == ProtocolStandard && m.Day9VolumeScale != 0:
+		return m.Day9VolumeScale
 	case category == TypeKlineDay || category == TypeKlineDay2:
 		return m.Day.VolumeScale
 	case IsIntraday(category):
@@ -249,7 +258,8 @@ func (m InstrumentRules) ExtendedKlineAmountScale(category uint8) float64 {
 func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind string) int64 {
 	if (IsIntraday(category) || category == TypeKlineDay2) && m.StandardMinuteVolumeDivisor > 0 {
 		// 日线的除数与指数布局的倍率相抵时，直接保留整手，避免先整除丢失余数。
-		if category == m.Day.Category && kind == KindIndex && m.StandardMinuteVolumeDivisor == SharesPerLot {
+		if category == TypeKlineDay2 && category == m.Day.Category &&
+			kind == KindIndex && m.StandardMinuteVolumeDivisor == SharesPerLot {
 			return volume
 		}
 		volume /= m.StandardMinuteVolumeDivisor
@@ -309,7 +319,7 @@ func (m InstrumentRules) StandardKlineBusinessVolume(volume int64, category uint
 
 // SupportsFinance 表示该品种能否按标准财务报文解释。
 func (m InstrumentRules) SupportsFinance() bool {
-	return m.Protocol == ProtocolStandard && !kindDefaults[m.Security].noFinance
+	return m.Protocol == ProtocolStandard && m.Finance
 }
 
 // FinanceScales returns the standard protocol's share and currency scales.

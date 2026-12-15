@@ -16,24 +16,31 @@ const (
 )
 
 // StandardRules returns the common standard protocol rules used by raw decoders.
-func StandardRules() InstrumentRules { return standardSecurityInfo(SecurityOther) }
+func StandardRules() InstrumentRules {
+	r := standardBaseRules(SecurityOther)
+	r.Quote.UseCodeDecimals = true
+	return r
+}
 
-// StandardRulesFor returns the standard defaults for the specified security kind.
-func StandardRulesFor(kind SecurityKind) InstrumentRules { return standardSecurityInfo(kind) }
+// domestic 只处理沪深北共用的代码语法和未分类代码。每个品类自己声明号段和行情规则。
+type domestic struct{}
 
-func (products productRules) domesticRules(i Instrument, exchange Exchange) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, exchange); err != nil {
-		return InstrumentRules{}, err
-	}
-	rules, ok := products.lookup(i)
-	if !ok {
-		// 保留标准报文布局和数量字段。没有匹配的品种规则时，不能假定数量单位为百股。
-		rules = StandardRules()
-		rules.Day.VolumeScale, rules.Minute.VolumeScale, rules.LongVolumeScale = 0, 0, 0
-		rules.setTickVolume(0)
-	}
-	rules.fixLunch = true
-	return rules, nil
+func (domestic) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
+	return validateInstrument(code.Exchange, code, len(code.Symbol) == 6 && isDigits(code.Symbol))
+}
+
+func (domestic) unclassified() InstrumentRules {
+	rules := StandardRules()
+	// 未知品种仍可进入名录，不能推测成交量单位。
+	rules.Day.VolumeScale, rules.Minute.VolumeScale, rules.LongVolumeScale = 0, 0, 0
+	rules.setTickVolume(0)
+	return rules.withLunchFix()
+}
+
+// 午休修正只适用于确认有错标的分钟数据，不能对所有标准协议市场默认启用。
+func (m InstrumentRules) withLunchFix() InstrumentRules {
+	m.fixLunch = true
+	return m
 }
 
 // KlineTimeFix 返回合页后用于相邻三根 K 线的时间修正函数，nil 表示保留报文时间。
@@ -73,42 +80,21 @@ func standardBaseRules(kind SecurityKind) InstrumentRules {
 		Trade:                       TickRule{Supported: true, Fields: Fields{Price: true, Volume: true}, PriceDivisor: 1},
 		StandardMinuteVolumeDivisor: SharesPerLot,
 		// 股本为万股，资产、收入和现金流等金额以千元编码。
-		FinanceSharesScale: 10_000, FinanceAmountScale: 1_000,
+		Finance: true, FinanceSharesScale: 10_000, FinanceAmountScale: 1_000,
 	}
 	info.setTickVolume(SharesPerLot)
 	return info
 }
 
-// 各品种的协议默认值。按实际 Security 读取，直接构造规则或重新分类也能得到相同结果。
-var kindDefaults = map[SecurityKind]struct {
-	standard          func() InstrumentRules
-	auctionMinute     bool
-	day9UsesLongScale bool
-	noFinance         bool
-	minuteClockWrap   bool
-}{
-	SecurityStock:  {standard: stockRules, auctionMinute: true},
-	SecurityFund:   {standard: standardFundRules, auctionMinute: true},
-	SecurityIndex:  {standard: indexRules},
-	SecurityBond:   {standard: bondRules, day9UsesLongScale: true, noFinance: true},
-	SecurityBlock:  {standard: blockRules},
-	SecurityFuture: {minuteClockWrap: true},
-}
-
-func standardSecurityInfo(kind SecurityKind) InstrumentRules {
-	if build := kindDefaults[kind].standard; build != nil {
-		return build()
-	}
-	rules := standardBaseRules(kind)
-	rules.Quote.UseCodeDecimals = kind == SecurityOther
+// StockRules 返回标准股票的基础规则。
+func StockRules() InstrumentRules {
+	rules := standardBaseRules(SecurityStock)
+	rules.AuctionMinute = true
 	return rules
 }
 
-func stockRules() InstrumentRules {
-	return standardBaseRules(SecurityStock)
-}
-
-func indexRules() InstrumentRules {
+// IndexRules 返回标准指数的基础规则。
+func IndexRules() InstrumentRules {
 	rules := standardBaseRules(SecurityIndex)
 	rules.Quote.NoDepth = true
 	rules.Kind = KindIndex
@@ -119,28 +105,33 @@ func indexRules() InstrumentRules {
 	return rules
 }
 
-func bondRules() InstrumentRules {
+// BondRules 返回标准可转债的基础规则。
+func BondRules() InstrumentRules {
 	rules := standardBaseRules(SecurityBond)
+	rules.Finance = false
 	rules.setTickVolume(BondsPerLot)
 	// 类型 4 精确到十张一手，旧类型 9 和周月季年线只提供千张粒度。
 	rules.Day = KlineInfo{TypeKlineDay2, BondsPerLot}
 	rules.Minute.VolumeScale = BondsPerLot
 	rules.LongVolumeScale = 100 * BondsPerLot
+	rules.Day9VolumeScale = 100 * BondsPerLot
 	rules.StandardMinuteVolumeDivisor = 1
 	rules.TimeShare.PriceDivisor, rules.Trade.PriceDivisor = 100, 10
 	rules.Quote.UseCodeDecimals = true
 	return rules
 }
 
-func standardFundRules() InstrumentRules {
+// FundRules 返回标准基金的基础规则。
+func FundRules() InstrumentRules {
 	rules := standardBaseRules(SecurityFund)
+	rules.AuctionMinute = true
 	rules.Trade.PriceDivisor = 10
 	rules.Quote.UseCodeDecimals = true
 	return rules
 }
 
-func fundRules() InstrumentRules {
-	rules := standardFundRules()
+func domesticFundRules() InstrumentRules {
+	rules := FundRules()
 	// 沪深 ETF/LOF 固定三位小数，分时以厘编码，标准分时解码器按分换算。
 	rules.Quote.UseCodeDecimals = false
 	rules.Quote.PriceDecimals = 3

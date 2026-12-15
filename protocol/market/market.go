@@ -2,7 +2,6 @@
 package market
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -18,14 +17,28 @@ type ID string
 
 func (m ID) String() string { return string(m) }
 
-// Market provides the rules consumed by the market registry and quote routing.
-// Register snapshots Info. After registration Resolve and Rules may run concurrently
-// and must preserve the registered routing and normalization contract.
+// Market 是一个市场品类。共用路由的对象共享代码规范化，按注册顺序匹配规范代码。
+// 注册时以只有 Exchange 的 Instrument 读取品类和能力，查询时再传入实际代码。
+// Match、Resolve 和 Rules 必须可并发调用，注册后不得改变归属、品类和竞价能力。
 type Market interface {
-	Info() MarketInfo
+	Info() MarketSpec
 	Resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error)
+	Match(code string) bool
 	Rules(instrument Instrument) (InstrumentRules, error)
 }
+
+// MarketSpec 是单个对象的声明。同一简称的对象共用名称、调度、版本及默认解析入口。
+type MarketSpec struct {
+	Prefix, Name        string
+	TimeZone, CloseTime string
+	Version             string // 自定义代码归属或量价规则变化时同步更新。
+	Route               RouteInfo
+}
+
+// allCodes 用于由协议编号直接确定品类的路由。
+type allCodes struct{}
+
+func (allCodes) Match(string) bool { return true }
 
 // MarketInfo describes a logical market. Routes are in order of precedence,
 // with the default route first. Schedule fields do not interpret source timestamps.
@@ -42,51 +55,13 @@ type MarketInfo struct {
 	Version string
 }
 
-// ProductInfo registers a prefix/kind key on a wire route. Several products
-// can share its code list and storage. Market.Rules determines the actual kind.
+// ProductInfo 是从已注册对象生成的品类键与协议编号的对应关系。
 type ProductInfo struct {
 	Exchange Exchange
 	Kind     SecurityKind
 }
 
 func (p ProductInfo) key(prefix string) ID { return ID(prefix) + "/" + ID(p.Kind) }
-
-// productRules keeps each built-in classifier beside its decoding rules.
-// Order matters for overlapping code ranges. A nil matcher covers a whole route.
-type productRules []struct {
-	exchange Exchange
-	match    func(string) bool
-	rules    InstrumentRules
-}
-
-func (products productRules) info() []ProductInfo {
-	var out []ProductInfo
-	for n := range products {
-		p := &products[n]
-		// 混合名录有统一的解码规则，但不能注册为某个确定品种。
-		if p.rules.Security != SecurityOther {
-			out = append(out, ProductInfo{Exchange: p.exchange, Kind: p.rules.Security})
-		}
-	}
-	return out
-}
-
-func (products productRules) lookup(i Instrument) (InstrumentRules, bool) {
-	for n := range products {
-		p := &products[n]
-		if p.exchange == i.Exchange && (p.match == nil || p.match(i.Code)) {
-			return p.rules, true
-		}
-	}
-	return InstrumentRules{}, false
-}
-
-func (products productRules) rules(i Instrument) (InstrumentRules, error) {
-	if rules, ok := products.lookup(i); ok {
-		return rules, nil
-	}
-	return InstrumentRules{}, fmt.Errorf("行情市场 %d 没有匹配的品种规则", i.Exchange)
-}
 
 // RouteInfo describes one registered wire market and the corresponding storage key.
 type RouteInfo struct {
@@ -159,13 +134,22 @@ func checkExchange(got, want Exchange) error {
 
 type registeredRoute struct {
 	RouteInfo
-	owner      *registeredMarket
+	owner      *marketGroup
+	objects    []registeredMarket
 	minutes    map[SecurityKind]minuteRegistration
 	indexCodes []CodeEntry
 }
 
+// 同一协议编号的对象共用代码解析和归属。首个对象提供路由入口。
+func (r registeredRoute) resolver() Market { return r.objects[0].Market }
+
 type registeredMarket struct {
 	Market
+	kind    SecurityKind
+	auction bool
+}
+
+type marketGroup struct {
 	info     MarketInfo
 	identity string
 }
@@ -173,7 +157,7 @@ type registeredMarket struct {
 var (
 	marketKey           = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	marketMu            sync.RWMutex
-	prefixMarkets       = map[string]*registeredMarket{}
+	prefixMarkets       = map[string]*marketGroup{}
 	marketRoutes        = map[ID]RouteInfo{}
 	productMarkets      = map[ID]ProductInfo{}
 	exchangeRoutes      = map[Exchange]registeredRoute{}
@@ -181,22 +165,84 @@ var (
 	instrumentExchanges []Exchange
 )
 
-// registerMarket registers one logical market and indexes its wire routes.
-func registerMarket(market Market) {
-	if err := register(market, false); err != nil {
+func registerMarket(objects ...Market) {
+	if err := register(false, objects); err != nil {
 		panic(err)
 	}
 }
 
-// Register adds one market object and all its wire routes. A failed registration
-// leaves every index unchanged.
-func Register(m Market) error { return register(m, true) }
+// Register 原子注册同一简称下的全部品类。共用协议编号的对象必须声明相同路由。
+func Register(objects ...Market) error { return register(true, objects) }
 
-func register(m Market, external bool) error {
-	if m == nil || (reflect.ValueOf(m).Kind() == reflect.Pointer && reflect.ValueOf(m).IsNil()) {
-		return fmt.Errorf("市场对象不能为空")
+// collectMarkets 在加锁前调用市场实现。路由只登记一次，品类保留独立的对象和匹配顺序。
+func collectMarkets(objects []Market) (MarketInfo, map[Exchange]registeredRoute, error) {
+	var info MarketInfo
+	if len(objects) == 0 {
+		return info, nil, fmt.Errorf("市场对象不能为空")
 	}
-	info := cloneInfo(m.Info())
+	routes := make(map[Exchange]registeredRoute)
+	var products []ProductInfo
+	counts := make(map[SecurityKind]int)
+	for n, m := range objects {
+		if m == nil || (reflect.ValueOf(m).Kind() == reflect.Pointer && reflect.ValueOf(m).IsNil()) {
+			return info, nil, fmt.Errorf("市场对象不能为空")
+		}
+		spec := m.Info()
+		if n == 0 {
+			info = MarketInfo{Prefix: spec.Prefix, Name: spec.Name, TimeZone: spec.TimeZone, CloseTime: spec.CloseTime, Version: spec.Version}
+		} else if spec.Prefix != info.Prefix || spec.Name != info.Name || spec.TimeZone != info.TimeZone ||
+			spec.CloseTime != info.CloseTime || spec.Version != info.Version {
+			return info, nil, fmt.Errorf("市场 %s 的共享信息不一致", info.Prefix)
+		}
+		route := cloneRoute(spec.Route)
+		ex := route.Exchange
+		group, known := routes[ex]
+		if known {
+			if !reflect.DeepEqual(group.RouteInfo, route) {
+				return info, nil, fmt.Errorf("协议市场 %d 的路由定义不一致", ex)
+			}
+		} else {
+			group.RouteInfo = route
+			info.Routes = append(info.Routes, route)
+		}
+		rules, err := m.Rules(Instrument{Exchange: ex})
+		if err != nil {
+			return info, nil, fmt.Errorf("市场 %s 默认规则: %w", route.ID, err)
+		}
+		rules.Protocol = route.Protocol
+		kind := rules.Security
+		if !validMarketKey(string(kind)) {
+			return info, nil, fmt.Errorf("市场 %s 品类 %q 无效", route.ID, kind)
+		}
+		for _, existing := range group.objects {
+			if existing.kind == kind {
+				return info, nil, fmt.Errorf("协议市场 %d 重复定义品类 %s", ex, kind)
+			}
+		}
+		if err := rules.validateMinutes(route.Session); err != nil {
+			return info, nil, fmt.Errorf("市场 %s/%s: %w", info.Prefix, kind, err)
+		}
+		group.objects = append(group.objects, registeredMarket{Market: m, kind: kind, auction: rules.SupportsAuction(route.Session)})
+		routes[ex] = group
+		if kind != SecurityOther {
+			products = append(products, ProductInfo{Exchange: ex, Kind: kind})
+			counts[kind]++
+		}
+	}
+	// 同品类分布于多个协议编号时，必须用各自的路由键，不能猜测简称/品类对应的编号。
+	for _, product := range products {
+		if counts[product.Kind] == 1 {
+			info.Products = append(info.Products, product)
+		}
+	}
+	return info, routes, nil
+}
+
+func register(external bool, objects []Market) error {
+	info, routes, err := collectMarkets(objects)
+	if err != nil {
+		return err
+	}
 	if (info.TimeZone == "") != (info.CloseTime == "") {
 		return fmt.Errorf("市场 %s 的时区和收盘时间须同时提供", info.Prefix)
 	}
@@ -205,30 +251,23 @@ func register(m Market, external bool) error {
 			return fmt.Errorf("市场 %s 的收盘时间 %q 无效", info.Prefix, info.CloseTime)
 		}
 	}
-	entry := &registeredMarket{Market: m, info: info}
-	if configured, ok := m.(customMarket); ok {
-		entry.identity = configured.identity()
-	} else if external {
-		// Schedules and product aliases are independent of the wire routes.
-		data, _ := json.Marshal(struct {
-			Prefix, Version string
-			Routes          []RouteInfo
-		}{info.Prefix, info.Version, info.Routes})
-		entry.identity = string(data)
+	entry := &marketGroup{info: info}
+	if external {
+		entry.identity = applicationIdentity(info, objects)
 	}
 
 	marketMu.Lock()
 	defer marketMu.Unlock()
 	if !validMarketKey(info.Prefix) || prefixMarkets[info.Prefix] != nil ||
-		marketRoutes[ID(info.Prefix)].ID != "" || len(info.Routes) == 0 {
+		marketRoutes[ID(info.Prefix)].ID != "" {
 		return fmt.Errorf("无效或重复的市场简称 %q", info.Prefix)
 	}
-	keys, routes := map[ID]RouteInfo{}, map[Exchange]RouteInfo{}
+	keys := make(map[ID]RouteInfo)
 	for _, route := range info.Routes {
 		if _, exists := marketRoutes[route.ID]; exists || keys[route.ID].ID != "" {
 			return fmt.Errorf("重复定义市场 %s", route.ID)
 		}
-		if _, exists := exchangeRoutes[route.Exchange]; exists || routes[route.Exchange].ID != "" {
+		if _, exists := exchangeRoutes[route.Exchange]; exists {
 			return fmt.Errorf("重复定义协议市场 %d", route.Exchange)
 		}
 		if len(info.Routes) > 1 && route.ID.String() == info.Prefix {
@@ -259,29 +298,20 @@ func register(m Market, external bool) error {
 			(route.Report == nil || route.Report.Member == "" || route.Report.Parser == "") {
 			return fmt.Errorf("市场 %s 的报表来源缺少成员或解析器", route.ID)
 		}
-		keys[route.ID], routes[route.Exchange] = route, route
+		keys[route.ID] = route
 	}
 	products := make(map[ID]ProductInfo, len(info.Products))
 	for _, product := range info.Products {
 		id := product.key(info.Prefix)
-		route, ok := routes[product.Exchange]
-		if !ok || !validMarketKey(string(product.Kind)) || product.Kind == SecurityOther {
-			return fmt.Errorf("无效品种市场 %s 或协议编号 %d", id, product.Exchange)
-		}
-		// A dedicated wire route (e.g. hk/index) may also be its own product.
-		if _, duplicate := products[id]; duplicate || marketRoutes[id].ID != "" ||
-			(keys[id].ID != "" && keys[id].ID != route.ID) {
+		route := routes[product.Exchange]
+		if marketRoutes[id].ID != "" || (keys[id].ID != "" && keys[id].ID != route.ID) {
 			return fmt.Errorf("重复定义品种市场 %s", id)
 		}
-		products[id], keys[id] = product, route
-	}
-	// Storage codes are parsed through the route ID. A product-specific ID
-	// would reject the other kinds on a shared route during readback.
-	for _, product := range info.Products {
-		id := routes[product.Exchange].ID
-		if dedicated, ok := products[id]; ok && dedicated.Kind != product.Kind {
+		// 存储按路由键回读。共用路由使用某个品类键会排斥同一编号上的其他对象。
+		if id == route.ID && len(route.objects) > 1 {
 			return fmt.Errorf("多品种共用的路由 %s 不能使用品种键", id)
 		}
+		products[id], keys[id] = product, route.RouteInfo
 	}
 	if err := checkMarketNames(info, keys); err != nil {
 		return err
@@ -289,8 +319,9 @@ func register(m Market, external bool) error {
 	prefixMarkets[info.Prefix] = entry
 	maps.Copy(productMarkets, products)
 	maps.Copy(marketRoutes, keys)
-	for _, route := range info.Routes {
-		exchangeRoutes[route.Exchange] = registeredRoute{RouteInfo: route, owner: entry}
+	for ex, route := range routes {
+		route.owner = entry
+		exchangeRoutes[ex] = route
 		markets = append(markets, route.ID)
 	}
 	slices.Sort(markets)

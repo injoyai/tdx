@@ -239,7 +239,7 @@ func addBJIndex(code, name string) error {
 
 `MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由和调度资料。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供供调度使用的 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空，拉取任务由调用方配置更新边界。
 
-内置和应用市场通过同一条注册和校验路径接入。市场对象实现 `Info`、`Resolve`、`Rules` 三个方法。`Info` 返回路由、支持的品种键和快照参与范围等数据，`Resolve` 和 `Rules` 提供实际行为；`Rules` 返回的协议类型以路由声明为准，市场无需重复声明。所有市场键都有 `Use` 方法，注册时检查当前市场和品种支持的能力。通用解析层根据 `Resolve` 返回的快照候选加载数据，复用解析后的协议市场。扩展行情的当日和历史分笔都按具体品种的 `Trade.Nature` 解码方向和成交性质，原始编码保留在 `Extended.Nature`。
+每个“市场 + 品类”组合由一个 `protocol.Market` 对象定义。例如 `sh/stock` 和 `sh/index` 分别声明行情规则，共用 `sh` 路由。内置和应用市场使用同一套[注册与校验规则](#注册行情市场)。所有市场键都有 `Use` 方法，注册时检查目标路由或品类的能力。扩展行情的当日和历史分笔都按具体品种的 `Trade.Nature` 解码方向和成交性质，原始编码保留在 `Extended.Nature`。
 
 
 | 市场 | `TimeZone` | `CloseTime` |
@@ -317,17 +317,22 @@ if err := protocol.MarketID("sh/stock").Use(protocol.TradeFallback); err != nil 
 }
 ```
 
-上面两段注册示例择一使用。同一市场键多次调用 `Use` 会依次追加步骤。同一个内置步骤在同一键重复注册会报错，在市场和品种两级都注册时只执行一次。动态组装列表时使用 `[]protocol.MarketMiddleware`，自定义步骤用 `protocol.MinuteFunc(fn)`。
+上面两段注册示例择一使用。同一市场键多次调用 `Use` 会依次追加步骤。同一个内置步骤在同一键重复注册会报错，在市场和品种两级都注册时只执行一次。动态组装列表时使用 `[]protocol.MarketMiddleware`，自定义步骤用 `protocol.MinuteFunc(fn)`。内置步骤和自定义函数都按值传入，指针会被拒绝。
 
 分钟步骤在进程内持续有效。`Use()` 空调用不改变配置。要减少步骤或缩小生效范围，修改启动配置后重启。未注册的键、不支持的内置步骤、空函数或重复的内置步骤会使整批注册失败，已生效的配置保持不变。
 
-用 `instrument.Rules()` 读取实际列表。`rules.SupportsAuction(route.Session)` 判断品种和时段是否支持内置竞价拆分，`rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断该步骤是否已启用。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
+`SplitAuction` 和 `TradeFallback` 都要求 `rules.SupportsAuction(route.Session)` 为真。品类须声明 `AuctionMinute=true`，使用标准协议和 `protocol.DomesticSession`，并支持一分钟分页。声明在 `Rules` 中的步骤和通过 `Use` 追加的步骤都受此约束。按路由注册时至少一个品类须支持，执行时只应用于符合条件的证券。按品类注册时直接检查该品类。
 
-运行时注册的两个内置步骤仅应用于支持该交易时段的标准股票及基金，内置品种为沪深北股票和沪深 ETF/LOF。注册 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。普通客户端跳过 `TradeFallback`。注册后，[pull 拉取分钟线](../extend/pull/README.md#历史分笔兜底股票etflof) 时会自动按需补线。
+自定义市场还需接入实际数据源。客户端拆分首分钟时需要历史分笔，pull 用分笔补线时还要能核对日线成交量。注册校验只判断竞价资格，未接入相应数据的市场会在请求或补线时返回错误。
 
-自定义市场在 `Rules` 中按品种排列中间件。下面的例子在拆竞价后检查成交量。新增函数只需放入列表，无需修改 SDK。设为 `nil` 或空列表即可关闭全部步骤。
+用 `instrument.Rules()` 读取实际列表。`rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 表示已启用拆分。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
+
+内置市场中，沪深北股票和沪深 ETF/LOF 支持这两个步骤。启用 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。普通客户端跳过 `TradeFallback`。[pull 拉取分钟线](../extend/pull/README.md#历史分笔兜底股票etflof) 时会按需执行已启用的补线步骤。
+
+自定义市场也可以直接在 `Rules` 中排列中间件。下面用标准股票规则在拆竞价后检查成交量。返回的步骤先于 `Use` 追加的步骤执行。
 
 ```go
+rules := protocol.StockRules()
 rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
     protocol.SplitAuction,
     protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
@@ -345,7 +350,7 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 - 每个函数按声明顺序运行，出错会停止当日后续步骤。内置步骤各自最多声明一次。两者同时使用时建议先拆竞价，避免补线时将尚未拆分的 09:31 与单列竞价的 241 根分钟直接合并。
 - `day.Bars` 只含本次处理的当日数据，可能不足一天。补线前可修改业务量价和日内时间，时间须保持同日、严格升序。补线成功后的函数看到合并结果，只能修改价格和金额。自定义函数不能增删记录或改动来源。业务字段修改不回写原始协议字段。
 - `day.Trades()` 按需获取只读分笔，和拆竞价、补线共享同一次加载。不同证券、日期和重试独立加载。函数可能被并发调用，不要跨调用保存上下文。
-- 两个内置步骤要求标准协议、兼容 `DomesticSession` 的时段和可用的分笔查询。仅启用补线时，保留原生首分钟，合并结果仍须通过成交量核对。
+- 实际拆分和补线还需能够取得当日分笔。仅启用补线时，保留原生首分钟，合并结果仍须通过成交量核对。
 
 直接调用 `tdx.MinuteDay.Run` 时，`Bars` 使用统一业务单位，`First` 指向待拆的原生首分钟。传 `nil` 跳过补线。传入补线回调时，回调按日线业务量调用合成函数，将标准协议单位的 `protocol.Klines` 转为业务单位，与原生和本地记录合并后更新 `Bars`。具体实现见 [pull 的合并逻辑](../extend/pull/adapter_fallback.go)。
 
@@ -431,32 +436,83 @@ if err := protocol.MarketHK.Use(protocol.FileStore("./output/markets")); err != 
 
 ## 注册行情市场
 
-`protocol.Register(m)` 在应用启动时注册一个 `protocol.Market`。SDK 直接使用现有 `GetKline`、`GetKlineDayAll`、`GetKlineMinuteAll` 等入口，`pull.New` 按路由自动选择标准和扩展适配器。完整示例见 [pull 自定义市场](../extend/pull/README.md#复用-7727-日线和分钟-k-线)。
+应用启动时，用 `protocol.Register(markets...)` 一次注册同一市场简称下的所有品类对象。任一对象校验失败，整批都不会生效。注册后可直接调用 `GetKline`、`GetKlineDayAll`、`GetKlineMinuteAll` 等入口，`pull.New` 按路由自动选择标准或扩展适配器。完整示例见 [pull 自定义市场](../extend/pull/README.md#复用-7727-日线和分钟-k-线)。
 
 普通 7727 市场可用 `protocol.NewMarket(protocol.MarketDef{...})` 构造，配置可由应用从文件读入。这种定义支持分页日线（4）和 1 分钟线（8）。`Key` 同时是代码前缀和存储键，例如 `demoex` 的查询输入为 `demoex.Aa12`。它以小写英文字母开头，后续可包含小写英文字母、数字、下划线和短横线。`CodePattern` 匹配完整代码并保留大小写，证券代码最多 9 字节。`DayVolumeScale`、`MinuteVolumeScale`、`DayAmountScale`、`MinuteAmountScale` 分别声明量额倍率。通用的 `AmountScale` 可同时指定两个周期的成交额倍率。倍率为 0 表示字段缺失。
 
-`MarketDef.Security` 指定具体品种时也可用对应完整键，例如 `SecurityStock` 支持 `demoex/stock.Aa12`。实现 `protocol.Market` 时，在 `MarketInfo.Products` 按品种注册，`Rules` 返回证券的实际分类。比如同一个协议编号 226 上的股票和指数分别注册为 `mixex/stock` 和 `mixex/index`，共享 `mixex` 的代码表与存储。不同协议编号各自声明路由，多路由的 ID 必须与共享简称不同。
+`MarketDef.Security` 指定具体品类时可用对应完整键，例如 `SecurityStock` 支持 `demoex/stock.Aa12`。若同一源日期内的分钟记录可能从 23:59 跨到 00:00，设置 `MarketDef.MinuteClockWrap=true`。
+
+### 多个品类共用一条路由
+
+下面用两个独立对象演示注册。`mixex.abc` 规范化为 `ABC`，命中股票。`mixex/index.IX` 命中指数，`mixex/stock.IX` 会被拒绝。两个对象共用协议编号 226、代码表和存储键 `mixex`。示例只声明扩展 K 线价格。
 
 ```go
-info := protocol.MarketInfo{
-    Prefix: "mixex",
-    Routes: []protocol.RouteInfo{{
-        ID: "mixex", Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
-    }},
-    Products: []protocol.ProductInfo{
-        {Exchange: 226, Kind: protocol.SecurityStock},
-        {Exchange: 226, Kind: protocol.SecurityIndex},
-    },
+package example
+
+import (
+    "strings"
+
+    "github.com/injoyai/tdx/v2/protocol"
+)
+
+type mixProduct struct {
+    symbol string
+    kind   protocol.SecurityKind
+}
+
+func (mixProduct) Info() protocol.MarketSpec {
+    return protocol.MarketSpec{
+        Prefix: "mixex",
+        Route: protocol.RouteInfo{
+            ID: "mixex", Exchange: 226,
+            Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
+        },
+    }
+}
+
+func (mixProduct) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
+    return protocol.Instrument{Exchange: c.Exchange, Code: strings.ToUpper(c.Symbol)}, nil
+}
+
+func (m mixProduct) Match(code string) bool { return code == m.symbol }
+
+func (m mixProduct) Rules(protocol.Instrument) (protocol.InstrumentRules, error) {
+    return protocol.ExtendedRules(m.kind), nil
+}
+
+func RegisterExample() error {
+    return protocol.Register(
+        mixProduct{symbol: "ABC", kind: protocol.SecurityStock},
+        mixProduct{symbol: "IX", kind: protocol.SecurityIndex},
+    )
 }
 ```
 
-`protocol.Products()` 按完整键列出已注册的品种。用 `protocol.MarketID("sh/fund").Product()` 可查到协议编号 1 和 `SecurityFund`。美股路由 `us/stock` 的证券分类仍为 `SecurityOther`，不列入已确认的品种。`protocol.Markets()` 仍枚举拉取和存储使用的路由，每个协议编号只出现一次。
+### 实现 `protocol.Market`
 
-读取具体证券的行情规则时使用 `instrument.Rules()`。例如沪深 ETF/LOF 在标准基金默认值上指定报价精度和分时价格除数。`rules.SupportsFinance()` 表示该品种能否按标准财务报文解码，实际数据覆盖取决于行情源。
+- `Info() protocol.MarketSpec` 声明单个对象的 `Route`。同一简称下的对象共用 `Prefix`、`Name`、`TimeZone`、`CloseTime` 和 `Version`。同一协议编号的 `RouteInfo` 必须完全一致。注册表复制这些资料，`MarketID.Info()` 返回汇总的 `MarketInfo`。
+- `Resolve` 校验和规范化代码，选择协议编号。同一路由共用首个对象的 `Resolve`，须覆盖该路由的所有品类。输入简称时从首条路由开始，可以选择同一简称下的其他路由。显式指定路由或品类时 `MarketCode.Explicit()` 为真，必须保留指定编号。可用 `InstrumentSnapshot.Resolve` 按候选市场查询。
+- `Match(code string) bool` 接收规范化后的代码主体。目标路由按注册顺序选取第一个匹配对象，再校验输入的品类键。独占路由且已由 `Resolve` 完成校验时可直接返回 `true`。
+- 注册时 `Rules` 收到的 `Instrument` 只填写 `Exchange`，`Code` 为空。查询时会传入实际代码。两次返回的品类 `Security` 和竞价能力 `SupportsAuction(route.Session)` 必须一致，否则 `instrument.Rules()` 返回 `ok=false`。该方法还会按路由填入 `Protocol`，并合并生效的分钟步骤。
 
-- `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据。同一个名称无论用作市场简称、路由键、品种键还是路由名称，都只能指向一个协议编号。多个品种共用一个编号时，存储路由 ID 不得占用其中任一品种键，例如使用 `mixex`，避免将指数按 `mixex/stock` 读回。单品种独占编号时可使用对应品种键，例如 `hk/index`。名称冲突检查和代码解析采用相同的 Unicode 小写转换，数字名称保留给协议市场编号。注册失败时注册表保持原状。
-- `Resolve(MarketCode, InstrumentSnapshot)` 验证并规范化证券代码。共享前缀传入首条路由，应用可选择同市场的其他路由。显式指定路由时 `MarketCode.Explicit()` 返回 true，返回值须保持指定编号。需要时可用 `InstrumentSnapshot.Resolve` 按候选市场查询。
-- `Rules(Instrument)` 返回品种使用的报文周期、字段和单位。可从 `protocol.StandardRules(kind)` 或 `protocol.ExtendedRules(kind)` 开始。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。`Resolve` 与 `Rules` 可被并发调用，影响历史数据的规则变化应同步更新 `MarketInfo.Version`。
+`Resolve`、`Match` 和 `Rules` 必须支持并发调用。改变代码归属或历史行情口径时更新同组的 `MarketSpec.Version`。
+
+`protocol.Products()` 列出可用的 `前缀/品类` 键。`protocol.MarketID("sh/fund").Product()` 返回协议编号 1 和 `SecurityFund`。同一编号不能重复注册同一品类。同一简称下，若某品类对应多个协议编号，使用各自的路由键，不生成有歧义的品类键。`SecurityOther` 也不生成品类键，例如 `us/stock` 仅为路由键。
+
+`protocol.Markets()` 列出拉取和存储使用的路由键，每个协议编号只出现一次。多路由须各有独立 ID，不能占用共享简称。多品类共享的路由不能占用品类键，单品类独占的路由可以与品类键相同，例如 `hk/index`。路由名称与其他编号的市场键或名称不得冲突，比较时统一转为 Unicode 小写。数字名称保留给协议市场编号。
+
+### 配置行情规则
+
+标准协议可从 `protocol.StockRules()`、`protocol.FundRules()`、`protocol.IndexRules()` 或 `protocol.BondRules()` 取得基础规则，再按品类调整。扩展协议用 `protocol.ExtendedRules(kind)`。仅修改 `Security` 不会自动切换能力或倍率。读取具体证券的规则时用 `instrument.Rules()`，例如沪深 ETF/LOF 还会指定报价精度和分时价格除数。
+
+| `InstrumentRules` 字段 | 作用 |
+|---|---|
+| `AuctionMinute` | 允许在符合条件的标准行情路由使用[内置分钟步骤](#分钟中间件)，启用步骤须另行配置 |
+| `Finance` | 标准协议允许解码财务报文。用 `SupportsFinance()` 查询，实际覆盖取决于行情源 |
+| `MinuteClockWrap` | 扩展行情同一源日期内允许分钟钟面跨午夜。用 `MinuteClockWraps()` 查询 |
+| `Day9VolumeScale` | 标准类型 9 的量纲与当前日线不同才填写。零值使用 `Day.VolumeScale` |
+
+日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。
 
 可注册的范围取决于已有请求与响应格式。接入新的报文格式需增加相应的解码器。
 

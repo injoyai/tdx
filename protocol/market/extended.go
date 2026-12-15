@@ -32,5 +32,6 @@ func equityRules(kind SecurityKind, dayVolume, longVolume int64) InstrumentRules
 func futuresRules(kind SecurityKind) InstrumentRules {
 	rules := quantityRules(kind, 1, 1)
 	rules.Trade.Nature = TradeFutures
+	rules.MinuteClockWrap = true
 	return rules
 }

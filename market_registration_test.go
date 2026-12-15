@@ -28,11 +28,13 @@ const (
 	testFund protocol.MarketID = "testex/fund"
 )
 
-type testMarket struct{ info protocol.MarketInfo }
+type testMarket struct{ info protocol.MarketSpec }
 
 var _ protocol.Market = (*testMarket)(nil)
 
-func (m *testMarket) Info() protocol.MarketInfo { return m.info }
+func (m *testMarket) Info() protocol.MarketSpec { return m.info }
+
+func (*testMarket) Match(string) bool { return true }
 
 func (*testMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
 	var ex protocol.Exchange
@@ -50,7 +52,7 @@ func (*testMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot)
 	return protocol.Instrument{Exchange: ex, Code: c.Symbol}, nil
 }
 
-func (*testMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error) {
+func (m *testMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, error) {
 	r := protocol.ExtendedRules(protocol.SecurityStock)
 	r.KlinePeriods = 1<<protocol.TypeKlineDay2 | 1<<protocol.TypeKlineMinute2
 	r.RangePeriods = 0
@@ -58,7 +60,7 @@ func (*testMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error
 	r.DayAmountScale, r.MinuteAmountScale = 100, 20
 	r.DayFields = protocol.Fields{Price: true, Volume: true, Amount: true}
 	r.IntradayFields = r.DayFields
-	if i.Exchange == 251 {
+	if m.info.Route.Exchange == 251 {
 		r.Security = protocol.SecurityFund
 		r.DayAmountScale, r.MinuteAmountScale = 4, 8
 	}
@@ -67,33 +69,33 @@ func (*testMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error
 
 func TestApplicationMarketRegistration(t *testing.T) {
 	const rejected protocol.MarketID = "rejectex"
-	m := &testMarket{info: protocol.MarketInfo{
-		Prefix: "testex", Name: "Test Exchange", TimeZone: "UTC", CloseTime: "15:00", Version: "1",
-		Routes: []protocol.RouteInfo{
-			{ID: testCash, Exchange: 252, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
-			{ID: testFund, Exchange: 251, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
-		},
-	}}
+	route := func(prefix string, id protocol.MarketID, ex protocol.Exchange) *testMarket {
+		return &testMarket{info: protocol.MarketSpec{
+			Prefix: prefix, Name: "Test Exchange", TimeZone: "UTC", CloseTime: "15:00", Version: "1",
+			Route: protocol.RouteInfo{ID: id, Exchange: ex, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
+		}}
+	}
+	cash, fund := route("testex", testCash, 252), route("testex", testFund, 251)
 	if _, known := testCash.Exchange(); !known {
-		bad := &testMarket{info: protocol.MarketInfo{Prefix: rejected.String(), Routes: []protocol.RouteInfo{
-			{ID: rejected, Exchange: 252, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
-			{ID: "rejectex/other", Exchange: protocol.ExchangeCSI, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
-		}}}
-		if err := protocol.Register(bad); err == nil {
+		first := route(rejected.String(), "rejectex/cash", 252)
+		bad := route(rejected.String(), "rejectex/other", protocol.ExchangeCSI)
+		if err := protocol.Register(first, bad); err == nil {
 			t.Fatal("registration with a conflicting second route succeeded")
 		}
-		if _, ok := pull.Get(rejected.String()); ok || slices.Contains(protocol.Markets(), rejected) {
-			t.Fatal("failed registration published a route")
+		for _, id := range []protocol.MarketID{rejected, first.info.Route.ID} {
+			if _, ok := pull.Get(id.String()); ok || slices.Contains(protocol.Markets(), id) {
+				t.Fatal("failed registration published a route", id)
+			}
 		}
 		if _, ok := protocol.Exchange(252).Route(); ok {
 			t.Fatal("failed registration published a wire number")
 		}
 		// This also exercises reuse of the first route's wire number.
-		if err := protocol.Register(m); err != nil {
+		if err := protocol.Register(cash, fund); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := protocol.Register(m); err == nil {
+	if err := protocol.Register(cash, fund); err == nil {
 		t.Fatal("duplicate market object accepted")
 	}
 	for _, tc := range []struct {
@@ -104,6 +106,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 	}{
 		{"testex.Aa12", testCash, 252, "Aa12"},
 		{"TESTEX.Aa12", testCash, 252, "Aa12"},
+		{"testex/stock.Aa12", testCash, 252, "Aa12"},
 		{"TestEx/FUND.Bb34", testFund, 251, "Bb34"},
 		{"testex.Bb34", testFund, 251, "Bb34"},
 		{"testex/fund.Bb34", testFund, 251, "Bb34"},
@@ -126,8 +129,10 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			t.Errorf("pull accepted %q without a market separator", input)
 		}
 	}
-	if _, err := pull.ParseCode("testex/cash.Bb34"); err == nil {
-		t.Fatal("explicit route accepted an instrument from another route")
+	for _, input := range []string{"testex/cash.Bb34", "testex/stock.Bb34"} {
+		if _, err := pull.ParseCode(input); err == nil {
+			t.Fatal("explicit route accepted an instrument from another route", input)
+		}
 	}
 
 	units := make(map[string]int)
@@ -384,8 +389,16 @@ func newMarketFixture(t *testing.T) *marketFixture {
 	return s
 }
 
-// A single application-defined wire exchange can expose several checked kinds.
-type mixedKindMarket struct{ testMarket }
+// Two application markets share one wire exchange and storage key.
+type mixedKindMarket struct {
+	info protocol.MarketSpec
+	kind protocol.SecurityKind
+	code string
+}
+
+func (m *mixedKindMarket) Info() protocol.MarketSpec { return m.info }
+
+func (m *mixedKindMarket) Match(code string) bool { return code == m.code }
 
 func (m *mixedKindMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
 	if c.Symbol != "ABC" && c.Symbol != "IX" {
@@ -394,43 +407,47 @@ func (m *mixedKindMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSn
 	return protocol.Instrument{Exchange: c.Exchange, Code: c.Symbol}, nil
 }
 
-func (m *mixedKindMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error) {
-	kind := protocol.SecurityStock
-	if i.Code == "IX" {
-		kind = protocol.SecurityIndex
-	}
-	return protocol.ExtendedRules(kind), nil
+func (m *mixedKindMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, error) {
+	return protocol.ExtendedRules(m.kind), nil
 }
 
 func TestApplicationSharedKindKeys(t *testing.T) {
 	const id protocol.MarketID = "mixex"
 	if _, ok := id.Exchange(); !ok {
-		m := &mixedKindMarket{}
-		m.info = protocol.MarketInfo{
+		spec := protocol.MarketSpec{
 			Prefix: id.String(),
-			Routes: []protocol.RouteInfo{{
-				ID: id, Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
-			}},
-			Products: []protocol.ProductInfo{
-				{Exchange: 226, Kind: protocol.SecurityStock},
-				{Exchange: 226, Kind: protocol.SecurityIndex},
-			},
+			Route:  protocol.RouteInfo{ID: id, Exchange: 226, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
+		}
+		stock := &mixedKindMarket{info: spec, kind: protocol.SecurityStock, code: "ABC"}
+		index := &mixedKindMarket{info: spec, kind: protocol.SecurityIndex, code: "IX"}
+		conflict := *index
+		conflict.info.Route.Name = "conflicting name"
+		if err := protocol.Register(stock, &conflict); err == nil {
+			t.Fatal("accepted inconsistent definitions of exchange 226")
 		}
 		// A shared storage key must round-trip every kind on the route.
 		for _, key := range []protocol.MarketID{"mixex/stock", "mixex/index"} {
-			m.info.Routes[0].ID = key
-			if err := protocol.Register(m); err == nil {
+			stock.info.Route.ID, index.info.Route.ID = key, key
+			if err := protocol.Register(stock, index); err == nil {
 				t.Fatalf("shared route accepted product key %s", key)
 			}
 			if _, ok := key.Product(); ok {
 				t.Fatalf("failed registration published %s", key)
 			}
 		}
-		m.info.Routes[0].ID = id
-		if err := protocol.Register(m); err != nil {
+		stock.info, index.info = spec, spec
+		if err := protocol.Register(stock, index); err != nil {
 			t.Fatal(err)
 		}
-		m.info.Products[0].Kind = protocol.SecurityOther
+		stock.info.Route.ID = "changed"
+	}
+	info, ok := id.Info()
+	if !ok || len(info.Routes) != 1 || info.Routes[0].ID != id || len(info.Products) != 2 {
+		t.Fatalf("shared market info: %+v", info)
+	}
+	info.Products[0].Kind = protocol.SecurityOther
+	if snapshot, _ := id.Info(); snapshot.Products[0].Kind == protocol.SecurityOther {
+		t.Fatal("mutating the returned product list changed the registry")
 	}
 	var units []string
 	for _, u := range pull.Units() {

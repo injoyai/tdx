@@ -25,9 +25,11 @@ func (snapshotSource) GetCodeAll(ex protocol.Exchange) (*tdx.CodeResp, error) {
 	}}, nil
 }
 
-type snapshotMarket struct{ info protocol.MarketInfo }
+type snapshotMarket protocol.MarketSpec
 
-func (m snapshotMarket) Info() protocol.MarketInfo { return m.info }
+func (m snapshotMarket) Info() protocol.MarketSpec { return protocol.MarketSpec(m) }
+
+func (snapshotMarket) Match(string) bool { return true }
 
 func (snapshotMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
 	if len(c.Symbol) != 6 {
@@ -37,26 +39,26 @@ func (snapshotMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapsh
 }
 
 func (snapshotMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, error) {
-	return protocol.StandardRules(protocol.SecurityStock), nil
+	return protocol.StockRules(), nil
 }
 
 func TestFetchCodesKeepsStandardRoutes(t *testing.T) {
 	const one, two protocol.MarketID = "stdmeta/stock", "stdmeta/other"
 	const exOne, exTwo protocol.Exchange = 239, 238
 	if _, known := one.Exchange(); !known {
-		m := snapshotMarket{protocol.MarketInfo{Prefix: "stdmeta", Routes: []protocol.RouteInfo{
-			{ID: one, Exchange: exOne, Protocol: protocol.ProtocolStandard},
-			{ID: two, Exchange: exTwo, Protocol: protocol.ProtocolStandard},
-		}}}
-		conflict := snapshotMarket{protocol.MarketInfo{Prefix: "stdmeta", Routes: []protocol.RouteInfo{
-			{ID: "stdmeta", Exchange: exOne, Protocol: protocol.ProtocolStandard}, m.info.Routes[1],
-		}}}
-		if err := protocol.Register(conflict); err == nil {
+		a := snapshotMarket{Prefix: "stdmeta", Route: protocol.RouteInfo{ID: one, Exchange: exOne, Protocol: protocol.ProtocolStandard}}
+		b := snapshotMarket{Prefix: "stdmeta", Route: protocol.RouteInfo{ID: two, Exchange: exTwo, Protocol: protocol.ProtocolStandard}}
+		conflict := a
+		conflict.Route.ID = "stdmeta"
+		if err := protocol.Register(conflict, b); err == nil {
 			t.Fatal("shared prefix hides explicit route")
 		}
-		if err := protocol.Register(m); err != nil {
+		if err := protocol.Register(a, b); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, ok := one.Product(); ok {
+		t.Fatal("the stock route name must not claim an ambiguous product")
 	}
 	s, err := pull.New(&pull.Config{Pool: singlePool[tdx.StClient]{snapshotSource{}}, Retry: 1})
 	if err != nil {

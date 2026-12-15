@@ -5,48 +5,44 @@ const (
 	ExchangeBJ Exchange = 2
 )
 
-var bjProducts = productRules{
-	{ExchangeBJ, bj{}.isIndex, indexRules()},
-	{ExchangeBJ, bj{}.isStock, stockRules()},
-}
+type bj struct{ domestic }
 
-type bj struct{}
-
-var _ Market = bj{}
-
-func (bj) Info() MarketInfo {
-	return MarketInfo{
+func (bj) Info() MarketSpec {
+	return MarketSpec{
 		Prefix: "bj", Name: "北京", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: bjProducts.info(),
-		Routes: []RouteInfo{{
+		Route: RouteInfo{
 			ID: MarketBJ, Exchange: ExchangeBJ, Name: "北京", Protocol: ProtocolStandard,
 			CodeSource: CodeListZHBReport,
 			// 标准协议不支持北交所代码分页，改取 zhb.zip 中的北交所名录。
 			Report:  &CodeReport{Member: "tdxbjmore.cfg", Parser: ReportTdxBjMore},
 			Session: DomesticSession,
-		}},
+		},
 	}
 }
 
-func (bj) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
-	return validateInstrument(ExchangeBJ, code, len(code.Symbol) == 6 && isDigits(code.Symbol))
-}
+type bjIndex struct{ bj }
 
-func (bj) Rules(i Instrument) (InstrumentRules, error) {
-	return bjProducts.domesticRules(i, ExchangeBJ)
-}
-
-func (bj) isStock(code string) bool { return len(code) == 6 && code[:2] == "92" }
-
-func (bj) isIndex(code string) bool {
+func (bjIndex) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
 	return code[:3] == "899"
 }
 
+func (bjIndex) Rules(Instrument) (InstrumentRules, error) {
+	return IndexRules().withLunchFix(), nil
+}
+
+type bjStock struct{ bj }
+
+func (bjStock) Match(code string) bool { return len(code) == 6 && code[:2] == "92" }
+
+func (bjStock) Rules(Instrument) (InstrumentRules, error) {
+	return StockRules().withLunchFix(), nil
+}
+
 func init() {
-	registerDomestic(bj{})
+	registerDomestic(bjIndex{}, bjStock{})
 	// 通达信没有单独的北交所指数名录接口，tdxbjmore.cfg 也未完整收录指数。
 	// 默认名录和应用导入走同一入口，报表已有的记录优先。
 	if err := ID("bj/index").Use(WithCodes([]CodeEntry{

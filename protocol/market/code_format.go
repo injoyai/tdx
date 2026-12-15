@@ -13,12 +13,12 @@ const (
 
 type domesticMarket interface {
 	Market
-	isStock(string) bool
+	unclassified() InstrumentRules
 }
 
-func registerDomestic(m domesticMarket) {
-	registerMarket(m)
-	id := ID(m.Info().Prefix)
+func registerDomestic(objects ...Market) {
+	registerMarket(objects...)
+	id := ID(objects[0].Info().Prefix)
 	if err := id.Use(CompactCode); err != nil {
 		panic(err)
 	}
@@ -30,7 +30,7 @@ func registerDomestic(m domesticMarket) {
 // 简写用于确定市场，必须在选择行情路由之前查找。与市场注册共用 marketMu。
 var (
 	compactMarkets = map[ID]bool{}
-	bareStocks     = map[ID]domesticMarket{}
+	bareStocks     = map[ID]Market{}
 )
 
 func (f codeFormat) apply(id ID) error {
@@ -40,12 +40,18 @@ func (f codeFormat) apply(id ID) error {
 	if !ok {
 		return fmt.Errorf("未定义的行情市场 %s", id)
 	}
-	m, ok := exchangeRoutes[route.Exchange].owner.Market.(domesticMarket)
+	registered := exchangeRoutes[route.Exchange]
+	_, ok = registered.resolver().(domesticMarket)
 	switch {
 	case ok && f == CompactCode && route.ID == id:
 		compactMarkets[id] = true
 	case ok && f == BareStock && productMarkets[id].Kind == SecurityStock:
-		bareStocks[id] = m
+		for _, object := range registered.objects {
+			if object.kind == SecurityStock {
+				bareStocks[id] = object.Market
+				break
+			}
+		}
 	default:
 		return fmt.Errorf("市场 %s 不支持代码格式 %s", id, f)
 	}
@@ -63,7 +69,7 @@ func matchCode(input string) (ID, string) {
 	var stock ID
 	if len(input) == 6 && isDigits(input) {
 		for id, m := range bareStocks {
-			if m.isStock(input) {
+			if m.Match(input) {
 				if stock != "" {
 					return "", "" // 匹配多个市场时必须显式指定前缀。
 				}

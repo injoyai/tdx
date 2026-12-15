@@ -3,9 +3,8 @@ package market
 import "testing"
 
 func TestHongKongMarketRoutes(t *testing.T) {
-	m := prefixMarkets["hk"]
-	info := m.Info()
-	if info.Prefix != "hk" || len(info.Routes) != 3 {
+	info, ok := MarketHK.Info()
+	if !ok || info.Prefix != "hk" || len(info.Routes) != 3 {
 		t.Fatalf("unexpected Hong Kong market: %+v", info)
 	}
 	for _, ex := range []Exchange{ExchangeHK, ExchangeHKFund, ExchangeHI} {
@@ -14,9 +13,9 @@ func TestHongKongMarketRoutes(t *testing.T) {
 			t.Fatalf("missing Hong Kong route %d: %+v", ex, route)
 		}
 	}
-	rules, err := m.Rules(Instrument{Exchange: ExchangeHI, Code: "HSI"})
-	if err != nil {
-		t.Fatal(err)
+	rules, ok := (Instrument{Exchange: ExchangeHI, Code: "HSI"}).Rules()
+	if !ok {
+		t.Fatal("missing Hong Kong index rules")
 	}
 	page := rules.Kline(TypeKlineDay, KlinePage)
 	ranged := rules.Kline(TypeKlineMinute, KlineRange)
@@ -62,7 +61,7 @@ func TestExtendedMinuteCategories(t *testing.T) {
 }
 
 func TestFundDefaultsAndDomesticRules(t *testing.T) {
-	base := StandardRulesFor(SecurityFund)
+	base := FundRules()
 	if !base.Quote.UseCodeDecimals || base.TimeShare.PriceDivisor != 1 || base.Trade.PriceDivisor != 10 {
 		t.Fatalf("unexpected standard fund defaults: %+v", base)
 	}
@@ -80,26 +79,61 @@ func TestFundDefaultsAndDomesticRules(t *testing.T) {
 }
 
 func TestManualProductRules(t *testing.T) {
-	// 应用市场可以直接构造 InstrumentRules，或在默认规则上指定实际品种。
-	bond := InstrumentRules{
-		Protocol: ProtocolStandard, Security: SecurityBond,
-		Day: KlineInfo{TypeKlineDay2, 10}, LongVolumeScale: 1000,
-	}
+	bond := BondRules()
 	if bond.SupportsFinance() || bond.KlineVolumeScale(TypeKlineDay) != 1000 ||
 		bond.Kline(TypeKlineDay, KlinePage).VolumeScale != 10 {
-		t.Fatal("lost bond defaults for explicitly declared rules")
+		t.Fatal("unexpected bond rules")
 	}
-	r := InstrumentRules{Protocol: ProtocolExtended, Security: SecurityFuture}
+	bond.Finance, bond.Day9VolumeScale = true, 50
+	if !bond.SupportsFinance() || bond.KlineVolumeScale(TypeKlineDay) != 50 {
+		t.Fatal("security kind overrode explicit finance or volume settings")
+	}
+	r := ExtendedRules(SecurityFuture)
+	if r.MinuteClockWraps() {
+		t.Fatal("future kind alone must not enable overnight behavior")
+	}
+	r.MinuteClockWrap = true
 	if !r.MinuteClockWraps() {
 		t.Fatal("missing overnight futures behavior")
 	}
-	r = StandardRulesFor(SecurityStock)
-	if !r.SupportsAuction(DomesticSession) || r.MinuteMiddlewares.Has(SplitAuction) {
+}
+
+func TestAuctionNeedsEligibleMinuteRules(t *testing.T) {
+	stock := StockRules()
+	if !stock.SupportsAuction(DomesticSession) || stock.MinuteMiddlewares.Has(SplitAuction) {
 		t.Fatal("auction eligibility must be independent of enabled middleware")
 	}
-	r.Security = SecurityIndex
-	if r.SupportsAuction(DomesticSession) {
-		t.Fatal("index inherited stock auction behavior")
+	dayOnly := stock
+	dayOnly.KlinePeriods = 1 << TypeKlineDay
+	disabled := stock
+	disabled.AuctionMinute = false
+	for _, r := range []InstrumentRules{dayOnly, disabled, BondRules()} {
+		r.MinuteMiddlewares = MinuteMiddlewares{SplitAuction}
+		if r.SupportsAuction(DomesticSession) || r.validateMinutes(DomesticSession) == nil {
+			t.Fatalf("ineligible %s accepted auction", r.Security)
+		}
+		if a, err := r.Auction(ExchangeSH); err == nil || a != nil {
+			t.Fatalf("ineligible %s split auction: %+v, %v", r.Security, a, err)
+		}
+	}
+	stock.MinuteMiddlewares = MinuteMiddlewares{SplitAuction}
+	if a, err := stock.Auction(ExchangeSH); err != nil || a == nil {
+		t.Fatal(a, err)
+	}
+}
+
+func TestOnlyFiveMinutePeriod(t *testing.T) {
+	r := InstrumentRules{
+		Protocol: ProtocolStandard, KlinePeriods: 1 << TypeKline5Minute,
+		IntradayFields: Fields{Price: true}, DayFields: Fields{Amount: true},
+	}
+	if got := r.Kline(TypeKline5Minute, KlinePage); !got.Supported || got.Fields != r.IntradayFields {
+		t.Fatalf("wrong five-minute fields: %+v", got)
+	}
+	for _, category := range []uint8{TypeKlineDay, TypeKlineDay2, TypeKlineMinute, TypeKlineMinute2} {
+		if r.Kline(category, KlinePage).Supported {
+			t.Fatalf("category %d incorrectly mapped to five minutes", category)
+		}
 	}
 }
 
@@ -116,7 +150,7 @@ func TestIndexTickFields(t *testing.T) {
 }
 
 func TestDeclaredPeriodsAndAliases(t *testing.T) {
-	rules := standardSecurityInfo(SecurityStock)
+	rules := StockRules()
 	rules.KlinePeriods = 1 << TypeKlineDay
 	for _, category := range []uint8{TypeKlineDay, TypeKlineDay2} {
 		if r := rules.Kline(category, KlinePage); !r.Supported || !r.Fields.Volume || r.Category != TypeKlineDay {

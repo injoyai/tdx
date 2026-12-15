@@ -127,13 +127,17 @@ func TestDefaultMinuteMiddlewaresEmpty(t *testing.T) {
 }
 
 func TestMarketUseValidatesBatchBeforeAppend(t *testing.T) {
+	t.Cleanup(markettest.SnapshotMinutes())
+	step := SplitAuction
+	if MarketHK.Use(&step) == nil {
+		t.Fatal("pointer bypassed auction capability check")
+	}
 	for _, id := range []ID{MarketHK, MarketUS, "sh/index", "sh/bond", "missing"} {
 		if err := id.Use(SplitAuction); err == nil {
 			t.Fatalf("%s accepted unsupported auction splitting", id)
 		}
 	}
 	const id ID = "sh/stock"
-	t.Cleanup(markettest.SnapshotMinutes())
 	var split MinuteMiddleware = SplitAuction
 	if err := id.Use(split); err != nil {
 		t.Fatal(err)
@@ -150,5 +154,48 @@ func TestMarketUseValidatesBatchBeforeAppend(t *testing.T) {
 		if err := id.Use(steps...); err == nil || id.MinuteIdentity() != before {
 			t.Fatal("invalid batch changed minute settings", err)
 		}
+	}
+}
+
+type auctionMarket struct {
+	allCodes
+	domestic
+	rules InstrumentRules
+}
+
+func (auctionMarket) Info() MarketSpec {
+	return MarketSpec{Prefix: "dayonly", Route: RouteInfo{
+		ID: "dayonly", Exchange: 223, Protocol: ProtocolStandard, Session: DomesticSession,
+	}}
+}
+
+func (m auctionMarket) Rules(Instrument) (InstrumentRules, error) { return m.rules, nil }
+
+func TestAuctionRegistrationChecksMinuteSupport(t *testing.T) {
+	const id ID = "dayonly"
+	if _, ok := id.Exchange(); !ok {
+		m := auctionMarket{rules: StockRules()}
+		m.rules.KlinePeriods = 1 << TypeKlineDay
+		for _, rules := range []InstrumentRules{m.rules, BondRules()} {
+			rules.MinuteMiddlewares = MinuteMiddlewares{SplitAuction}
+			if err := Register(auctionMarket{rules: rules}); err == nil {
+				t.Fatalf("registered unsupported auction for %s", rules.Security)
+			}
+		}
+		if err := Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	i, err := ParseInstrument("dayonly/stock.123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []ID{id, "dayonly/stock"} {
+		if key.Use(SplitAuction) == nil || key.Use(TradeFallback) == nil {
+			t.Fatalf("%s accepted a minute middleware without minute bars", key)
+		}
+	}
+	if rules, ok := i.Rules(); !ok || rules.SupportsAuction(DomesticSession) || len(rules.MinuteMiddlewares) != 0 {
+		t.Fatal("inconsistent registered auction capability", rules)
 	}
 }

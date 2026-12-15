@@ -24,12 +24,11 @@ func (i Instrument) Auction() (*AuctionRule, error) {
 
 // Auction 使用已读取的品种规则，保证一次查询的拆分与增量起点一致。
 func (rules InstrumentRules) Auction(exchange Exchange) (*AuctionRule, error) {
-	minute := rules.Kline(TypeKlineMinute, KlinePage)
 	if !rules.MinuteMiddlewares.Has(SplitAuction) {
 		return nil, nil
 	}
 	route, _ := exchange.Route()
-	if !minute.Supported || rules.Protocol != ProtocolStandard || !route.Session.AuctionMinute() {
+	if !rules.SupportsAuction(route.Session) {
 		return nil, fmt.Errorf("市场 %d 的分钟线或交易时段不支持竞价拆分", exchange)
 	}
 	first, err := route.Session.HourMinute(0)

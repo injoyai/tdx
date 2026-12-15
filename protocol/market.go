@@ -12,6 +12,7 @@ type (
 	MarketCode       = market.Code
 	KlineAmount      = market.KlineAmount
 	MarketInfo       = market.MarketInfo
+	MarketSpec       = market.MarketSpec
 	MarketDef        = market.Definition
 	InstrumentRules  = market.InstrumentRules
 	MarketMiddleware = market.Middleware
@@ -113,15 +114,24 @@ const (
 // NewMarket constructs a 7727 market from a configuration value.
 func NewMarket(def MarketDef) (Market, error) { return market.New(def) }
 
-// Register adds a market and all its wire routes at application startup.
-func Register(m Market) error { return market.Register(m) }
+// Register 原子注册同一市场简称下的所有品类对象。
+func Register(objects ...Market) error { return market.Register(objects...) }
 
 // WithCodes imports additional index codes for a report-backed market, e.g.
 // MarketID("bj/index"). An empty list clears all supplements, including defaults.
 func WithCodes(entries []CodeEntry) MarketMiddleware { return market.WithCodes(entries) }
 
-// StandardRules returns the base rules for an existing 7709 layout and security kind.
-func StandardRules(kind SecurityKind) InstrumentRules { return market.StandardRulesFor(kind) }
+// StockRules 返回标准股票的基础规则。
+func StockRules() InstrumentRules { return market.StockRules() }
+
+// FundRules 返回标准基金的基础规则。
+func FundRules() InstrumentRules { return market.FundRules() }
+
+// IndexRules 返回标准指数的基础规则。
+func IndexRules() InstrumentRules { return market.IndexRules() }
+
+// BondRules 返回标准可转债的基础规则。
+func BondRules() InstrumentRules { return market.BondRules() }
 
 // ExtendedRules returns the base rules for an existing 7727 layout. The caller
 // declares which quantity, amount and other optional fields its market supplies.

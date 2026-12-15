@@ -17,7 +17,7 @@ type minuteMarket struct{ snapshotMarket }
 var rejectedMinute = errors.New("拒绝本次分钟修订")
 
 func (minuteMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, error) {
-	rules := protocol.StandardRules(protocol.SecurityStock)
+	rules := protocol.StockRules()
 	rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 		protocol.MinuteFunc(func(c *protocol.MinuteContext) error {
 			if len(c.Bars) == 1 && c.Bars[0].Time == c.Date+" 09:31" {
@@ -88,10 +88,10 @@ func TestExternalMinuteMiddleware(t *testing.T) {
 	const id protocol.MarketID = "mfunc"
 	const query = "mfunc.123456"
 	if _, ok := id.Exchange(); !ok {
-		m := minuteMarket{snapshotMarket{protocol.MarketInfo{
+		m := minuteMarket{snapshotMarket{
 			Prefix: id.String(), TimeZone: "Asia/Shanghai", CloseTime: "15:00",
-			Routes: []protocol.RouteInfo{{ID: id, Exchange: 236, Protocol: protocol.ProtocolStandard, Session: protocol.DomesticSession}},
-		}}}
+			Route: protocol.RouteInfo{ID: id, Exchange: 236, Protocol: protocol.ProtocolStandard, Session: protocol.DomesticSession},
+		}}
 		if err := protocol.Register(m); err != nil {
 			t.Fatal(err)
 		}

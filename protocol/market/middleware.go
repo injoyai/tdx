@@ -55,7 +55,7 @@ type assignmentMiddleware func(assignmentMarket) error
 
 func (step assignmentMiddleware) applyMarket(route registeredRoute) error {
 	// 同一市场下的指数等路由不参与数字代码归属判定。
-	m, ok := route.owner.Market.(assignmentMarket)
+	m, ok := route.resolver().(assignmentMarket)
 	if !route.Snapshot || !ok {
 		return fmt.Errorf("市场 %s 不支持证券归属中间件", route.ID)
 	}

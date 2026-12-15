@@ -121,7 +121,7 @@ func TestKlineTimeFixMarkets(t *testing.T) {
 			t.Fatalf("%s: unexpected time rule", code)
 		}
 	}
-	if StandardRulesFor(SecurityStock).KlineTimeFix(TypeKlineMinute) != nil {
+	if StockRules().KlineTimeFix(TypeKlineMinute) != nil {
 		t.Fatal("standard protocol alone must not enable lunch correction")
 	}
 }

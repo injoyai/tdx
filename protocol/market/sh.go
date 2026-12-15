@@ -7,38 +7,29 @@ const (
 	ExchangeSH Exchange = 1
 )
 
-var shProducts = productRules{
-	{ExchangeSH, sh{}.isBlock, blockRules()},
-	{ExchangeSH, sh{}.isFund, fundRules()},
-	{ExchangeSH, sh{}.isIndex, indexRules()},
-	{ExchangeSH, sh{}.isBond, bondRules()},
-	{ExchangeSH, sh{}.isStock, stockRules()},
-}
+type sh struct{ domestic }
 
-type sh struct{}
-
-var _ Market = sh{}
-
-func (sh) Info() MarketInfo {
-	return MarketInfo{
+func (sh) Info() MarketSpec {
+	return MarketSpec{
 		Prefix: "sh", Name: "上海", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: shProducts.info(),
-		Routes: []RouteInfo{{
+		Route: RouteInfo{
 			ID: MarketSH, Exchange: ExchangeSH, Name: "上海", Protocol: ProtocolStandard,
 			CodeSource: CodeListStandard, DiscoverBlocks: true, Session: DomesticSession,
-		}},
+		},
 	}
 }
 
-func (sh) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
-	return validateInstrument(ExchangeSH, code, len(code.Symbol) == 6 && isDigits(code.Symbol))
+type shBlock struct{ sh }
+
+// Match 匹配沪市板块指数，880xxx 为概念、风格、地区，881xxx 为行业。
+func (shBlock) Match(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	return code[:3] == "880" || code[:3] == "881"
 }
 
-func (sh) Rules(i Instrument) (InstrumentRules, error) {
-	return shProducts.domesticRules(i, ExchangeSH)
-}
-
-func blockRules() InstrumentRules {
+func (shBlock) Rules(Instrument) (InstrumentRules, error) {
 	rules := standardBaseRules(SecurityBlock)
 	rules.Kind = KindIndex
 	rules.Quote.NoDepth = true
@@ -47,19 +38,12 @@ func blockRules() InstrumentRules {
 	rules.Minute.VolumeScale = 0
 	rules.IntradayFields.Volume = false
 	rules.LongVolumeScale = 1
-	return rules
+	return rules.withLunchFix(), nil
 }
 
-func (sh) isStock(code string) bool { return len(code) == 6 && code[0] == '6' }
+type shFund struct{ sh }
 
-func (sh) isIndex(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return code[:3] == "000" || code == "999999"
-}
-
-func (sh) isFund(code string) bool {
+func (shFund) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
@@ -71,8 +55,27 @@ func (sh) isFund(code string) bool {
 	return false
 }
 
-// isBond 匹配沪市可转债号段 110、111、113、118。
-func (sh) isBond(code string) bool {
+func (shFund) Rules(Instrument) (InstrumentRules, error) {
+	return domesticFundRules().withLunchFix(), nil
+}
+
+type shIndex struct{ sh }
+
+func (shIndex) Match(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	return code[:3] == "000" || code == "999999"
+}
+
+func (shIndex) Rules(Instrument) (InstrumentRules, error) {
+	return IndexRules().withLunchFix(), nil
+}
+
+type shBond struct{ sh }
+
+// Match 匹配沪市可转债号段 110、111、113、118。
+func (shBond) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
@@ -82,12 +85,16 @@ func (sh) isBond(code string) bool {
 		strings.HasPrefix(code, "118")
 }
 
-// isBlock 匹配沪市板块指数，880xxx 为概念、风格、地区，881xxx 为行业。
-func (sh) isBlock(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return code[:3] == "880" || code[:3] == "881"
+func (shBond) Rules(Instrument) (InstrumentRules, error) {
+	return BondRules().withLunchFix(), nil
 }
 
-func init() { registerDomestic(sh{}) }
+type shStock struct{ sh }
+
+func (shStock) Match(code string) bool { return len(code) == 6 && code[0] == '6' }
+
+func (shStock) Rules(Instrument) (InstrumentRules, error) {
+	return StockRules().withLunchFix(), nil
+}
+
+func init() { registerDomestic(shBlock{}, shFund{}, shIndex{}, shBond{}, shStock{}) }

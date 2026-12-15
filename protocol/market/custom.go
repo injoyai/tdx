@@ -17,6 +17,7 @@ type Definition struct {
 	Security          SecurityKind
 	DayVolumeScale    int64 // 0 leaves volume unavailable.
 	MinuteVolumeScale int64
+	MinuteClockWrap   bool    `json:",omitempty"`
 	AmountScale       float64 // Shared amount scale, used when both period scales are zero.
 	DayAmountScale    float64 `json:",omitempty"`
 	MinuteAmountScale float64 `json:",omitempty"`
@@ -62,32 +63,28 @@ func validAmountScale(scale float64) bool {
 	return scale >= 0 && scale <= math.MaxFloat64/math.MaxFloat32
 }
 
-func (m customMarket) Info() MarketInfo {
+func (m customMarket) Info() MarketSpec {
 	name := m.def.Key.String()
 	if slices.Contains(rawExchanges, m.def.Exchange) {
 		name = m.def.Exchange.rawName()
 	}
-	var products []ProductInfo
-	if m.def.Security != SecurityOther {
-		products = []ProductInfo{{Exchange: m.def.Exchange, Kind: m.def.Security}}
-	}
-	return MarketInfo{
+	return MarketSpec{
 		Prefix: m.def.Key.String(), Name: name,
 		TimeZone: m.def.TimeZone, CloseTime: m.def.CloseTime,
-		Products: products,
-		Routes: []RouteInfo{{
+		Route: RouteInfo{
 			ID: m.def.Key, Exchange: m.def.Exchange, Name: name,
 			Protocol: ProtocolExtended, CodeSource: CodeListExtended,
-		}},
+		},
 	}
+}
+
+func (m customMarket) Match(code string) bool {
+	match := m.pattern.FindStringIndex(code)
+	return match != nil && match[0] == 0 && match[1] == len(code)
 }
 
 func (m customMarket) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 	_, _, valid := symbolParts(code.Symbol, "._-")
-	if valid {
-		match := m.pattern.FindStringIndex(code.Symbol)
-		valid = match != nil && match[0] == 0 && match[1] == len(code.Symbol)
-	}
 	return validateInstrument(m.def.Exchange, code, valid)
 }
 
@@ -98,6 +95,7 @@ func (m customMarket) Rules(i Instrument) (InstrumentRules, error) {
 	r := ExtendedRules(m.def.Security)
 	r.KlinePeriods = 1<<TypeKlineDay2 | 1<<TypeKlineMinute2
 	r.RangePeriods = 0
+	r.MinuteClockWrap = m.def.MinuteClockWrap
 	r.Day.VolumeScale, r.Minute.VolumeScale = m.def.DayVolumeScale, m.def.MinuteVolumeScale
 	r.DayFields.Volume, r.IntradayFields.Volume = m.def.DayVolumeScale > 0, m.def.MinuteVolumeScale > 0
 	r.DayAmountScale, r.MinuteAmountScale = m.def.DayAmountScale, m.def.MinuteAmountScale
@@ -108,9 +106,27 @@ func (m customMarket) Rules(i Instrument) (InstrumentRules, error) {
 	return r, nil
 }
 
-func (m customMarket) identity() string {
-	def := m.def
-	def.TimeZone, def.CloseTime = "", ""
-	data, _ := json.Marshal(def)
+// 手写对象用 Version 标识业务规则。配置对象还需按匹配顺序纳入代码和量价规则，排除调度。
+func applicationIdentity(info MarketInfo, objects []Market) string {
+	var definitions []*Definition
+	for j, object := range objects {
+		if m, ok := object.(customMarket); ok {
+			def := m.def
+			def.TimeZone, def.CloseTime = "", ""
+			if len(objects) == 1 {
+				data, _ := json.Marshal(def)
+				return string(data)
+			}
+			if definitions == nil {
+				definitions = make([]*Definition, len(objects))
+			}
+			definitions[j] = &def
+		}
+	}
+	data, _ := json.Marshal(struct {
+		Prefix, Version string
+		Routes          []RouteInfo
+		Definitions     []*Definition `json:",omitempty"`
+	}{info.Prefix, info.Version, info.Routes, definitions})
 	return string(data)
 }

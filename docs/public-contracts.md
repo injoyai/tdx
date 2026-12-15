@@ -75,6 +75,7 @@ err := service.UpdateWithOptions(ctx, pull.UpdateOptions{
 
 ## 本次兼容影响
 
+- **`protocol.Market` 有源码不兼容变更。** `Info()` 返回单条路由的 `MarketSpec`，新增 `Match(string) bool`。同一简称下的品类对象由 `protocol.Register` 一次注册。`MarketID.Info()` 仍返回聚合资料，pull 和存储仍按路由区分。自定义市场的规则构造、竞价能力和版本标识见[迁移指南](v2-migration.md#自定义市场定义变更)。
 - **连接池类型有源码不兼容变更**。旧池的工厂、回调和测试替身按[迁移指南](v2-migration.md#client-接口与单协议连接)调整。此项不改变行情字段、单位或存储格式。
 - `BarStore`、`Unit`、`Progress` 和旧更新方法的签名保持不变。新增更新入口、可选结果接口及 `Config.OnEvent`；Config 请用带字段名的结构字面量，无字段名构造须调整。
 - SQLite 改用 `source-time-v2`，为解决大小写不敏感文件系统的证券碰撞。**不兼容旧数据目录**：旧 `source-time-v1`、Unix 格式或未标记的旧库拒绝打开，不迁移、覆盖或清理，须使用新目录。字段、源时间和量价语义不变。

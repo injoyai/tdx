@@ -1416,9 +1416,11 @@ func TestRegisteredMarketQueries(t *testing.T) {
 	}
 }
 
-type standardRouteMarket struct{ info protocol.MarketInfo }
+type standardRouteMarket protocol.MarketSpec
 
-func (m standardRouteMarket) Info() protocol.MarketInfo { return m.info }
+func (m standardRouteMarket) Info() protocol.MarketSpec { return protocol.MarketSpec(m) }
+
+func (standardRouteMarket) Match(string) bool { return true }
 
 func (standardRouteMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
 	if len(c.Symbol) != 6 || strings.Trim(c.Symbol, "0123456789") != "" {
@@ -1428,7 +1430,7 @@ func (standardRouteMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentS
 }
 
 func (standardRouteMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, error) {
-	r := protocol.StandardRules(protocol.SecurityStock)
+	r := protocol.StockRules()
 	r.Quote.UseCodeDecimals = true
 	return r, nil
 }
@@ -1450,9 +1452,7 @@ func TestNamelessMarketDoesNotCaptureBareCodes(t *testing.T) {
 	}
 	check()
 	if _, known := id.Exchange(); !known {
-		m := standardRouteMarket{protocol.MarketInfo{Prefix: "emptyex", Routes: []protocol.RouteInfo{
-			{ID: id, Exchange: 247, Protocol: protocol.ProtocolStandard},
-		}}}
+		m := standardRouteMarket{Prefix: "emptyex", Route: protocol.RouteInfo{ID: id, Exchange: 247, Protocol: protocol.ProtocolStandard}}
 		if err := protocol.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -1470,13 +1470,15 @@ func TestNamelessMarketDoesNotCaptureBareCodes(t *testing.T) {
 func TestStandardQuotePreservesWireRoute(t *testing.T) {
 	const primary, secondary protocol.MarketID = "stprobe/one", "stprobe/two"
 	if _, known := primary.Exchange(); !known {
-		m := standardRouteMarket{protocol.MarketInfo{Prefix: "stprobe", Routes: []protocol.RouteInfo{
-			{ID: primary, Exchange: 239, Protocol: protocol.ProtocolStandard},
-			{ID: secondary, Exchange: 238, Protocol: protocol.ProtocolStandard},
-		}}}
-		if err := protocol.Register(m); err != nil {
+		if err := protocol.Register(
+			standardRouteMarket{Prefix: "stprobe", Route: protocol.RouteInfo{ID: primary, Exchange: 239, Protocol: protocol.ProtocolStandard}},
+			standardRouteMarket{Prefix: "stprobe", Route: protocol.RouteInfo{ID: secondary, Exchange: 238, Protocol: protocol.ProtocolStandard}},
+		); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, ok := protocol.MarketID("stprobe/stock").Product(); ok {
+		t.Fatal("ambiguous stock key points to just one of two standard routes")
 	}
 	var codeRequests atomic.Int32
 	c := marketTestClient(t, func(h, b []byte) []byte {
@@ -1586,11 +1588,13 @@ func TestStandardQuotePreservesWireRoute(t *testing.T) {
 
 type tradeRuleMarket struct{}
 
-func (tradeRuleMarket) Info() protocol.MarketInfo {
-	return protocol.MarketInfo{Prefix: "ticktest", Routes: []protocol.RouteInfo{
-		{ID: "ticktest", Exchange: 219, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended},
+func (tradeRuleMarket) Info() protocol.MarketSpec {
+	return protocol.MarketSpec{Prefix: "ticktest", Route: protocol.RouteInfo{
+		ID: "ticktest", Exchange: 219, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended,
 	}}
 }
+
+func (tradeRuleMarket) Match(string) bool { return true }
 
 func (tradeRuleMarket) Resolve(c protocol.MarketCode, _ protocol.InstrumentSnapshot) (protocol.Instrument, error) {
 	return protocol.Instrument{Exchange: c.Exchange, Code: c.Symbol}, nil

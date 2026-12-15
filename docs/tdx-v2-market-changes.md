@@ -6,6 +6,8 @@
 
 **实施基线**：[github.com/injoyai/tdx，分支 codex/dev-v2，提交 87ba0d3](https://github.com/injoyai/tdx/tree/87ba0d3d5be804219219fcc2d3fa5e71cb462194)。本文所有源码路径均相对该仓库根目录。当前交付物是实施任务书；下列预期结果是修改后的验收条件。
 
+> 本文保留当时的实施基线。当前每个“市场 + 品类”各自实现 `Market`，维护规则见[市场与品类规则](structure.md#市场与品类规则)，应用接入见[实现 protocol.Market](unified-client.md#实现-protocolmarket)。
+
 ## 1. 开工与范围
 
 1. 在目标仓库读取 `AGENTS.md`、`PROJECT_RULES.md`、`MEMORY.md`、`docs/unified-client.md` 和 `docs/public-contracts.md`。运行下面的命令核对实际版本。若分支已有后续提交，对照文中的函数名复核现象，保留已合入的修复。
@@ -67,7 +69,7 @@ go test ./...
 
 **基线**：`WIX.US` 被解释为市场 12 的 `X.US`；`USB.US` 被解释为市场 74 的 `B.US`。`600000.257` 与 `600000.-255` 都因 uint8 回绕而进入上海。
 
-**当前规则** 市场简称和完整市场键不区分大小写，首个点之后为代码主体。沪深北通过 `CompactCode` 支持简称直拼六位数字，通过 `BareStock` 接受唯一匹配股票号段的六位裸码。`MarketInfo.Products` 按交易所和品种注册，完整键按 `Instrument.Kind()` 校验。`protocol.Products()` 枚举品种，`protocol.Markets()` 仍按代码来源和存储路由枚举。SDK、pull 和 HTTP 都拒绝其他裸代码和市场后缀。
+**当前规则** 市场简称和完整市场键不区分大小写，首个点之后为代码主体。沪深北通过 `CompactCode` 支持简称直拼六位数字，通过 `BareStock` 接受唯一匹配股票号段的六位裸码。`MarketInfo.Products` 由已注册的品类对象生成，完整键按 `Instrument.Kind()` 校验。`protocol.Products()` 枚举品种，`protocol.Markets()` 仍按代码来源和存储路由枚举。SDK、pull 和 HTTP 都拒绝其他裸代码和市场后缀。
 
 **验收** `us.WIX`、`us.USB` 和 `us.BRK.B` 保留完整主体。`sh/index.000001` 与 `sh.000001` 使用同一条路由，`sh/index.600000` 在发包前失败。
 

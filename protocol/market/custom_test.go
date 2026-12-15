@@ -101,10 +101,21 @@ func registerDef(def Definition) error {
 
 type namedMarket struct {
 	Market
-	info MarketInfo
+	info MarketSpec
 }
 
-func (m namedMarket) Info() MarketInfo { return m.info }
+func (m namedMarket) Info() MarketSpec { return m.info }
+
+type kindMarket struct {
+	Market
+	kind SecurityKind
+}
+
+func (m kindMarket) Rules(i Instrument) (InstrumentRules, error) {
+	rules, err := m.Market.Rules(i)
+	rules.Security = m.kind
+	return rules, err
+}
 
 func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 	newMarket := func(t *testing.T, key string, id ID, name string, ex Exchange) namedMarket {
@@ -114,7 +125,7 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		info := m.Info()
-		info.Routes[0].ID, info.Routes[0].Name = id, name
+		info.Route.ID, info.Route.Name = id, name
 		return namedMarket{Market: m, info: info}
 	}
 	for _, tc := range []struct {
@@ -134,7 +145,7 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 			if !tc.aliasFirst {
 				first, second = route, alias
 			}
-			want := first.info.Routes[0].Exchange
+			want := first.info.Route.Exchange
 			if _, registered := routeFor(want); !registered {
 				if err := Register(first); err != nil {
 					t.Fatal(err)
@@ -143,7 +154,7 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 			if err := Register(second); err == nil {
 				t.Error("冲突的市场注册成功")
 			}
-			for _, input := range []string{first.info.Prefix + ".TEST", first.info.Routes[0].ID.String() + ".TEST"} {
+			for _, input := range []string{first.info.Prefix + ".TEST", first.info.Route.ID.String() + ".TEST"} {
 				got, err := ParseInstrument(input)
 				if err != nil || got.Exchange != want || got.Code != "TEST" {
 					t.Errorf("%q 路由=%+v err=%v，预期市场 %d", input, got, err, want)
@@ -155,7 +166,7 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 					t.Errorf("市场别名 %q = %d, err=%v，预期 %d", tc.alias, got, err, want)
 				}
 			}
-			if _, exists := routeFor(second.info.Routes[0].Exchange); exists {
+			if _, exists := routeFor(second.info.Route.Exchange); exists {
 				t.Error("失败的注册留下了路由")
 			}
 		})
@@ -189,21 +200,16 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 	})
 	t.Run("product-same-definition", func(t *testing.T) {
 		m := newMarket(t, "shared", "shared/first", "SHARED/index", 233)
-		m.info.Routes = append(m.info.Routes, RouteInfo{
-			ID: "shared/second", Exchange: 234, Protocol: ProtocolExtended, CodeSource: CodeListExtended,
-		})
-		m.info.Products = []ProductInfo{{Exchange: 234, Kind: SecurityIndex}}
-		if err := Register(m); err == nil {
+		second := newMarket(t, "shared", "shared/second", "", 234)
+		if err := Register(m, kindMarket{second, SecurityIndex}); err == nil {
 			t.Fatal("accepted a name pointing to another route's product")
 		}
 	})
 	t.Run("same-definition", func(t *testing.T) {
 		for _, id := range []ID{"shared-name", "multi-alias"} {
 			m := newMarket(t, "multi-alias", "multi-alias/default", "Shared-Name", 247)
-			m.info.Routes = append(m.info.Routes, RouteInfo{
-				ID: id, Exchange: 248, Protocol: ProtocolExtended, CodeSource: CodeListExtended,
-			})
-			if err := Register(m); err == nil {
+			second := newMarket(t, "multi-alias", id, "", 248)
+			if err := Register(m, second); err == nil {
 				t.Errorf("接受了有歧义的路由 %s", id)
 			}
 			if _, exists := routeFor(247); exists {
@@ -221,7 +227,7 @@ func TestRegisterReservesProtocolNumbers(t *testing.T) {
 	}
 	for _, name := range []string{"31", "031", "0", "256", "+31", "-1", " 31 "} {
 		info := m.Info()
-		info.Routes[0].Name = name
+		info.Route.Name = name
 		if err := Register(namedMarket{Market: m, info: info}); err == nil {
 			t.Fatalf("接受了数字市场名称 %q", name)
 		}
@@ -249,24 +255,28 @@ func TestKindKeyRegistrationIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, kinds := range [][]SecurityKind{{"stock", "stock"}, {"bad/key"}, {"STOCK"}, {""}} {
-		info := m.Info()
-		info.Products = nil
+		var objects []Market
 		for _, kind := range kinds {
-			info.Products = append(info.Products, ProductInfo{Exchange: 224, Kind: kind})
+			objects = append(objects, kindMarket{m, kind})
 		}
-		if err := Register(namedMarket{Market: m, info: info}); err == nil {
+		if err := Register(objects...); err == nil {
 			t.Fatalf("registered invalid kinds %v", kinds)
 		}
 	}
 	info := m.Info()
-	info.Products[0].Exchange = 225
+	info.Route.Exchange = 225
 	if err := Register(namedMarket{Market: m, info: info}); err == nil {
 		t.Fatal("accepted product without its own wire route")
 	}
 	info = m.Info()
-	info.Routes[0].ID = "kindtest/base"
-	info.Routes = append(info.Routes, RouteInfo{ID: "kindtest/stock", Exchange: 225, Protocol: ProtocolExtended, CodeSource: CodeListExtended})
-	if err := Register(namedMarket{Market: m, info: info}); err == nil {
+	info.Route.ID = "kindtest/base"
+	other, err := New(Definition{Key: key, Exchange: 225, CodePattern: "[A-Z]+"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := other.Info()
+	second.Route.ID = "kindtest/stock"
+	if err := Register(namedMarket{m, info}, namedMarket{other, second}); err == nil {
 		t.Fatal("accepted a route sharing a checked key")
 	}
 	if _, ok := key.Exchange(); ok {
@@ -280,5 +290,43 @@ func TestKindKeyRegistrationIsAtomic(t *testing.T) {
 		if err != nil || i.Exchange != 224 || i.QueryCode() != "kindtest.ABC" || i.CodeKey() != "kindtest/stock.ABC" {
 			t.Fatal(input, i, err)
 		}
+	}
+}
+
+func TestSharedDefinitionsPreserveIdentity(t *testing.T) {
+	const id ID = "multidef"
+	makeMarket := func(kind SecurityKind, pattern string, scale int64) Market {
+		t.Helper()
+		m, err := New(Definition{Key: id, Exchange: 222, Security: kind, CodePattern: pattern, DayVolumeScale: scale})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	stock := makeMarket(SecurityStock, "S.+", 1)
+	index := makeMarket(SecurityIndex, "I.+", 100)
+	if _, ok := id.Exchange(); !ok {
+		if err := Register(stock, index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, _ := id.Info()
+	for _, changed := range [][]Market{
+		{index, stock},
+		{stock, makeMarket(SecurityIndex, "I.+", 1)},
+		{makeMarket(SecurityStock, "S[0-9]+", 1), index},
+	} {
+		if id.Identity() == applicationIdentity(info, changed) {
+			t.Fatal("matching order, code pattern or scale missing from definition identity")
+		}
+	}
+	for code, scale := range map[string]int64{"multidef.S1": 1, "multidef/index.I1": 100} {
+		i, err := ParseInstrument(code)
+		if r, ok := i.Rules(); err != nil || !ok || r.Day.VolumeScale != scale {
+			t.Fatalf("%s: %+v, %v", code, r, err)
+		}
+	}
+	if _, err := ParseInstrument("multidef.X1"); err == nil {
+		t.Fatal("unmatched symbol accepted by shared route")
 	}
 }

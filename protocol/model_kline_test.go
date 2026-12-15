@@ -59,6 +59,7 @@ func TestNormalizeKlineVolume(t *testing.T) {
 		{name: "sh convertible bond minute", volume: 436, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.110075"}, want: 436},
 		{name: "sz convertible bond minute", volume: 534, cache: KlineCache{Type: TypeKlineMinute, Code: "sz.123064"}, want: 534},
 		{name: "stock day", volume: 43600, cache: KlineCache{Type: TypeKlineDay, Code: "sh.600000"}, want: 43600},
+		{name: "block day keeps whole lots", volume: 3_234_047, cache: KlineCache{Type: TypeKlineDay2, Kind: KindIndex, Code: "sh.880741"}, want: 3_234_047},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -67,6 +68,18 @@ func TestNormalizeKlineVolume(t *testing.T) {
 				t.Fatalf("standardKlineVolume() = %d, want %d", got, test.want)
 			}
 		})
+	}
+}
+
+func TestFiveMinuteWithoutDayRules(t *testing.T) {
+	rules := IndexRules()
+	rules.Day = KlineInfo{}
+	rules.KlinePeriods = 1 << TypeKline5Minute
+	if r := rules.Kline(TypeKline5Minute, KlinePage); !r.Supported || r.Fields != rules.IntradayFields {
+		t.Errorf("5-minute rule without a daily category: %+v", r)
+	}
+	if got := rules.StandardKlineVolume(150, TypeKline5Minute, rules.Kind); got != 100 {
+		t.Errorf("5-minute index volume = %d, want 100", got)
 	}
 }
 

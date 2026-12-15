@@ -43,7 +43,7 @@ func coverageTestService(t *testing.T, start string) (*Service, model.Code) {
 
 func coverageTestMinutes(t *testing.T, day time.Time) []*model.KlineMinute {
 	t.Helper()
-	rows, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StandardRules(protocol.SecurityStock))
+	rows, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StockRules())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestMinuteCoverageRejectsOffGridMinutes(t *testing.T) {
 			good := []*model.KlineMinute{{Time: date + " 09:31", Volume: 500, Close: 10}}
 			if fullDay {
 				var err error
-				good, err = tradesToMinutes(day, trades, 1000, protocol.StandardRules(protocol.SecurityStock))
+				good, err = tradesToMinutes(day, trades, 1000, protocol.StockRules())
 				if err != nil {
 					t.Fatal(err)
 				}

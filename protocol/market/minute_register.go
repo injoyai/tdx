@@ -31,7 +31,7 @@ func (m ID) appendMinutes(steps MinuteMiddlewares) error {
 		return nil
 	}
 	for _, step := range steps {
-		if name, ok := step.(minuteBuiltin); ok && !supportsMinuteBuiltin(route.Protocol, route.Session, kind) {
+		if name, ok := step.(minuteBuiltin); ok && !route.supportsMinuteBuiltin(kind) {
 			return fmt.Errorf("市场 %s 不支持分钟中间件 %s", m, name)
 		}
 	}
@@ -52,35 +52,49 @@ func (m ID) appendMinutes(steps MinuteMiddlewares) error {
 }
 
 // 空品种代表整条路由。取出单个证券的规则时仍按实际品种过滤。
-func supportsMinuteBuiltin(protocol MarketProtocol, session TradingSession, kind SecurityKind) bool {
-	return protocol == ProtocolStandard && session.AuctionMinute() &&
-		(kind == "" || kindDefaults[kind].auctionMinute)
+func (r registeredRoute) supportsMinuteBuiltin(kind SecurityKind) bool {
+	for _, market := range r.objects {
+		if market.auction && (kind == "" || kind == market.kind) {
+			return true
+		}
+	}
+	return false
 }
 
-// SupportsAuction 判断品种和交易时段能否拆出竞价分钟。是否启用由中间件决定。
+// SupportsAuction 判断当前对象是否支持拆出竞价分钟。是否启用由中间件决定。
 func (m InstrumentRules) SupportsAuction(session TradingSession) bool {
-	return m.Security != "" && supportsMinuteBuiltin(m.Protocol, session, m.Security)
+	return m.AuctionMinute && m.Protocol == ProtocolStandard && session.AuctionMinute() &&
+		m.Kline(TypeKlineMinute, KlinePage).Supported
 }
 
-func (r registeredRoute) applyMinutes(rules *InstrumentRules) {
+func (m InstrumentRules) validateMinutes(session TradingSession) error {
+	if err := m.MinuteMiddlewares.validate(); err != nil {
+		return err
+	}
+	if !m.SupportsAuction(session) && (m.MinuteMiddlewares.Has(SplitAuction) || m.MinuteMiddlewares.Has(TradeFallback)) {
+		return fmt.Errorf("当前品类的分钟线或交易时段不支持内置分钟中间件")
+	}
+	return nil
+}
+
+func (r registeredRoute) applyMinutes(rules *InstrumentRules, auction bool) {
 	steps := slices.Clone(rules.MinuteMiddlewares)
 	// 注册中间件只改变执行列表，不能改变同一市场内其他品种的协议和交易时段。
-	domestic := rules.SupportsAuction(r.Session)
 	base := r.minutes[""]
 	rules.MinuteRevision = base.revision
-	steps = base.apply(steps, domestic)
+	steps = base.apply(steps, auction)
 	if rules.Security != "" {
 		product := r.minutes[rules.Security]
 		rules.MinuteRevision += product.revision
-		steps = product.apply(steps, domestic)
+		steps = product.apply(steps, auction)
 	}
 	rules.MinuteMiddlewares = steps
 }
 
-func (reg minuteRegistration) apply(steps MinuteMiddlewares, domestic bool) MinuteMiddlewares {
+func (reg minuteRegistration) apply(steps MinuteMiddlewares, auction bool) MinuteMiddlewares {
 	for _, step := range reg.steps {
 		// 共享路由下，各品种支持的内置能力仍由市场定义决定。
-		if builtin, ok := step.(minuteBuiltin); ok && (!domestic || steps.Has(builtin)) {
+		if builtin, ok := step.(minuteBuiltin); ok && (!auction || steps.Has(builtin)) {
 			continue
 		}
 		steps = append(steps, step)

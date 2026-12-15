@@ -67,13 +67,38 @@ func (i Instrument) Rules() (InstrumentRules, bool) {
 	if !ok {
 		return InstrumentRules{}, false
 	}
-	rules, err := route.owner.Rules(i)
-	if err != nil {
+	var rules InstrumentRules
+	object, found := route.match(i.Code)
+	if found {
+		var err error
+		rules, err = object.Rules(i)
+		if err != nil || rules.Security != object.kind {
+			return InstrumentRules{}, false
+		}
+	} else if m, ok := route.resolver().(domesticMarket); ok {
+		rules = m.unclassified()
+	} else {
 		return InstrumentRules{}, false
 	}
 	rules.Protocol = route.Protocol
-	route.applyMinutes(&rules)
+	auction := rules.SupportsAuction(route.Session)
+	if found && auction != object.auction {
+		return InstrumentRules{}, false
+	}
+	if len(rules.MinuteMiddlewares) != 0 && rules.validateMinutes(route.Session) != nil {
+		return InstrumentRules{}, false
+	}
+	route.applyMinutes(&rules, auction)
 	return rules, true
+}
+
+func (r registeredRoute) match(code string) (registeredMarket, bool) {
+	for _, object := range r.objects {
+		if object.Match(code) {
+			return object, true
+		}
+	}
+	return registeredMarket{}, false
 }
 
 // StorageCode returns the code used with its market key in pull and storage.
@@ -254,13 +279,19 @@ func parseInstrument(s string, allowRaw bool) (Instrument, error) {
 }
 
 func (r registeredRoute) resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error) {
-	i, err := r.owner.Resolve(code, snapshot)
+	// 同一路由共用语法和规范化，选定协议编号后再匹配目标品类。
+	i, err := r.resolver().Resolve(code, snapshot)
 	if err != nil {
 		return Instrument{}, err
 	}
 	target, ok := routeFor(i.Exchange)
 	if !ok || target.owner != r.owner || (code.Explicit() && i.Exchange != r.Exchange) {
 		return Instrument{}, fmt.Errorf("代码 %q 解析到了不匹配的协议市场 %d", code.Symbol, i.Exchange)
+	}
+	if _, found := target.match(i.Code); !found {
+		if _, domestic := target.resolver().(domesticMarket); !domestic {
+			return Instrument{}, fmt.Errorf("市场 %s 没有匹配代码 %q 的品类", target.ID, i.Code)
+		}
 	}
 	return i, nil
 }

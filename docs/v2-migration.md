@@ -13,15 +13,30 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 - 标准证券列表、`CodeModel.FullCode()`、`model.StandardCode` 和股本事件使用点分隔的查询代码。股本快照以规范查询代码为键。SQLite 内部沪深北股本事件键、行情文件和调度分区保持原样。构造持久化证券时使用 `pull.ParseCode`。
 - `Instrument.CodeKey()` 返回完整市场键形式，例如 `sh/stock.600000`。`QueryCode()` 可用于再次查询，保留已确定的港股路由。`AddPrefix` 仅供主动转换裸数字，返回点分隔代码。独立的交易所参数仍按 `ParseExchange` 解析。
-- 外部市场需将 `RouteInfo.Kinds` 迁移到 `MarketInfo.Products`，每个品种填写一条 `protocol.ProductInfo{Exchange: 编号, Kind: 品种}`。同一编号只声明一条 `RouteInfo`，可以注册多个品种。品种键由 `Prefix/Kind` 组成。共享路由 ID 不能与任一已声明的品种键相同，路由名称也不能与其他协议编号的品种键重名。注册时会拒绝冲突配置，不会自动修改存储键或迁移文件。多路由注册须为每个编号提供独立 ID，避免共享简称覆盖首条路由。若需更改已落库的自定义路由 ID，先备份并为新定义准备独立数据集。
+- 品类键由注册表生成。多品类共用路由时，路由 ID 不能占用品类键。多路由须各有独立 ID，不能占用共享简称或其他编号的品类键。注册失败不会改写存储键或迁移文件。需要变更存量路由 ID 时，先备份并为新定义准备独立数据集。
 
 ## 自定义市场定义变更
 
-已删除 `MarketInfo.PreferBareSymbol` 和 `RouteInfo.BareSymbols`。请移除初始化或访问这两个字段的代码。自定义市场的证券代码仍须带市场前缀。
+**自行实现 `protocol.Market` 的应用需要改代码。** 使用内置市场查询或单独调用 `protocol.NewMarket(def)` 的应用可保留原接入方式。完整示例见[多个品类共用一条路由](unified-client.md#多个品类共用一条路由)。
 
-自行实现 `protocol.Market` 并通过 `protocol.Register` 注册的市场，即使两个旧字段均为零值，各条路由的定义指纹也会变化。已有旧绑定时，`pull` 在拉取该路由前报错，保留旧绑定和历史数据。请备份旧库，在新数据集中重建，或核对代码归属、量价单位及历史覆盖后显式迁移。不要只改写绑定值。
+1. 每个“市场 + 品类”实现一个对象。将 `Info() protocol.MarketInfo` 改为 `Info() protocol.MarketSpec`，每个对象只填一条 `Route`。同一简称下的对象共用名称、调度和版本，同一协议编号的路由声明必须完全一致。
+2. 新增 `Match(code string) bool`，将品类选择从 `Rules` 移到这里。同一路由首个对象的 `Resolve` 负责校验和规范化所有品类的代码。确定协议编号后，按注册顺序匹配规范化代码。
+3. 注册时 `Rules` 要接受仅有 `Exchange`、代码为空的 `Instrument`。查询实际代码时，品类和竞价能力须与注册时一致。移除手填的 `RouteInfo.Kinds` 或 `MarketInfo.Products`。`MarketID.Info()` 仍返回汇总的 `(MarketInfo, bool)`。
+4. 在启动时调用一次 `protocol.Register(stock, index)` 注册同一简称下的全部对象。单个对象仍可调用 `protocol.Register(m)`。同一编号下品类不能重复。`SecurityOther` 和跨编号重名的品类不生成 `前缀/品类` 键，查询时使用相应路由键。
 
-内置市场和直接通过 `protocol.NewMarket` 创建并注册的市场不受本次变更影响。只使用 SDK 查询的应用无需迁移数据。
+`protocol.StandardRules(kind)` 已移除。按协议布局选用 `protocol.StockRules()`、`protocol.FundRules()`、`protocol.IndexRules()` 或 `protocol.BondRules()`。扩展行情继续使用 `protocol.ExtendedRules(kind)`。内置证券的实际规则通过 `instrument.Rules()` 读取。
+
+手写 `InstrumentRules` 时，`Security` 仅声明分类。按需设置 `Finance`、`AuctionMinute`、`MinuteClockWrap` 和 `Day9VolumeScale`，见[字段说明](unified-client.md#配置行情规则)。原来依赖 `SecurityFuture` 推断跨午夜的自定义市场，须显式设置 `MinuteClockWrap=true`，通过 `protocol.NewMarket` 构造时也要在 `MarketDef` 中设置。
+
+### 自定义市场的数据绑定
+
+自行实现市场时，影响代码归属、量价换算或历史覆盖的改动须同步更新同组的 `MarketSpec.Version`。仅拆分对象并保留原简称、版本和有序路由定义时，定义指纹保持不变。
+
+多个 `protocol.NewMarket` 对象共用路由时，定义标识按匹配顺序记录各自的代码模式、品类、量价配置和跨午夜设置。改变匹配顺序也会影响指纹。单独注册一个配置对象时沿用原有标识格式。
+
+从仍有 `MarketInfo.PreferBareSymbol` 和 `RouteInfo.BareSymbols` 的旧版升级时，请删除这两个字段的读写。自定义市场的代码仍须带市场前缀。自行实现的市场即使旧字段均为零值，删除字段也会改变定义指纹。该项变化不影响内置市场或单独注册的 `protocol.NewMarket` 对象。
+
+定义指纹不匹配时，`pull` 在拉取前报错，保留原绑定和历史数据。请备份旧库，在新数据集中重建，或核对代码归属、量价单位和历史覆盖后显式迁移。不要只改写绑定值。
 
 ## 查询与拉取边界
 
@@ -215,7 +230,7 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 
 配置和存储字段中的市场键类型改为 `protocol.MarketID`。`MarketID.Info()` 读取市场资料及其全部协议路由。单个编号的协议及代码表配置从 `Exchange.Route()` 读取。量价规则从 `Instrument.Rules()` 读取，按周期和报文布局调用 `rules.Kline(category, mode)`。港股股票、基金、指数共用 `hk` 市场定义，各自的拉取和存储键仍对应 31、49、27。
 
-内置和应用市场都通过 `Info`、`Resolve`、`Rules` 提供资料和行为，使用同一注册表。普通 7727 市场可以用 `protocol.NewMarket(def)` 构造。在初始化时调用 `protocol.Register(m)`，SDK 和 `pull` 即可使用。升级时移除 `extend/pull/market` 导入和相应的 `market.Register()` 调用，应用专有拉取流程继续使用 `pull.Register(Unit)`。协议类型由路由声明，`Instrument.Rules()` 组装结果时会填入路由协议，市场规则不必重复声明。市场接口只要求上述三个方法。
+内置和应用市场通过同一注册表接入，见[自定义市场定义变更](#自定义市场定义变更)。协议类型由路由声明，`Instrument.Rules()` 会填入该协议。升级时移除 `extend/pull/market` 导入和相应的 `market.Register()` 调用，应用专有拉取流程继续使用 `pull.Register(Unit)`。
 
 市场中间件统一通过 `MarketID.Use` 注册。以下旧入口已删除。
 
@@ -240,7 +255,9 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 
 扩展一分钟的 `rules.Kline(category, protocol.KlineRange).Category` 现在返回区间报文实际使用的 7，与 `GetKlineRange` 一致。分页仍使用 8。自定义扩展市场用 `RangePeriods = 1 << protocol.TypeKlineMinute` 声明区间能力，原有的一分钟别名 8 也可识别，零值仍表示禁用。
 
-自定义市场将原先的 `InstrumentRules.SplitAuction` 和 `TradeFallback` 布尔字段改为有序列表 `rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction, protocol.TradeFallback}`。关闭某一步直接移除该项，关闭全部用 `nil`。用 `rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断是否启用，移除对 `KlineRule.SplitAuction` 的读取。自定义函数通过 [`protocol.MinuteFunc`](unified-client.md#分钟中间件) 接入。`InstrumentRules` 含切片，不能再用 `==` 比较或用作 map 键。中间件不参与 JSON 序列化。改变输出口径时同步更新自定义市场的 `MarketInfo.Version`。
+将旧的 `InstrumentRules.SplitAuction` 和 `TradeFallback` 布尔字段改为有序列表 `rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction, protocol.TradeFallback}`。用 `rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断是否启用。自定义函数通过 [`protocol.MinuteFunc`](unified-client.md#分钟中间件) 接入。`InstrumentRules` 含切片，不能用 `==` 比较或作为 map 键。中间件不参与 JSON 序列化。
+
+注册和执行内置分钟步骤统一检查 `rules.SupportsAuction(route.Session)`。两项都需要标准协议、`protocol.DomesticSession`、一分钟分页支持和 `AuctionMinute=true`。`StockRules()` 和 `FundRules()` 已声明该能力。直接在 `Rules` 中声明不支持的步骤会导致注册失败。通过 `Use` 按路由启用时，仅对支持该能力的品类生效。
 
 沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。股票、指数、ETF/LOF、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取，从 `model.Code` 出发时先调用 `code.Instrument()`。期货市场键使用各自交易所简称，`Code.Code` 保存合约主体。
 

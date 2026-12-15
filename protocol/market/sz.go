@@ -7,56 +7,48 @@ const (
 	ExchangeSZ Exchange = 0
 )
 
-var szProducts = productRules{
-	{ExchangeSZ, sz{}.isFund, fundRules()},
-	{ExchangeSZ, sz{}.isIndex, indexRules()},
-	{ExchangeSZ, sz{}.isBond, bondRules()},
-	{ExchangeSZ, sz{}.isStock, stockRules()},
-}
+type sz struct{ domestic }
 
-type sz struct{}
-
-var _ Market = sz{}
-
-func (sz) Info() MarketInfo {
-	return MarketInfo{
+func (sz) Info() MarketSpec {
+	return MarketSpec{
 		Prefix: "sz", Name: "深圳", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: szProducts.info(),
-		Routes: []RouteInfo{{
+		Route: RouteInfo{
 			ID: MarketSZ, Exchange: ExchangeSZ, Name: "深圳", Protocol: ProtocolStandard,
 			CodeSource: CodeListStandard, Session: DomesticSession,
-		}},
+		},
 	}
 }
 
-func (sz) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
-	return validateInstrument(ExchangeSZ, code, len(code.Symbol) == 6 && isDigits(code.Symbol))
-}
+type szFund struct{ sz }
 
-func (sz) Rules(i Instrument) (InstrumentRules, error) {
-	return szProducts.domesticRules(i, ExchangeSZ)
-}
-
-func (sz) isStock(code string) bool {
-	return len(code) == 6 && (code[0] == '0' || code[:2] == "30")
-}
-
-func (sz) isIndex(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	return code[:3] == "399"
-}
-
-func (sz) isFund(code string) bool {
+func (szFund) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
 	return code[:2] == "15" || code[:2] == "16"
 }
 
-// isBond 匹配深市可转债号段 123、125、126、127、128。
-func (sz) isBond(code string) bool {
+func (szFund) Rules(Instrument) (InstrumentRules, error) {
+	return domesticFundRules().withLunchFix(), nil
+}
+
+type szIndex struct{ sz }
+
+func (szIndex) Match(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	return code[:3] == "399"
+}
+
+func (szIndex) Rules(Instrument) (InstrumentRules, error) {
+	return IndexRules().withLunchFix(), nil
+}
+
+type szBond struct{ sz }
+
+// Match 匹配深市可转债号段 123、125、126、127、128。
+func (szBond) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
@@ -67,4 +59,18 @@ func (sz) isBond(code string) bool {
 		strings.HasPrefix(code, "128")
 }
 
-func init() { registerDomestic(sz{}) }
+func (szBond) Rules(Instrument) (InstrumentRules, error) {
+	return BondRules().withLunchFix(), nil
+}
+
+type szStock struct{ sz }
+
+func (szStock) Match(code string) bool {
+	return len(code) == 6 && (code[0] == '0' || code[:2] == "30")
+}
+
+func (szStock) Rules(Instrument) (InstrumentRules, error) {
+	return StockRules().withLunchFix(), nil
+}
+
+func init() { registerDomestic(szFund{}, szIndex{}, szBond{}, szStock{}) }

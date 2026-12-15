@@ -12,15 +12,15 @@ const (
 	ExchangeZZQ Exchange = 200
 )
 
-type zzq struct{}
+type zzq struct{ allCodes }
 
-func (*zzq) Info() MarketInfo {
-	return MarketInfo{
+func (*zzq) Info() MarketSpec {
+	return MarketSpec{
 		Prefix:    "zzq",
 		Name:      "验收测试市场",
 		TimeZone:  "Asia/Shanghai",
 		CloseTime: "15:00",
-		Routes: []RouteInfo{{
+		Route: RouteInfo{
 			ID:       MarketZZQ,
 			Exchange: ExchangeZZQ,
 			Name:     "验收测试",
@@ -28,7 +28,7 @@ func (*zzq) Info() MarketInfo {
 			// 六位数字代码走标准代码列表来源。
 			CodeSource: CodeListStandard,
 			Session:    DomesticSession,
-		}},
+		},
 	}
 }
 
@@ -47,7 +47,7 @@ func (*zzq) Rules(i Instrument) (InstrumentRules, error) {
 	if i.Exchange != ExchangeZZQ {
 		return InstrumentRules{}, fmt.Errorf("行情市场 %d 不属于 %s", i.Exchange, MarketZZQ)
 	}
-	info := standardSecurityInfo(SecurityStock)
+	info := StockRules()
 	// 分钟、日线、分时与分笔统一按 10 倍业务量换算。
 	info.Minute.VolumeScale = 10
 	info.Day.VolumeScale = 10

@@ -52,7 +52,7 @@ func TestStandardDayTradesRejectsMixedDates(t *testing.T) {
 
 func TestMinuteFallbackMarketScale(t *testing.T) {
 	day := time.Date(2025, 1, 6, 0, 0, 0, 0, protocol.Location())
-	rules := protocol.StandardRules(protocol.SecurityStock)
+	rules := protocol.StockRules()
 	rules.Trade.VolumeScale, rules.Day.VolumeScale = 10, 10
 	rows, err := tradesToMinutes(day, fallbackTrades(), 100, rules)
 	if err != nil || len(rows) != 241 {
@@ -84,7 +84,7 @@ func TestTradesToMinutesTimeAndValues(t *testing.T) {
 	trades := fallbackTrades()
 	trades = append(trades, &protocol.Trade{Time: "15:18", Price: 13, Volume: 2})
 	before := *trades[0]
-	rows, err := tradesToMinutes(day, trades, 1000, protocol.StandardRules(protocol.SecurityStock))
+	rows, err := tradesToMinutes(day, trades, 1000, protocol.StockRules())
 	if err != nil || len(rows) != 241 {
 		t.Fatal(len(rows), err)
 	}
@@ -128,7 +128,7 @@ func TestTradesToMinutesTimeAndValues(t *testing.T) {
 	if volume != 1000 || amount != 11900 {
 		t.Fatal(volume, amount)
 	}
-	if _, err := tradesToMinutes(day, trades, 1200, protocol.StandardRules(protocol.SecurityStock)); err == nil {
+	if _, err := tradesToMinutes(day, trades, 1200, protocol.StockRules()); err == nil {
 		t.Fatal("只有含盘后的合计量与日线相符时应保留缺口")
 	}
 	for _, bad := range []protocol.Trades{
@@ -137,7 +137,7 @@ func TestTradesToMinutesTimeAndValues(t *testing.T) {
 		{{Time: "10:60", Price: 1, Volume: 10}},
 		{{Time: "10:00", Price: 1}},
 	} {
-		if _, err := tradesToMinutes(day, bad, 1000, protocol.StandardRules(protocol.SecurityStock)); err == nil {
+		if _, err := tradesToMinutes(day, bad, 1000, protocol.StockRules()); err == nil {
 			t.Fatal("无效或空分笔被当成完整数据")
 		}
 	}
@@ -310,7 +310,7 @@ func testMinuteFallbackRechecksLegacyCoverage(t *testing.T, old *model.MinuteCov
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	incomplete := protocol.Trades{{Time: "10:00", Price: 10, Volume: 8}}
-	rows, err := tradesToMinutes(day, incomplete, 800, protocol.StandardRules(protocol.SecurityStock))
+	rows, err := tradesToMinutes(day, incomplete, 800, protocol.StockRules())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func testMinuteFallbackRechecksLegacyCoverage(t *testing.T, old *model.MinuteCov
 	if old != nil {
 		// 用完整原生数据隔离次日；本用例只检查前一日的旧合成记录。
 		nextDay := day.AddDate(0, 0, 1)
-		native, err := tradesToMinutes(nextDay, fallbackTrades(), 1000, protocol.StandardRules(protocol.SecurityStock))
+		native, err := tradesToMinutes(nextDay, fallbackTrades(), 1000, protocol.StockRules())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -397,7 +397,7 @@ func TestMinuteFallbackResumesWithWholeDayVolumeCheck(t *testing.T) {
 	s := minuteTestService(t, Config{StartAt: "20260105", Codes: []string{"sh.600519"}})
 	code := model.Code{Market: protocol.MarketSH, Code: "sh600519"}
 	day := s.Start()
-	bars, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StandardRules(protocol.SecurityStock))
+	bars, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StockRules())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +694,7 @@ func TestMinuteFallbackYearRollover(t *testing.T) {
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
 	now := day.AddDate(0, 0, 4).Add(16 * time.Hour)
-	ks, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StandardRules(protocol.SecurityStock))
+	ks, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StockRules())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +799,7 @@ func TestMinuteFallbackDisabledAfterPartialYear(t *testing.T) {
 	}
 	code := model.Code{Market: protocol.MarketSZ, Code: "sz000001"}
 	day := s.Start()
-	ks, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StandardRules(protocol.SecurityStock))
+	ks, err := tradesToMinutes(day, fallbackTrades(), 1000, protocol.StockRules())
 	if err != nil {
 		t.Fatal(err)
 	}

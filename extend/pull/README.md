@@ -98,13 +98,13 @@ func syncExample(ctx context.Context, pool tdx.ClientPool[tdx.StClient]) error {
 
 市场键由 `protocol.MarketID` 常量表示，也是 SQLite 的市场目录。通过 `pull.ParseCode` 构造已明确归属的 `Code`。例如 `sh.510300` 存为 `{Market: "sh", Code: "sh510300"}`，`cff.IF2609` 存为 `{Market: "cff", Code: "IF2609"}`。
 
-内置市场在 [`protocol/market/`](../../protocol/market) 逐个声明。增加复用现有报文格式的市场时，在一个文件注册市场键、协议编号、代码规则、量价单位和调度。`pull` 按路由键和协议类型直接选用标准或扩展适配器。
+每个“市场 + 品类”组合由独立的 `protocol.Market` 对象声明。多个品类可以共用一个协议编号、代码表和存储目录。`pull` 按路由选用标准或扩展适配器，按具体证券读取规则。
 
 ### 市场 K 线配置
 
-`MarketID.Info()` 返回市场简称、协议路由及默认调度资料。`Instrument.Kind()` 返回证券品种，`Instrument.Rules()` 返回当前证券的行情类型、周期和量价换算。 调用方通过 `rules.Kline(category, mode).Supported` 和各类行情的 `Supported` 检查 SDK 支持范围，读取 `Fields` 确认价格、成交量和成交额的可用性。
+`info, ok := id.Info()` 返回该简称下的全部路由、品类键和默认调度。`Instrument.Kind()` 返回证券品类，`Instrument.Rules()` 返回当前证券的行情类型、周期和量价换算。调用方通过 `rules.Kline(category, mode).Supported` 和各类行情的 `Supported` 检查 SDK 支持范围，读取 `Fields` 确认价格、成交量和成交额的可用性。
 
-`MarketID.Info().TimeZone` 读取市场定义。国内市场和当前国内期货为 `Asia/Shanghai`，港股、香港基金及港股指数为 `Asia/Hong_Kong`，美股为 `America/New_York`。国际指数跨多个地区，`Info()` 中没有统一时区和收盘边界。显式选择国际指数代码时，须为 `protocol.MarketInternationalIndex` 配置对应代码范围的更新边界。查证来源、用法及夏令时说明见 [统一接口文档](../../docs/unified-client.md)。`CloseTime` 另存当地收盘边界（`HH:MM`），不含更新延迟；pull 按下面的规则判断是否需要更新，不改变行情源时间字符串。
+市场时区由 `info.TimeZone` 提供。国内市场和当前国内期货为 `Asia/Shanghai`，港股、香港基金及港股指数为 `Asia/Hong_Kong`，美股为 `America/New_York`。国际指数跨多个地区，`Info()` 中没有统一时区和收盘边界。显式选择国际指数代码时，须为 `protocol.MarketInternationalIndex` 配置对应代码范围的更新边界。查证来源、用法及夏令时说明见 [统一接口文档](../../docs/unified-client.md)。`CloseTime` 另存当地收盘边界（`HH:MM`），不含更新延迟。pull 按下面的规则判断是否需要更新，不改变行情源时间字符串。
 
 ```go
 code, err := pull.ParseCode("hk/stock.00700")
@@ -326,7 +326,7 @@ SQLite 和实现 `storage.MinuteRangeStore` 的自定义存储按源年份核对
 
 ### 历史分笔兜底（股票、ETF/LOF）
 
-内置市场默认没有分钟中间件。只要证券生效的中间件列表包含 `protocol.TradeFallback`，pull 拉取分钟线时就会按需补线。下面为沪市注册先拆竞价、再补线的处理顺序。
+内置市场默认没有分钟中间件。`SplitAuction` 和 `TradeFallback` 都要求品类声明 `AuctionMinute=true`，使用标准协议和 `protocol.DomesticSession`，并支持一分钟分页。按路由注册时仅对满足条件的品类生效。实际补线还需取得当日分笔。下面为沪市注册先拆竞价、再补线的处理顺序。
 
 ```go
 if err := protocol.MarketSH.Use(protocol.SplitAuction, protocol.TradeFallback); err != nil {
@@ -446,7 +446,7 @@ m5Aligned, err := pull.MinuteToSessions(ms, 5, []pull.TradingSession{
 
 ### 复用 7727 日线和分钟 K 线
 
-应用启动时从 Go 配置或 JSON 文件创建市场对象，然后调用一次 `protocol.Register`。下面的市场号、代码规则和倍率用于演示，接入时填入已确认的市场参数。
+单个扩展品类可用 `protocol.NewMarket` 创建。多个品类共用简称时，在启动时通过 `protocol.Register(markets...)` 一次注册，见[共享路由示例](../../docs/unified-client.md#多个品类共用一条路由)。下面的市场号、代码规则和倍率用于演示，接入时填入已确认的市场参数。
 
 ```go
 m, err := protocol.NewMarket(protocol.MarketDef{
@@ -482,9 +482,11 @@ return s.UpdateContext(ctx)
 
 每个市场默认使用对象声明的时区、收盘时间和 [pull 默认延迟](#收盘后更新)。`Config.Schedules` 的键必须与实际拉取任务的 `Unit.Name()` 完全一致。深圳股票使用 `sz`，传 `sz/stock` 会在构造时返回错误。港股基金有独立路由，使用 `hk/fund`。跨时区市场可省略默认调度，由应用提供覆盖项。
 
-`CodePattern` 匹配完整代码，代码保留大小写且最多 9 字节。量或额倍率为 0 时该字段不可用。也可用 `AmountScale` 同时声明日线和分钟线的成交额倍率。更复杂的路由和数据规则见 [统一 Client](../../docs/unified-client.md#注册行情市场)。
+`CodePattern` 匹配完整代码，代码保留大小写且最多 9 字节。量或额倍率为 0 时该字段不可用。也可用 `AmountScale` 同时声明日线和分钟线的成交额倍率。同一源日期内的分钟记录可能跨午夜时，设置 `MarketDef.MinuteClockWrap=true`。更复杂的路由和数据规则见 [统一 Client](../../docs/unified-client.md#注册行情市场)。
 
-市场定义绑定数据集的历史行情和覆盖记录。SQLite 每条路由只接受一个绑定。首次绑定写入失败可重试，已有绑定须与当前定义指纹一致。相同路由键改变协议编号、代码规则或量额换算后，更新会要求使用独立数据集或显式重建。应用实现 `protocol.Market` 时应通过 `MarketInfo.Version` 标识代码归属和量额等持久数据规则的版本。升级已有数据集前请查看[自定义市场定义变更](../../docs/v2-migration.md#自定义市场定义变更)。
+市场定义绑定数据集的历史行情和覆盖记录。SQLite 每条路由只接受一个绑定。首次绑定写入失败可重试，已有绑定须与当前定义指纹一致。多个 `protocol.NewMarket` 对象共用路由时，定义标识按匹配顺序记录各自的代码模式和量价配置。单个配置沿用原有标识格式。
+
+自行实现 `protocol.Market` 时，`Rules` 在注册时接收空代码，在查询时接收实际代码，两次返回的品类和竞价能力须一致。改变代码归属或量价口径须同步更新同一简称下各对象的 `MarketSpec.Version`。绑定不符时先核对受影响的数据，再选择独立数据集或显式重建，见[自定义市场定义变更](../../docs/v2-migration.md#自定义市场定义变更)。
 
 ### 实现自己的拉取流程
 

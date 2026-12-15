@@ -5,34 +5,29 @@ const (
 	ExchangeQHZ Exchange = 42
 )
 
-var qhzProducts = productRules{{ExchangeQHZ, nil, qhzIndexRules()}}
+type qhzIndex struct{ allCodes }
 
-type qhz struct{}
-
-var _ Market = qhz{}
-
-func (qhz) Info() MarketInfo {
-	return MarketInfo{
+func (qhzIndex) Info() MarketSpec {
+	return MarketSpec{
 		Prefix: "qhz", Name: "期货类指数", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: qhzProducts.info(),
-		Routes:   []RouteInfo{{ID: MarketQHZ, Exchange: ExchangeQHZ, Name: "期货类指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended, QuoteListCategory: 3}},
+		Route: RouteInfo{ID: MarketQHZ, Exchange: ExchangeQHZ, Name: "期货类指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended, QuoteListCategory: 3},
 	}
 }
 
-func (qhz) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
+func (qhzIndex) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 	letter, _, valid := symbolParts(code.Symbol, "")
 	return validateInstrument(ExchangeQHZ, code, valid && letter)
 }
 
-func (qhz) Rules(i Instrument) (InstrumentRules, error) {
-	return qhzProducts.rules(i)
-}
-
-func qhzIndexRules() InstrumentRules {
+func (qhzIndex) Rules(i Instrument) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, ExchangeQHZ); err != nil {
+		return InstrumentRules{}, err
+	}
 	rules := futuresRules(SecurityIndex)
+	rules.MinuteClockWrap = false
 	rules.Trade.PriceDivisor = 0
 	rules.Trade.Fields.Price = false
-	return rules
+	return rules, nil
 }
 
-func init() { registerMarket(qhz{}) }
+func init() { registerMarket(qhzIndex{}) }

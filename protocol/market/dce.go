@@ -5,27 +5,25 @@ const (
 	ExchangeDCE Exchange = 29
 )
 
-var dceProducts = productRules{{ExchangeDCE, nil, futuresRules(SecurityFuture)}}
+type dceFuture struct{ allCodes }
 
-type dce struct{}
-
-var _ Market = dce{}
-
-func (dce) Info() MarketInfo {
-	return MarketInfo{
+func (dceFuture) Info() MarketSpec {
+	return MarketSpec{
 		Prefix: "dce", Name: "大连期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: dceProducts.info(),
-		Routes:   []RouteInfo{{ID: MarketDCE, Exchange: ExchangeDCE, Name: "大连期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Route: RouteInfo{ID: MarketDCE, Exchange: ExchangeDCE, Name: "大连期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
 	}
 }
 
-func (dce) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
+func (dceFuture) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 	letter, digit, valid := symbolParts(code.Symbol, "")
 	return validateInstrument(ExchangeDCE, code, valid && letter && digit)
 }
 
-func (dce) Rules(i Instrument) (InstrumentRules, error) {
-	return dceProducts.rules(i)
+func (dceFuture) Rules(i Instrument) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, ExchangeDCE); err != nil {
+		return InstrumentRules{}, err
+	}
+	return futuresRules(SecurityFuture), nil
 }
 
-func init() { registerMarket(dce{}) }
+func init() { registerMarket(dceFuture{}) }
