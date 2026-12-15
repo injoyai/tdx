@@ -200,7 +200,7 @@ func UsesInstrumentSnapshot(ex Exchange) bool {
 	return route.Snapshot
 }
 
-// ParseInstrument parses a bare code within an explicit market.
+// ParseInstrument 在指定市场内解析不带前缀的证券代码。
 func (m ID) ParseInstrument(body string) (Instrument, error) {
 	ex, ok := m.Exchange()
 	if !ok {
@@ -217,8 +217,8 @@ func (m ID) ParseInstrument(body string) (Instrument, error) {
 	return i, nil
 }
 
-// ParseInstrument matches the market prefix or full key before the first dot case-insensitively.
-// Inputs without a dot use the registered CompactCode and BareStock formats.
+// ParseInstrument 将第一个点之前的内容作为市场简称或完整市场键，匹配时忽略大小写。
+// 输入不含点时，按已注册的 CompactCode 和 BareStock 规则解析。
 func ParseInstrument(s string) (Instrument, error) { return parseInstrument(s, false) }
 
 func parseInstrument(s string, allowRaw bool) (Instrument, error) {

@@ -2,7 +2,7 @@ package market
 
 import "fmt"
 
-// Middleware is a market configuration accepted by ID.Use.
+// Middleware 表示通过 ID.Use 注册的市场中间件。
 type Middleware interface {
 	marketMiddleware()
 }
@@ -13,10 +13,9 @@ func (assignmentMiddleware) marketMiddleware() {}
 func (codeMiddleware) marketMiddleware()       {}
 func (codeFormat) marketMiddleware()           {}
 
-// Use appends a batch of minute steps or applies one market configuration.
-// Register minute steps at startup. They are shared by all clients for the
-// lifetime of the process. An empty call leaves the configuration unchanged.
-// Each non-minute configuration requires a separate call.
+// Use 注册市场中间件。不传参数时保留现有配置。
+// 分钟中间件可按顺序批量追加，建议在启动时注册，进程内所有客户端共享。
+// 其他中间件每次只能注册一个。
 func (m ID) Use(steps ...Middleware) error {
 	if len(steps) == 1 {
 		switch step := steps[0].(type) {
@@ -63,15 +62,15 @@ func (step assignmentMiddleware) applyMarket(route registeredRoute) error {
 	return step(m)
 }
 
-// WithStore loads the store and replaces the shared assignment table on
-// success. A nil store resets the market to an empty in-memory table.
+// WithStore 从存储加载证券归属，成功后替换共享归属表。
+// 传入 nil 时，市场改用空的内存归属表。
 func WithStore(store AssignmentStore) Middleware {
 	return assignmentMiddleware(func(m assignmentMarket) error {
 		return m.configureStore(store)
 	})
 }
 
-// WithInstruments merges the selected market's assignments once, in input order.
+// WithInstruments 按输入顺序将指定市场的证券归属合并到共享表中。
 func WithInstruments(items []Instrument) Middleware {
 	return assignmentMiddleware(func(m assignmentMarket) error {
 		return m.importAssignments(items)

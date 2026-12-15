@@ -5,9 +5,9 @@ import "fmt"
 type codeFormat string
 
 const (
-	// CompactCode allows a market prefix directly before a six-digit symbol.
+	// CompactCode 允许市场简称与六位代码直接拼接，例如 sh600000。
 	CompactCode codeFormat = "CompactCode"
-	// BareStock matches a six-digit symbol against a registered stock product.
+	// BareStock 允许省略市场前缀，六位数字须唯一匹配一个市场的股票号段。
 	BareStock codeFormat = "BareStock"
 )
 

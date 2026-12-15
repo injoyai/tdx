@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// DecodeCode parses a symbol and its wire exchange. Unlike ParseInstrument,
-// it also accepts dot-qualified codes for markets outside the unified Client.
+// DecodeCode 解析协议市场编号和证券代码主体。
+// 对尚未接入统一 Client 的原始协议市场，也接受市场.代码格式。
 func DecodeCode(code string) (Exchange, string, error) {
 	i, err := parseInstrument(code, true)
 	return i.Exchange, i.Code, err
@@ -53,7 +53,7 @@ func isStockSymbol(s string) bool {
 	return true
 }
 
-// standardKind classifies standard-protocol symbols only.
+// standardKind 仅对标准行情协议的证券进行分类。
 func standardKind(code string) (Exchange, SecurityKind) {
 	i, err := ParseInstrument(code)
 	if err != nil {
@@ -115,7 +115,7 @@ func isSZETF(code string) bool {
 	return code[:2] == "15" || code[:2] == "16"
 }
 
-// IsIndex includes block indices for the standard protocol and local files.
+// IsIndex 判断证券是否为指数，标准行情协议和本地文件中的板块指数也算在内。
 func IsIndex(code string) bool {
 	_, kind := standardKind(code)
 	return kind == SecurityIndex || kind == SecurityBlock
@@ -150,7 +150,7 @@ func isBJIndex(code string) bool {
 	return code[:3] == "899"
 }
 
-// AddPrefix also infers prefixes for non-stock products, unlike BareStock.
+// AddPrefix 可为股票、基金、指数、板块和可转债推断市场前缀。BareStock 仅匹配股票。
 func AddPrefix(code string) string {
 	if len(code) != 6 || !isDigits(code) {
 		return code

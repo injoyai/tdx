@@ -139,8 +139,8 @@ func StandardExchanges() []Exchange { return market.StandardExchanges() }
 // ParseExchange parses an exchange abbreviation, name, or wire identifier.
 func ParseExchange(s string) (Exchange, error) { return market.ParseExchange(s) }
 
-// ParseInstrument resolves a market-qualified code or a registered shorthand
-// such as SH600000 or 600000 to its exchange and symbol.
+// ParseInstrument 将带市场前缀的证券代码或已注册的简写解析为协议市场编号和代码主体。
+// 例如 SH600000 和 600000 均解析为上海市场的 600000。
 func ParseInstrument(s string) (Instrument, error) { return market.ParseInstrument(s) }
 
 func standardMarketInfo(code string) InstrumentRules {

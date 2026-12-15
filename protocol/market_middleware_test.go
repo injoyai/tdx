@@ -19,7 +19,7 @@ func TestCodeFormatMiddleware(t *testing.T) {
 		t.Fatal("accepted a format at the wrong scope or in a mixed batch")
 	}
 
-	// Reapplying defaults concurrently must preserve the unique stock route.
+	// 并发重复注册默认规则后，同一股票仍应唯一匹配原市场。
 	var wg sync.WaitGroup
 	for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
 		wg.Go(func() {

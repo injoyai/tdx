@@ -8,13 +8,13 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-// ParseCode resolves a market-qualified code or a domestic shorthand to its storage key.
-// Numeric HK codes may need a snapshot.
+// ParseCode 将带市场前缀的证券代码或沪深北简写转换为存储标识。
+// 数字港股代码可能需要品种快照才能确定归属。
 func ParseCode(s string) (model.Code, error) {
 	return ParseCodeWithSnapshot(s, protocol.InstrumentSnapshot{})
 }
 
-// ParseCodeWithSnapshot resolves shared market symbols against an instrument snapshot.
+// ParseCodeWithSnapshot 使用品种快照确定共享市场简称下的证券归属。
 func ParseCodeWithSnapshot(s string, snapshot protocol.InstrumentSnapshot) (model.Code, error) {
 	return parseCode(s, func(protocol.InstrumentLookup) (protocol.InstrumentSnapshot, error) { return snapshot, nil })
 }
