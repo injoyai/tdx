@@ -10,6 +10,8 @@ const (
 	ExchangeUS Exchange = 74
 )
 
+var usProducts = productRules{{ExchangeUS, nil, usRules()}}
+
 type us struct{}
 
 var _ Market = us{}
@@ -17,7 +19,8 @@ var _ Market = us{}
 func (us) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "us", Name: "美国股票", TimeZone: "America/New_York", CloseTime: "20:00",
-		Routes: []RouteInfo{{ID: MarketUS, Exchange: ExchangeUS, Name: "美国股票", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
+		Products: usProducts.info(),
+		Routes:   []RouteInfo{{ID: MarketUS, Exchange: ExchangeUS, Name: "美国股票", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
 
@@ -32,13 +35,14 @@ func (us) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (us) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeUS); err != nil {
-		return InstrumentRules{}, err
-	}
-	rules := equityRules(1, 100)
+	return usProducts.rules(i)
+}
+
+func usRules() InstrumentRules {
+	rules := equityRules(SecurityOther, 1, 100)
 	rules.minuteClockWrap = true
 	rules.Quote.NoDepth = true
-	return rules, nil
+	return rules
 }
 
 func init() { registerMarket(us{}) }

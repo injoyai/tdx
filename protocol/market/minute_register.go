@@ -31,7 +31,7 @@ func (m ID) appendMinutes(steps MinuteMiddlewares) error {
 		return nil
 	}
 	for _, step := range steps {
-		if name, ok := step.(minuteBuiltin); ok && !route.supportsMinuteBuiltin(kind) {
+		if name, ok := step.(minuteBuiltin); ok && !supportsMinuteBuiltin(route.Protocol, route.Session, kind) {
 			return fmt.Errorf("市场 %s 不支持分钟中间件 %s", m, name)
 		}
 	}
@@ -52,15 +52,20 @@ func (m ID) appendMinutes(steps MinuteMiddlewares) error {
 }
 
 // 空品种代表整条路由。取出单个证券的规则时仍按实际品种过滤。
-func (r registeredRoute) supportsMinuteBuiltin(kind SecurityKind) bool {
-	return r.Protocol == ProtocolStandard && r.Session.AuctionMinute() &&
-		(kind == "" || kind == SecurityStock || kind == SecurityFund)
+func supportsMinuteBuiltin(protocol MarketProtocol, session TradingSession, kind SecurityKind) bool {
+	return protocol == ProtocolStandard && session.AuctionMinute() &&
+		(kind == "" || kindDefaults[kind].auctionMinute)
+}
+
+// SupportsAuction 判断品种和交易时段能否拆出竞价分钟。是否启用由中间件决定。
+func (m InstrumentRules) SupportsAuction(session TradingSession) bool {
+	return m.Security != "" && supportsMinuteBuiltin(m.Protocol, session, m.Security)
 }
 
 func (r registeredRoute) applyMinutes(rules *InstrumentRules) {
 	steps := slices.Clone(rules.MinuteMiddlewares)
 	// 注册中间件只改变执行列表，不能改变同一市场内其他品种的协议和交易时段。
-	domestic := rules.Security != "" && r.supportsMinuteBuiltin(rules.Security)
+	domestic := rules.SupportsAuction(r.Session)
 	base := r.minutes[""]
 	rules.MinuteRevision = base.revision
 	steps = base.apply(steps, domestic)

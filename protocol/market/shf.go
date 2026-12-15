@@ -6,6 +6,8 @@ const (
 	ExchangeINE Exchange = ExchangeSHF // 上海能源与上期所共用协议编号
 )
 
+var shfProducts = productRules{{ExchangeSHF, nil, futuresRules(SecurityFuture)}}
+
 type shf struct{}
 
 var _ Market = shf{}
@@ -13,7 +15,7 @@ var _ Market = shf{}
 func (shf) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "shf", Name: "上海期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: []ProductInfo{{Exchange: ExchangeSHF, Kind: SecurityFuture}},
+		Products: shfProducts.info(),
 		Routes:   []RouteInfo{{ID: MarketSHF, Exchange: ExchangeSHF, Name: "上海期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
@@ -24,10 +26,7 @@ func (shf) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (shf) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeSHF); err != nil {
-		return InstrumentRules{}, err
-	}
-	return futuresRules(), nil
+	return shfProducts.rules(i)
 }
 
 func init() { registerMarket(shf{}) }

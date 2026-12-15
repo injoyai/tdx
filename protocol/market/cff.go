@@ -5,6 +5,8 @@ const (
 	ExchangeCFF Exchange = 47
 )
 
+var cffProducts = productRules{{ExchangeCFF, nil, futuresRules(SecurityFuture)}}
+
 type cff struct{}
 
 var _ Market = cff{}
@@ -12,7 +14,7 @@ var _ Market = cff{}
 func (cff) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "cff", Name: "中金期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: []ProductInfo{{Exchange: ExchangeCFF, Kind: SecurityFuture}},
+		Products: cffProducts.info(),
 		Routes:   []RouteInfo{{ID: MarketCFF, Exchange: ExchangeCFF, Name: "中金期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended, QuoteListCategory: 3}},
 	}
 }
@@ -23,10 +25,7 @@ func (cff) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (cff) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeCFF); err != nil {
-		return InstrumentRules{}, err
-	}
-	return futuresRules(), nil
+	return cffProducts.rules(i)
 }
 
 func init() { registerMarket(cff{}) }

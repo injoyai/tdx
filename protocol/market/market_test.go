@@ -24,9 +24,82 @@ func TestHongKongMarketRoutes(t *testing.T) {
 		page.AmountField != AmountInAmount || page.AmountScale != 1_000_000 {
 		t.Errorf("unexpected page rule: %+v", page)
 	}
-	if ranged.Category != TypeKlineMinute2 || ranged.VolumeScale != 0 ||
+	if !ranged.Supported || ranged.Category != TypeKlineMinute || ranged.VolumeScale != 0 ||
 		ranged.AmountField != AmountInPosition || ranged.AmountScale != 1_000_000 {
 		t.Errorf("unexpected range rule: %+v", ranged)
+	}
+}
+
+func TestExtendedMinuteCategories(t *testing.T) {
+	rules := ExtendedRules(SecurityStock)
+	if !rules.RangePeriods.Supports(TypeKlineMinute) {
+		t.Fatal("missing range wire category")
+	}
+	for _, category := range []uint8{TypeKlineMinute, TypeKlineMinute2} {
+		if page := rules.Kline(category, KlinePage); !page.Supported || page.Category != TypeKlineMinute2 {
+			t.Fatalf("page alias %d: %+v", category, page)
+		}
+		for _, periods := range []Periods{1 << TypeKlineMinute, 1 << TypeKlineMinute2, 0} {
+			rules.RangePeriods = periods
+			r := rules.Kline(category, KlineRange)
+			if r.Supported != (periods != 0) || r.Category != TypeKlineMinute {
+				t.Fatalf("range alias %d, periods %d: %+v", category, periods, r)
+			}
+		}
+	}
+	rules.RangePeriods = AllPeriods
+	if rules.Kline(TypeKline5Minute, KlineRange).Supported {
+		t.Fatal("range accepted a non-minute period")
+	}
+	// 仅声明区间的市场无需填写分页周期。
+	rangeOnly := InstrumentRules{
+		Protocol: ProtocolExtended, RangePeriods: 1 << TypeKlineMinute,
+		Minute: KlineInfo{VolumeScale: 10}, IntradayFields: Fields{Price: true, Volume: true},
+	}
+	if r := rangeOnly.Kline(TypeKlineMinute2, KlineRange); !r.Supported || r.Fields != rangeOnly.IntradayFields || r.VolumeScale != 10 {
+		t.Fatalf("range fields depended on paging: %+v", r)
+	}
+}
+
+func TestFundDefaultsAndDomesticRules(t *testing.T) {
+	base := StandardRulesFor(SecurityFund)
+	if !base.Quote.UseCodeDecimals || base.TimeShare.PriceDivisor != 1 || base.Trade.PriceDivisor != 10 {
+		t.Fatalf("unexpected standard fund defaults: %+v", base)
+	}
+	for _, code := range []string{"sh/fund.510300", "sz/fund.159915"} {
+		i, err := ParseInstrument(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, ok := i.Rules()
+		if !ok || r.Quote.UseCodeDecimals || r.Quote.PriceDecimals != 3 ||
+			r.TimeShare.PriceDivisor != 10 || r.Trade.PriceDivisor != 10 {
+			t.Fatalf("%s: %+v", code, r)
+		}
+	}
+}
+
+func TestManualProductRules(t *testing.T) {
+	// 应用市场可以直接构造 InstrumentRules，或在默认规则上指定实际品种。
+	bond := InstrumentRules{
+		Protocol: ProtocolStandard, Security: SecurityBond,
+		Day: KlineInfo{TypeKlineDay2, 10}, LongVolumeScale: 1000,
+	}
+	if bond.SupportsFinance() || bond.KlineVolumeScale(TypeKlineDay) != 1000 ||
+		bond.Kline(TypeKlineDay, KlinePage).VolumeScale != 10 {
+		t.Fatal("lost bond defaults for explicitly declared rules")
+	}
+	r := InstrumentRules{Protocol: ProtocolExtended, Security: SecurityFuture}
+	if !r.MinuteClockWraps() {
+		t.Fatal("missing overnight futures behavior")
+	}
+	r = StandardRulesFor(SecurityStock)
+	if !r.SupportsAuction(DomesticSession) || r.MinuteMiddlewares.Has(SplitAuction) {
+		t.Fatal("auction eligibility must be independent of enabled middleware")
+	}
+	r.Security = SecurityIndex
+	if r.SupportsAuction(DomesticSession) {
+		t.Fatal("index inherited stock auction behavior")
 	}
 }
 

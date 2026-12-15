@@ -1080,6 +1080,10 @@ func TestUnifiedConvenienceAndRange(t *testing.T) {
 			if err != nil || r.Count != want || r.List[0].Time != "2026-10-09 09:31" {
 				t.Fatal(r, err)
 			}
+			rules, ok := r.Instrument.Rules()
+			if !ok || r.Category != protocol.TypeKlineMinute || r.Category != rules.Kline(protocol.TypeKlineMinute, protocol.KlineRange).Category {
+				t.Fatalf("range category disagrees with the wire format or market rules: %d", r.Category)
+			}
 			if extended {
 				row := r.List[0]
 				if row.RangeExtended.Position != math.Float32bits(456000) || row.RangeExtended.SettlementPrice != 9 || row.Amount == nil || *row.Amount != 456000 {

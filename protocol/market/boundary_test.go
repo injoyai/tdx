@@ -28,7 +28,7 @@ func TestRulesBoundary(t *testing.T) {
 		{"sh.510300", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
 		{"sz.159915", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
 		{"sh.110075", SecurityBond, ProtocolStandard, 10, 10, 1000, false, 10, TradeNeutral, true, true, true},
-		{"sh.880001", SecurityBlock, ProtocolStandard, 1, 1, 1, false, 1, TradeNeutral, true, true, true},
+		{"sh.880001", SecurityBlock, ProtocolStandard, 100, 0, 1, false, 1, TradeNeutral, true, true, true},
 		{"hk/stock.00700", SecurityStock, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
 		{"hk/fund.00823", SecurityFund, ProtocolExtended, 100, 100, 10000, false, 1000, TradeHK, true, true, true},
 		{"hk.HSI", SecurityIndex, ProtocolExtended, 0, 0, 0, false, 0, TradeNeutral, false, true, true},
@@ -55,6 +55,9 @@ func TestRulesBoundary(t *testing.T) {
 			}
 			if rules.MinuteMiddlewares.Has(SplitAuction) != tc.splitAuction {
 				t.Fatalf("split auction: %v", rules.MinuteMiddlewares.Has(SplitAuction))
+			}
+			if rules.SupportsAuction(DomesticSession) != tc.splitAuction || rules.SupportsAuction(TradingSession{}) {
+				t.Fatal("unexpected auction eligibility")
 			}
 			auction, err := i.Auction()
 			if err != nil || (auction != nil) != tc.splitAuction {
@@ -150,11 +153,22 @@ func TestProductRegistration(t *testing.T) {
 		{"sh/bond", ExchangeSH, SecurityBond, "110075"},
 		{"sh/block", ExchangeSH, SecurityBlock, "880001"},
 		{"sz/stock", ExchangeSZ, SecurityStock, "000001"},
+		{"sz/index", ExchangeSZ, SecurityIndex, "399001"},
 		{"sz/fund", ExchangeSZ, SecurityFund, "159915"},
+		{"sz/bond", ExchangeSZ, SecurityBond, "123126"},
+		{"bj/stock", ExchangeBJ, SecurityStock, "920001"},
 		{"bj/index", ExchangeBJ, SecurityIndex, "899050"},
 		{"hk/stock", ExchangeHK, SecurityStock, "00700"},
 		{"hk/index", ExchangeHI, SecurityIndex, "HSI"},
 		{"hk/fund", ExchangeHKFund, SecurityFund, "02800"},
+		{"csi/index", ExchangeCSI, SecurityIndex, "000300"},
+		{"wi/index", ExchangeWI, SecurityIndex, "A_IXIC"},
+		{"qhz/index", ExchangeQHZ, SecurityIndex, "IMCI"},
+		{"cff/future", ExchangeCFF, SecurityFuture, "IF2609"},
+		{"czc/future", ExchangeCZC, SecurityFuture, "SR2609"},
+		{"dce/future", ExchangeDCE, SecurityFuture, "A2609"},
+		{"shf/future", ExchangeSHF, SecurityFuture, "cu2609"},
+		{"gfe/future", ExchangeGFE, SecurityFuture, "LC2609"},
 	} {
 		p, ok := tc.id.Product()
 		if !ok || p.Exchange != tc.ex || p.Kind != tc.kind || !slices.Contains(ids, tc.id) {
@@ -164,6 +178,15 @@ func TestProductRegistration(t *testing.T) {
 		if err != nil || i.Exchange != tc.ex || i.CodeKey() != tc.id.String()+"."+tc.code {
 			t.Fatalf("%s: instrument %+v, err %v", tc.id, i, err)
 		}
+		rules, ok := i.Rules()
+		if !ok || rules.Security != tc.kind || rules.MinuteClockWraps() != (tc.kind == SecurityFuture) {
+			t.Fatalf("%s: unexpected rules %+v", tc.id, rules)
+		}
+	}
+	us, err := MarketUS.ParseInstrument("AAPL")
+	rules, ok := us.Rules()
+	if _, product := MarketUS.Product(); product || err != nil || !ok || rules.Security != SecurityOther || !rules.MinuteClockWraps() {
+		t.Fatalf("mixed US route: %+v, err %v", rules, err)
 	}
 }
 

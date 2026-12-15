@@ -84,7 +84,9 @@ func TestStandardKlineBusinessVolume(t *testing.T) {
 		{name: "convertible bond day wire 4", volume: 151, code: "sz.127045", category: TypeKlineDay2, want: 1510},
 		{name: "convertible bond day wire 9", volume: 151, code: "sz.127045", category: TypeKlineDay, want: 151000},
 		{name: "index intraday volume unavailable", volume: 150, code: "sh.000001", category: TypeKlineMinute, want: 0},
-		{name: "block minute keeps remainder", volume: 150, code: "sh.880001", category: TypeKlineMinute, want: 150},
+		{name: "block day wire 4", volume: 3_234_047, code: "sh.880741", category: TypeKlineDay2, want: 323_404_700},
+		{name: "block day wire 9", volume: 32_340, code: "sh.880741", category: TypeKlineDay, want: 323_400_000},
+		{name: "block intraday volume unavailable", volume: 150, code: "sh.880001", category: TypeKlineMinute, want: 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

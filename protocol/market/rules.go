@@ -78,6 +78,10 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 		category = m.Day.Category
 	case TypeKlineMinute, TypeKlineMinute2:
 		category = m.Minute.Category
+		if mode == KlineRange && m.Protocol == ProtocolExtended {
+			// 扩展区间报文的周期固定为 7，与分页分钟的编号无关。
+			category = TypeKlineMinute
+		}
 	}
 	rule := KlineRule{
 		KlineInfo: KlineInfo{Category: category, VolumeScale: m.KlineVolumeScale(category)},
@@ -95,7 +99,11 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 	case KlinePage:
 		rule.Supported = m.KlinePeriods.Supports(category)
 	case KlineRange:
-		rule.Supported = m.RangePeriods.Supports(category) && (requested == TypeKlineMinute || requested == TypeKlineMinute2)
+		if requested == TypeKlineMinute || requested == TypeKlineMinute2 {
+			// 已有扩展市场也可能使用分页的一分钟别名声明区间能力。
+			rule.Supported = m.RangePeriods.Supports(category) ||
+				(m.Protocol == ProtocolExtended && m.RangePeriods.Supports(TypeKlineMinute2))
+		}
 	}
 	if !rule.Supported {
 		rule.Fields = Fields{}
@@ -169,7 +177,7 @@ type InstrumentRules struct {
 
 // MinuteClockWraps 表示同一源日期的分钟线可能按报文顺序从 23:59 回到 00:00。
 func (m InstrumentRules) MinuteClockWraps() bool {
-	return m.Protocol == ProtocolExtended && (m.Security == SecurityFuture || m.minuteClockWrap)
+	return m.Protocol == ProtocolExtended && (m.minuteClockWrap || kindDefaults[m.Security].minuteClockWrap)
 }
 
 func (m *InstrumentRules) setTickVolume(scale int64) {
@@ -181,8 +189,7 @@ func (m *InstrumentRules) setTickVolume(scale int64) {
 // KlineVolumeScale 返回实际报文周期的成交量倍率。请求别名应先通过 Kline 解析。
 func (m InstrumentRules) KlineVolumeScale(category uint8) int64 {
 	switch {
-	case m.Protocol == ProtocolStandard && m.Security == SecurityBond && category == TypeKlineDay:
-		// 直接解码旧类型 9 报文时，仍按千张换算。
+	case category == TypeKlineDay && m.Protocol == ProtocolStandard && kindDefaults[m.Security].day9UsesLongScale:
 		return m.LongVolumeScale
 	case category == TypeKlineDay || category == TypeKlineDay2:
 		return m.Day.VolumeScale
@@ -241,6 +248,10 @@ func (m InstrumentRules) ExtendedKlineAmountScale(category uint8) float64 {
 // StandardKlineVolume normalizes the standard wire quantity slot.
 func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind string) int64 {
 	if (IsIntraday(category) || category == TypeKlineDay2) && m.StandardMinuteVolumeDivisor > 0 {
+		// 日线的除数与指数布局的倍率相抵时，直接保留整手，避免先整除丢失余数。
+		if category == m.Day.Category && kind == KindIndex && m.StandardMinuteVolumeDivisor == SharesPerLot {
+			return volume
+		}
 		volume /= m.StandardMinuteVolumeDivisor
 	}
 	if kind == KindIndex {
@@ -294,6 +305,11 @@ func (m InstrumentRules) StandardKlineBusinessVolume(volume int64, category uint
 		return 0, fmt.Errorf("成交量 %d 无法按倍率 %d 转换为最小单位", volume, scale)
 	}
 	return out + add, nil
+}
+
+// SupportsFinance 表示该品种能否按标准财务报文解释。
+func (m InstrumentRules) SupportsFinance() bool {
+	return m.Protocol == ProtocolStandard && !kindDefaults[m.Security].noFinance
 }
 
 // FinanceScales returns the standard protocol's share and currency scales.

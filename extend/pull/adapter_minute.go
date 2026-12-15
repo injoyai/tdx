@@ -75,7 +75,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	rangeStore, _ := s.store.(storage.MinuteRangeStore)
 	bounded := !s.end.IsZero()
 	replaceRange := bounded || (supplement == nil && rangeStore != nil)
-	auctionPair := hasAuctionPair(rules, info.Session)
+	auctionPair := rules.SupportsAuction(info.Session)
 	lastYear := max(start.Year(), now.Year())
 	var before string
 	if bounded {
@@ -406,11 +406,6 @@ func replacedMinuteKeys(local, native []*model.KlineMinute, keepDay map[string]b
 	return replaced, check(native, local)
 }
 
-func hasAuctionPair(rules protocol.InstrumentRules, session protocol.TradingSession) bool {
-	return rules.Protocol == protocol.ProtocolStandard && session.AuctionMinute() &&
-		(rules.Security == protocol.SecurityStock || rules.Security == protocol.SecurityFund)
-}
-
 // 旧竞价和新首分钟可能包含同一批成交。缺少成对的新记录时不能推断应删除哪一根。
 func checkAuctionOverlap(local, native []*model.KlineMinute, keepDay map[string]bool) error {
 	if len(local) == 0 || len(native) == 0 {
@@ -462,7 +457,7 @@ func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool,
 			keepDay[row.Time[:10]] = true
 		}
 	}
-	if hasAuctionPair(rules, session) {
+	if rules.SupportsAuction(session) {
 		if err := checkAuctionOverlap(local, native, keepDay); err != nil {
 			return nil, false, err
 		}

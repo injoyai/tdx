@@ -321,7 +321,7 @@ if err := protocol.MarketID("sh/stock").Use(protocol.TradeFallback); err != nil 
 
 分钟步骤在进程内持续有效。`Use()` 空调用不改变配置。要减少步骤或缩小生效范围，修改启动配置后重启。未注册的键、不支持的内置步骤、空函数或重复的内置步骤会使整批注册失败，已生效的配置保持不变。
 
-用 `instrument.Rules()` 读取实际列表。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
+用 `instrument.Rules()` 读取实际列表。`rules.SupportsAuction(route.Session)` 判断品种和时段是否支持内置竞价拆分，`rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断该步骤是否已启用。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
 
 运行时注册的两个内置步骤仅应用于支持该交易时段的标准股票及基金，内置品种为沪深北股票和沪深 ETF/LOF。注册 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。普通客户端跳过 `TradeFallback`。注册后，[pull 拉取分钟线](../extend/pull/README.md#历史分笔兜底股票etflof) 时会自动按需补线。
 
@@ -452,6 +452,8 @@ info := protocol.MarketInfo{
 
 `protocol.Products()` 按完整键列出已注册的品种。用 `protocol.MarketID("sh/fund").Product()` 可查到协议编号 1 和 `SecurityFund`。美股路由 `us/stock` 的证券分类仍为 `SecurityOther`，不列入已确认的品种。`protocol.Markets()` 仍枚举拉取和存储使用的路由，每个协议编号只出现一次。
 
+读取具体证券的行情规则时使用 `instrument.Rules()`。例如沪深 ETF/LOF 在标准基金默认值上指定报价精度和分时价格除数。`rules.SupportsFinance()` 表示该品种能否按标准财务报文解码，实际数据覆盖取决于行情源。
+
 - `Info() MarketInfo` 提供共享市场前缀、默认调度和按优先级排列的 `[]protocol.RouteInfo`，每条有自己的路由键、协议市场号、协议类型和代码来源。注册会复制这些元数据。同一个名称无论用作市场简称、路由键、品种键还是路由名称，都只能指向一个协议编号。多个品种共用一个编号时，存储路由 ID 不得占用其中任一品种键，例如使用 `mixex`，避免将指数按 `mixex/stock` 读回。单品种独占编号时可使用对应品种键，例如 `hk/index`。名称冲突检查和代码解析采用相同的 Unicode 小写转换，数字名称保留给协议市场编号。注册失败时注册表保持原状。
 - `Resolve(MarketCode, InstrumentSnapshot)` 验证并规范化证券代码。共享前缀传入首条路由，应用可选择同市场的其他路由。显式指定路由时 `MarketCode.Explicit()` 返回 true，返回值须保持指定编号。需要时可用 `InstrumentSnapshot.Resolve` 按候选市场查询。
 - `Rules(Instrument)` 返回品种使用的报文周期、字段和单位。可从 `protocol.StandardRules(kind)` 或 `protocol.ExtendedRules(kind)` 开始。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。`Resolve` 与 `Rules` 可被并发调用，影响历史数据的规则变化应同步更新 `MarketInfo.Version`。
@@ -461,7 +463,8 @@ info := protocol.MarketInfo{
 ## 数据契约
 
 - 统一价格为 `float64`，使用证券原币种/报价单位；标准 `protocol` 模型的价格与成交额也为浮点元值，整数差值在解码边界换算，扩展浮点价格保留底层精度。没有汇率换算，也不把美元、港币或指数点标为人民币元。
-- 统一结果移除 `VolumeUnit`，`Volume`、`BidVolume`、`AskVolume` 对股票、ETF 使用股或份，可转债使用债券张数，期货使用合约张数。标准股票/ETF K 线、报价、分时和分笔的百股量乘 100。标准分钟 K 线按原始量槽与倍率一次组合换算，不再先除 100 再乘倍率，余数不再丢失（量槽 150 的股票分钟仍为 150 股）。标准指数的日、周、月、季、年线解码量乘 100，与统一报价的换算口径一致；`Standard.Volume` 和 `StandardResponse()` 保留解码量。标准指数日内 K 线的量槽位近似成交额的缩放值，统一 `Volume=0` 表示缺少可用成交量，OHLC 和成交额照常返回。板块指数沿用协议解码量。港股主板及香港基金的日线和分钟线（含区间线）解码量 ×100，周月季年 ×10000。美股日线和分钟线为股，周月季年解码量 ×100。期货解码量为张。港股股票和基金的报价、分时和分笔量分别为股和份。
+- 统一结果移除 `VolumeUnit`，`Volume`、`BidVolume`、`AskVolume` 对股票、ETF 使用股或份，可转债使用债券张数，期货使用合约张数。标准股票/ETF K 线、报价、分时和分笔的百股量乘 100。标准分钟 K 线按原始量槽与倍率一次组合换算，不再先除 100 再乘倍率，余数不再丢失（量槽 150 的股票分钟仍为 150 股）。标准指数的日、周、月、季、年线解码量乘 100，与统一报价的换算口径一致；`Standard.Volume` 和 `StandardResponse()` 保留解码量。标准指数日内 K 线的量槽位近似成交额的缩放值，统一 `Volume=0` 表示缺少可用成交量，OHLC 和成交额照常返回。港股主板及香港基金的日线和分钟线（含区间线）解码量 ×100，周月季年 ×10000。美股日线和分钟线为股，周月季年解码量 ×100。期货解码量为张。港股股票和基金的报价、分时和分笔量分别为股和份。
+- 沪市板块指数的 `TypeKlineDay` 和 `TypeKlineDay2` 都请求类型 4。日线 `Standard.Volume` 保留手数，统一 `List` 的 `Volume` 为股数，每手 100 股。日内 K 线（含区间查询）保留价格与成交额，`Fields.Volume=false`，统一 `Volume=0` 表示成交量不可用。周、月、季、年线仍保留协议解码量。
 - 通过 `protocol.Instrument.Rules()` 获取对应证券的量价规则。`Kline(category, mode)` 返回映射后的协议周期、成交量倍率、金额字段及其倍率，普通和区间请求分别使用 `KlinePage` 与 `KlineRange`。`Day.VolumeScale`、`Minute.VolumeScale` 和 `LongVolumeScale` 分别对应日线、分钟线和周月季年线，`KlineVolumeScale(category)` 按周期选用，`HasKlineVolume(category)` 标记可用的成交数量。各自规则的 `VolumeScale` 用于报价（含五档）以及数量槽位确认为成交量的分时和分笔。成交量转换拒绝零/负倍率、负数量和整数溢出。
 - 沪深北未匹配品种规则的代码仍可解析和列入名录。若 `Fields.Volume=true` 且缺少有效倍率，报价、K 线、分时和分笔查询返回错误。批量报价中任一证券校验失败，整批返回错误。
 - `SecurityOther` 只表示未细分品种。美股市场 74 的名录混有股票、ETF 和指数，SDK 使用 `us/stock` 路由，保留该市场明确声明的换算倍率。对于 `Fields.Volume=false` 的接口（如标准指数分钟 K 线），仍可查询价格，`Volume=0` 表示没有可用的成交量。

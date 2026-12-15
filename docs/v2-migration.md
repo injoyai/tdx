@@ -238,11 +238,15 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 `InstrumentRules` 补充显式行情支持声明。查询报价、分时和分笔前读取各自的 `Supported`，查询 K 线使用 `rules.Kline(category, mode).Supported`。自定义市场填写 `KlinePeriods`、`RangePeriods` 和各类行情的 `Fields`，并为可用数量及价格字段配置换算参数。价格、成交量和成交额分别通过 `Fields.Price`、`Fields.Volume`、`Fields.Amount` 声明。需要从记录序号推导分钟钟面的布局还须在路由声明 `Session`，沪深北共用 `DomesticSession`；未声明时段的市场会报错，普通分钟查询不受影响。港股指数和国际指数的历史分笔会在读取日期范围和日线之前报不支持错误。
 
 
-自定义市场将原先的 `InstrumentRules.SplitAuction` 和 `TradeFallback` 布尔字段改为有序列表 `rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction, protocol.TradeFallback}`。关闭某一步直接移除该项，关闭全部用 `nil`。用 `rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断能力，移除对 `KlineRule.SplitAuction` 的读取。自定义函数通过 [`protocol.MinuteFunc`](unified-client.md#分钟中间件) 接入。`InstrumentRules` 含切片，不能再用 `==` 比较或用作 map 键。中间件不参与 JSON 序列化。改变输出口径时同步更新自定义市场的 `MarketInfo.Version`。
+扩展一分钟的 `rules.Kline(category, protocol.KlineRange).Category` 现在返回区间报文实际使用的 7，与 `GetKlineRange` 一致。分页仍使用 8。自定义扩展市场用 `RangePeriods = 1 << protocol.TypeKlineMinute` 声明区间能力，原有的一分钟别名 8 也可识别，零值仍表示禁用。
+
+自定义市场将原先的 `InstrumentRules.SplitAuction` 和 `TradeFallback` 布尔字段改为有序列表 `rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction, protocol.TradeFallback}`。关闭某一步直接移除该项，关闭全部用 `nil`。用 `rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断是否启用，移除对 `KlineRule.SplitAuction` 的读取。自定义函数通过 [`protocol.MinuteFunc`](unified-client.md#分钟中间件) 接入。`InstrumentRules` 含切片，不能再用 `==` 比较或用作 map 键。中间件不参与 JSON 序列化。改变输出口径时同步更新自定义市场的 `MarketInfo.Version`。
 
 沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。股票、指数、ETF/LOF、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取，从 `model.Code` 出发时先调用 `code.Instrument()`。期货市场键使用各自交易所简称，`Code.Code` 保存合约主体。
 
 `KlineInfo.ToStorageVolume` 现在返回 `(int64, error)`，调用方须处理零/负倍率、负数量和溢出错误，不再对零值配置偷偷采用 ×100。期货、美股 pull 存储从旧默认 ×100 改为保留张数/股数；港股分钟 K 线采用 ×100。标准分钟 K 线不再先除 100 再乘倍率，原量槽与倍率一次组合且保留余数（量槽 150 的股票分钟仍为 150 股，旧实现会截断为 100）；受影响的历史数据应按新口径重新拉取或核对。已有数据库不自动修改，旧记录不能未经核对混用。
+
+沪市板块指数日线的 SDK 和 HTTP `Category` 从 9 改为 4，`Standard.Volume` 保留整手数。统一 `List` 和 pull 的日线 `Volume` 从低精度手数改为股数，调用方应移除额外的手转股换算。日内 K 线的 `Volume=0` 表示成交量不可用，原量槽不能作为股数。升级不会自动改写旧库，增量更新也不会覆盖全部历史。需要统一历史口径时，按受影响日期重拉板块日线和分钟线并重新导出。旧日线乘 100 无法找回不足百手的尾数。
 
 沪深可转债日线改用类型 4。SDK 和 HTTP 的日线 `Category` 从 9 改为 4，`Standard.Volume` 与 `StandardResponse()` 中的成交量从千张数改为手数，每手 10 张。统一结果 `List` 和 pull 仍使用张数，调用方不要再次乘倍率。直接解码存档报文时，按实际类型调用 `StandardKlineBusinessVolume`，旧类型 9 仍按千张换算。旧库的成交量已经是张数，缺失的余量只能通过重新拉取对应日期恢复。
 

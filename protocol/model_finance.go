@@ -71,7 +71,7 @@ func (finance) ParseInstrument(code string) (Instrument, error) {
 
 func financeRules(i Instrument) (InstrumentRules, error) {
 	rules, ok := i.Rules()
-	if !ok || rules.Protocol != ProtocolStandard || rules.Security == SecurityBond {
+	if !ok || !rules.SupportsFinance() {
 		return InstrumentRules{}, fmt.Errorf("证券 %s 不支持财务信息查询", i)
 	}
 	return rules, nil

@@ -7,6 +7,8 @@ const (
 	ExchangeWI               Exchange = 12
 )
 
+var wiProducts = productRules{{ExchangeWI, nil, ExtendedRules(SecurityIndex)}}
+
 type wi struct{}
 
 var _ Market = wi{}
@@ -14,7 +16,7 @@ var _ Market = wi{}
 func (wi) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "wi", Name: "国际指数",
-		Products: []ProductInfo{{Exchange: ExchangeWI, Kind: SecurityIndex}},
+		Products: wiProducts.info(),
 		Routes:   []RouteInfo{{ID: MarketInternationalIndex, Exchange: ExchangeWI, Name: "国际指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
@@ -26,10 +28,7 @@ func (wi) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (wi) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeWI); err != nil {
-		return InstrumentRules{}, err
-	}
-	return ExtendedRules(SecurityIndex), nil
+	return wiProducts.rules(i)
 }
 
 func init() { registerMarket(wi{}) }

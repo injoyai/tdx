@@ -7,12 +7,14 @@ const (
 	ExchangeCSI Exchange = 62
 )
 
+var csiProducts = productRules{{ExchangeCSI, nil, csiIndexRules()}}
+
 type csi struct{}
 
 func (csi) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "csi", Name: "中证指数", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: []ProductInfo{{Exchange: ExchangeCSI, Kind: SecurityIndex}},
+		Products: csiProducts.info(),
 		Routes:   []RouteInfo{{ID: MarketCSI, Exchange: ExchangeCSI, Name: "中证指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
@@ -24,9 +26,10 @@ func (csi) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (csi) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeCSI); err != nil {
-		return InstrumentRules{}, err
-	}
+	return csiProducts.rules(i)
+}
+
+func csiIndexRules() InstrumentRules {
 	rules := ExtendedRules(SecurityIndex)
 	// 市场 62 的日线和日内 K 线以百万股记录量，以百万元记录额。
 	const million = 1_000_000
@@ -34,7 +37,7 @@ func (csi) Rules(i Instrument) (InstrumentRules, error) {
 	rules.DayFields, rules.IntradayFields = fields, fields
 	rules.Day.VolumeScale, rules.Minute.VolumeScale = million, million
 	rules.DayAmountScale, rules.MinuteAmountScale, rules.RangeAmountScale = million, million, million
-	return rules, nil
+	return rules
 }
 
 func init() { registerMarket(csi{}) }

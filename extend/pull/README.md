@@ -32,15 +32,15 @@ err := downloader.PullYear(ctx, 2025, "sz.000001")
 ## 🧩 架构
 
 ```
-pull.Service ──编排──> Unit(市场) ──拉取──> 通达信服务器
+pull.Service ──编排──> Unit(拉取任务) ──拉取──> 通达信服务器
      │                    │
-     │                    └── a_stock / index / etf_lof / block (7709, 走 Pool)
-     │                    └── future / hk / us          (7727, 走 ExPool)
+     │                    ├── sh、sz、bj 等 (7709, 走 Pool)
+     │                    └── hk/stock、hk/fund、cff 等 (7727, 走 ExPool)
      │
      └──存储──> Store（调用方提供）
 ```
 
-- **`Unit`**：一个可拉取的独立市场/品种类别。新增市场 = 新增一个实现 + `pull.Register`，无需改框架。
+- **`Unit`** 表示一个拉取任务。协议市场按路由自动创建任务。例如 `sh/stock`、`sh/index` 和 `sh/block` 共用 `sh` 任务，各自读取对应的[品类规则](../../docs/structure.md#市场与品类规则)。应用通过 `protocol.Register` 注册市场后，无需再调用 `pull.Register`。后者仅用于[自定义拉取流程](#实现自己的拉取流程)。
 - **`Service`**：负责并发调度（有界并发 + 可选进度回调）、单条重试、按市场粒度的增量去重。市场间顺序执行，市场内代码并发；`Update` 只执行一次，定时调度由调用方安排。
 
 ---
@@ -131,7 +131,7 @@ fmt.Println(info.Protocol, info.Day.Category, volume)
 | 可转债 | 4 / ×10 转张 | 7 / ×10 转张 |
 | 沪深北未匹配品种规则的代码 | 9 / 缺少倍率时返回错误 | 7 / 缺少倍率时返回错误 |
 | 标准指数 | 9 / 解码量 ×100，与统一报价口径一致 | 7 / 成交量不可用，统一 Volume 为 0 |
-| 板块指数 | 9 / 保留解码量，单位未统一校准 | 7 / 保留解码量，单位未统一校准 |
+| 板块指数 | 4 / 手，×100 转股 | 7 / 成交量不可用，统一 Volume 为 0 |
 | 港股主板、香港基金 | 4 / 解码量 ×100 | 8 / 解码量 ×100 |
 | 期货 | 4 / 张（×1） | 8 / 张（×1） |
 | 美股 | 4 / 股（×1） | 8 / 股（×1） |
@@ -509,7 +509,7 @@ func init() { pull.Register(&MyUnit{}) }
 
 `Service` 提供调度、去重、查询和存储能力；Unit 负责调用协议、确定增量边界并调用 Save。
 自定义历史分钟补全可使用 `MinuteYearComplete`/`SaveMinuteComplete`，只能在完整扫描成功后写完成标记。
-参考实现：[`market/extended.go`](market/extended.go)（扩展行情）、[`market/standard.go`](market/standard.go)（标准行情）。
+内置适配器可参考[扩展行情](adapter_extended.go)和[标准行情](adapter_standard.go)。
 
 ---
 

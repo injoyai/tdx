@@ -5,6 +5,8 @@ const (
 	ExchangeGFE Exchange = 66
 )
 
+var gfeProducts = productRules{{ExchangeGFE, nil, futuresRules(SecurityFuture)}}
+
 type gfe struct{}
 
 var _ Market = gfe{}
@@ -12,7 +14,7 @@ var _ Market = gfe{}
 func (gfe) Info() MarketInfo {
 	return MarketInfo{
 		Prefix: "gfe", Name: "广州期货", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Products: []ProductInfo{{Exchange: ExchangeGFE, Kind: SecurityFuture}},
+		Products: gfeProducts.info(),
 		Routes:   []RouteInfo{{ID: MarketGFE, Exchange: ExchangeGFE, Name: "广州期货", Protocol: ProtocolExtended, CodeSource: CodeListExtended}},
 	}
 }
@@ -23,10 +25,7 @@ func (gfe) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
 }
 
 func (gfe) Rules(i Instrument) (InstrumentRules, error) {
-	if err := checkExchange(i.Exchange, ExchangeGFE); err != nil {
-		return InstrumentRules{}, err
-	}
-	return futuresRules(), nil
+	return gfeProducts.rules(i)
 }
 
 func init() { registerMarket(gfe{}) }

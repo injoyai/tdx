@@ -6,8 +6,8 @@ const (
 )
 
 var bjProducts = productRules{
-	{ExchangeBJ, isBJIndex, standardSecurityInfo(SecurityIndex)},
-	{ExchangeBJ, bj{}.isStock, standardSecurityInfo(SecurityStock)},
+	{ExchangeBJ, bj{}.isIndex, indexRules()},
+	{ExchangeBJ, bj{}.isStock, stockRules()},
 }
 
 type bj struct{}
@@ -37,6 +37,13 @@ func (bj) Rules(i Instrument) (InstrumentRules, error) {
 }
 
 func (bj) isStock(code string) bool { return len(code) == 6 && code[:2] == "92" }
+
+func (bj) isIndex(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	return code[:3] == "899"
+}
 
 func init() {
 	registerDomestic(bj{})

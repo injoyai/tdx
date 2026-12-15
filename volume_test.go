@@ -325,20 +325,54 @@ func TestConvertibleBondDayKeepsTenBondLots(t *testing.T) {
 	}
 }
 
+func TestCapturedBlockDayVolume(t *testing.T) {
+	// 7709 板块日线类型 4，末日 3,234,047 手。类型 9 同日只有 32,340 百手。
+	data, err := hex.DecodeString("03005b293501b28d72a8bb028ae802ce0950cea84ac6f5574f130007005e2935019822a277a6ee01000ae4844a8080364f170003005f293501e03ed4559a1afea701fc63454a3da7114f04001400")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := marketTestClient(t, func(_, b []byte) []byte {
+		if b[8] != protocol.TypeKlineDay2 {
+			t.Errorf("block day category = %d, want 4", b[8])
+		}
+		return data
+	}, nil)
+	for _, category := range []uint8{protocol.TypeKlineDay, protocol.TypeKlineDay2} {
+		r, err := c.GetKline(category, "sh/block.880741", 0, 3)
+		if err != nil || r.Category != protocol.TypeKlineDay2 || r.Count != 3 {
+			t.Fatal(r, err)
+		}
+		k := r.List[2]
+		if k.Time != "2026-12-15" || k.Close != 955.36 || k.Volume != 323_404_700 ||
+			k.Amount == nil || *k.Amount != 2_443_656_448 || k.Standard.UpCount != 4 || k.Standard.DownCount != 20 {
+			t.Fatalf("unexpected block day: %+v", k)
+		}
+		raw, err := r.StandardResponse()
+		if err != nil || raw.List[2].Volume != 3_234_047 || raw.List[2].WireVolume() != 3_234_047 {
+			t.Fatal(raw, err)
+		}
+		ks, err := r.Klines()
+		if err != nil || ks[2].Volume != 3_234_047 {
+			t.Fatal(ks, err)
+		}
+	}
+}
+
 func TestIndexKlineVolumeScaleByPeriod(t *testing.T) {
 	for _, tc := range []struct {
 		code     string
 		day      int64
 		intraday int64
+		long     int64
 	}{
-		{"sh.000001", 100, 0},
-		{"sh.000012", 100, 0},
-		{"sz.399001", 100, 0},
-		{"bj.899050", 100, 0},
-		{"sh.880001", 1, 1},
-		{"sh.881001", 1, 1},
-		{"hk.HSI", 0, 0},
-		{"hk.CES120", 0, 0},
+		{"sh.000001", 100, 0, 100},
+		{"sh.000012", 100, 0, 100},
+		{"sz.399001", 100, 0, 100},
+		{"bj.899050", 100, 0, 100},
+		{"sh.880001", 100, 0, 1},
+		{"sh.881001", 100, 0, 1},
+		{"hk.HSI", 0, 0, 0},
+		{"hk.CES120", 0, 0, 0},
 	} {
 		i, info, err := instrumentInfo(tc.code)
 		if err != nil {
@@ -351,8 +385,10 @@ func TestIndexKlineVolumeScaleByPeriod(t *testing.T) {
 			if category == protocol.TypeKlineDay2 || category == protocol.TypeKlineMinute2 {
 				continue // 公开入口先将周期别名映射到市场的实际周期。
 			}
-			want := tc.day
-			if protocol.IsIntraday(category) {
+			want := tc.long
+			if category == protocol.TypeKlineDay {
+				want = tc.day
+			} else if protocol.IsIntraday(category) {
 				want = tc.intraday
 			}
 			if got, err := klineVolumeScale(i, info.Kline(category, protocol.KlinePage)); err != nil || got != want {
@@ -472,33 +508,30 @@ func TestStandardIndexIntradayVolumeUnavailable(t *testing.T) {
 		if !protocol.IsIntraday(b[8]) {
 			t.Error("expected an intraday request", b)
 		}
+		if binary.LittleEndian.Uint16(b[12:]) != 0 {
+			return []byte{0, 0}
+		}
 		return completionStandardBars([]uint32{20261009}, []uint16{571}, true)
 	}, nil)
-	for _, tc := range []struct {
-		code string
-		want int64
-	}{
-		{"sh.000001", 0},
-		{"sz.399001", 0},
-		{"bj.899050", 0},
-		{"sh.880001", 100},
-	} {
+	for _, code := range []string{"sh.000001", "sz.399001", "bj.899050", "sh.880001", "sh.881001"} {
+		r, err := c.GetKlineRange(code, "20261009", "20261009")
+		if err != nil || r.Count != 1 || r.List[0].Volume != 0 || r.List[0].Standard.WireVolume() != 100 {
+			t.Fatal(code, r, err)
+		}
 		for _, category := range []uint8{protocol.TypeKlineMinute, protocol.TypeKlineMinute2,
 			protocol.TypeKline5Minute, protocol.TypeKline15Minute, protocol.TypeKline30Minute, protocol.TypeKline60Minute} {
-			r, err := c.GetKline(category, tc.code, 0, 1)
+			r, err := c.GetKline(category, code, 0, 1)
 			if err != nil || r.Count != 1 {
-				t.Fatal(tc.code, category, r, err)
+				t.Fatal(code, category, r, err)
 			}
 			k := r.List[0]
-			if k.Volume != tc.want || k.Standard.Volume != 100 || k.Close != 10 ||
+			if k.Volume != 0 || k.Standard.Volume != 100 || k.Close != 10 ||
 				k.Amount == nil || *k.Amount != 1000 || k.Standard.UpCount != 3 || k.Standard.DownCount != 2 {
-				t.Fatal(tc.code, category, k, k.Standard)
+				t.Fatal(code, category, k, k.Standard)
 			}
-			if tc.want == 0 {
-				ks, err := r.Klines()
-				if err != nil || ks[0].Volume != 0 || r.List[0].Standard.Volume != 100 {
-					t.Fatal("metric adapter must use the normalized volume", ks, err)
-				}
+			ks, err := r.Klines()
+			if err != nil || ks[0].Volume != 0 || r.List[0].Standard.Volume != 100 {
+				t.Fatal("metric adapter must use the normalized volume", ks, err)
 			}
 		}
 	}

@@ -513,7 +513,7 @@ func (exHq) FrameBarsRange(market uint8, code string, date, date2 uint32) *Frame
 	data := make([]byte, 20)
 	data[0] = market
 	putCode(data[1:10], code)
-	data[10] = 0x07
+	data[10] = TypeKlineMinute
 	data[11] = 0x00
 	binary.LittleEndian.PutUint32(data[12:16], date)
 	binary.LittleEndian.PutUint32(data[16:20], date2)

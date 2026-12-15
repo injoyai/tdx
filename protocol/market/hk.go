@@ -64,15 +64,11 @@ func (m *hk) Resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error)
 }
 
 func (*hk) Rules(i Instrument) (InstrumentRules, error) {
-	if rules, ok := hkProducts.lookup(i); ok {
-		return rules, nil
-	}
-	return InstrumentRules{}, fmt.Errorf("行情市场 %d 不属于 hk", i.Exchange)
+	return hkProducts.rules(i)
 }
 
 func hkEquityRules(kind SecurityKind) InstrumentRules {
-	rules := equityRules(SharesPerLot, 10_000)
-	rules.Security = kind
+	rules := equityRules(kind, SharesPerLot, 10_000)
 	rules.Trade.Nature = TradeHK
 	return rules
 }

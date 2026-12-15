@@ -56,16 +56,7 @@ func (m InstrumentRules) KlineTimeFix(category uint8) func(prev, current, next t
 	}
 }
 
-func fundRules() InstrumentRules {
-	rules := standardSecurityInfo(SecurityFund)
-	rules.Quote.UseCodeDecimals = false
-	rules.Quote.PriceDecimals = 3
-	// 沪深 ETF/LOF 分时以厘编码，标准分时解码器统一按分换算。
-	rules.TimeShare.PriceDivisor = 10
-	return rules
-}
-
-func standardSecurityInfo(kind SecurityKind) InstrumentRules {
+func standardBaseRules(kind SecurityKind) InstrumentRules {
 	info := InstrumentRules{
 		Protocol:       ProtocolStandard,
 		Security:       kind,
@@ -85,32 +76,74 @@ func standardSecurityInfo(kind SecurityKind) InstrumentRules {
 		FinanceSharesScale: 10_000, FinanceAmountScale: 1_000,
 	}
 	info.setTickVolume(SharesPerLot)
-	switch kind {
-	case SecurityIndex:
-		info.Quote.NoDepth = true
-		info.Kind = KindIndex
-		info.Minute.VolumeScale = 0
-		info.IntradayFields.Volume = false
-		info.TimeShare = TickRule{Supported: true, Fields: Fields{Price: true, Amount: true}, AmountScale: 10_000, PriceDivisor: 1}
-		info.Trade = TickRule{Supported: true, Fields: Fields{Price: true, Amount: true}, AmountScale: 100, PriceDivisor: 1}
-	case SecurityBlock:
-		info.Quote.NoDepth = true
-		info.Kind = KindIndex
-		info.Day.VolumeScale, info.Minute.VolumeScale, info.LongVolumeScale = 1, 1, 1
-	case SecurityBond:
-		info.setTickVolume(BondsPerLot)
-		// 类型 4 保留十张一手，类型 9 和周月季年线只提供千张粒度。
-		info.Day = KlineInfo{TypeKlineDay2, BondsPerLot}
-		info.Minute.VolumeScale = BondsPerLot
-		info.LongVolumeScale = 100 * BondsPerLot
-		info.StandardMinuteVolumeDivisor = 1
-		info.TimeShare.PriceDivisor, info.Trade.PriceDivisor = 100, 10
-		info.Quote.UseCodeDecimals = true
-	case SecurityFund:
-		info.Trade.PriceDivisor = 10
-		info.Quote.UseCodeDecimals = true
-	case SecurityOther:
-		info.Quote.UseCodeDecimals = true
-	}
 	return info
+}
+
+// 各品种的协议默认值。按实际 Security 读取，直接构造规则或重新分类也能得到相同结果。
+var kindDefaults = map[SecurityKind]struct {
+	standard          func() InstrumentRules
+	auctionMinute     bool
+	day9UsesLongScale bool
+	noFinance         bool
+	minuteClockWrap   bool
+}{
+	SecurityStock:  {standard: stockRules, auctionMinute: true},
+	SecurityFund:   {standard: standardFundRules, auctionMinute: true},
+	SecurityIndex:  {standard: indexRules},
+	SecurityBond:   {standard: bondRules, day9UsesLongScale: true, noFinance: true},
+	SecurityBlock:  {standard: blockRules},
+	SecurityFuture: {minuteClockWrap: true},
+}
+
+func standardSecurityInfo(kind SecurityKind) InstrumentRules {
+	if build := kindDefaults[kind].standard; build != nil {
+		return build()
+	}
+	rules := standardBaseRules(kind)
+	rules.Quote.UseCodeDecimals = kind == SecurityOther
+	return rules
+}
+
+func stockRules() InstrumentRules {
+	return standardBaseRules(SecurityStock)
+}
+
+func indexRules() InstrumentRules {
+	rules := standardBaseRules(SecurityIndex)
+	rules.Quote.NoDepth = true
+	rules.Kind = KindIndex
+	rules.Minute.VolumeScale = 0
+	rules.IntradayFields.Volume = false
+	rules.TimeShare = TickRule{Supported: true, Fields: Fields{Price: true, Amount: true}, AmountScale: 10_000, PriceDivisor: 1}
+	rules.Trade = TickRule{Supported: true, Fields: Fields{Price: true, Amount: true}, AmountScale: 100, PriceDivisor: 1}
+	return rules
+}
+
+func bondRules() InstrumentRules {
+	rules := standardBaseRules(SecurityBond)
+	rules.setTickVolume(BondsPerLot)
+	// 类型 4 精确到十张一手，旧类型 9 和周月季年线只提供千张粒度。
+	rules.Day = KlineInfo{TypeKlineDay2, BondsPerLot}
+	rules.Minute.VolumeScale = BondsPerLot
+	rules.LongVolumeScale = 100 * BondsPerLot
+	rules.StandardMinuteVolumeDivisor = 1
+	rules.TimeShare.PriceDivisor, rules.Trade.PriceDivisor = 100, 10
+	rules.Quote.UseCodeDecimals = true
+	return rules
+}
+
+func standardFundRules() InstrumentRules {
+	rules := standardBaseRules(SecurityFund)
+	rules.Trade.PriceDivisor = 10
+	rules.Quote.UseCodeDecimals = true
+	return rules
+}
+
+func fundRules() InstrumentRules {
+	rules := standardFundRules()
+	// 沪深 ETF/LOF 固定三位小数，分时以厘编码，标准分时解码器按分换算。
+	rules.Quote.UseCodeDecimals = false
+	rules.Quote.PriceDecimals = 3
+	rules.TimeShare.PriceDivisor = 10
+	return rules
 }

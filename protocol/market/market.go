@@ -60,9 +60,13 @@ type productRules []struct {
 }
 
 func (products productRules) info() []ProductInfo {
-	out := make([]ProductInfo, len(products))
-	for n, p := range products {
-		out[n] = ProductInfo{Exchange: p.exchange, Kind: p.rules.Security}
+	var out []ProductInfo
+	for n := range products {
+		p := &products[n]
+		// 混合名录有统一的解码规则，但不能注册为某个确定品种。
+		if p.rules.Security != SecurityOther {
+			out = append(out, ProductInfo{Exchange: p.exchange, Kind: p.rules.Security})
+		}
 	}
 	return out
 }
@@ -75,6 +79,13 @@ func (products productRules) lookup(i Instrument) (InstrumentRules, bool) {
 		}
 	}
 	return InstrumentRules{}, false
+}
+
+func (products productRules) rules(i Instrument) (InstrumentRules, error) {
+	if rules, ok := products.lookup(i); ok {
+		return rules, nil
+	}
+	return InstrumentRules{}, fmt.Errorf("行情市场 %d 没有匹配的品种规则", i.Exchange)
 }
 
 // RouteInfo describes one registered wire market and the corresponding storage key.

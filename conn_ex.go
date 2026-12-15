@@ -404,7 +404,7 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if err != nil {
 		return nil, err
 	}
-	out := &KlineResp{Instrument: i, Category: protocol.TypeKlineMinute, List: make([]Kline, 0, len(bars))}
+	out := &KlineResp{Instrument: i, Category: rule.Category, List: make([]Kline, 0, len(bars))}
 	for _, k := range bars {
 		row := Kline{Time: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, RangeExtended: k}
 		if scale > 0 {
