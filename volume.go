@@ -57,7 +57,7 @@ func checkTickRule(i protocol.Instrument, operation string, rule protocol.TickRu
 	if err := checkSupport(i, operation, rule.Supported); err != nil {
 		return err
 	}
-	if rule.Fields.Price && rule.PriceDivisor <= 0 {
+	if rule.Fields.Price && !(rule.PriceDivisor > 0 && rule.PriceDivisor <= math.MaxFloat64) {
 		return fmt.Errorf("%s 的%s价格除数无效", i, operation)
 	}
 	if rule.Fields.Volume && rule.VolumeScale <= 0 {

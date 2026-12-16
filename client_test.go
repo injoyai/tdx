@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -131,7 +132,9 @@ func TestMarketClientExtendedIndexRouting(t *testing.T) {
 		{"qhz.IMCI", "IMCI", 42},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
+			var wire atomic.Uint32
 			c := marketTestClient(t, nil, func(h, b []byte) []byte {
+				wire.Store(uint32(binary.LittleEndian.Uint16(b[10:12])))
 				if binary.LittleEndian.Uint16(h[10:12]) != protocol.TypeExBars ||
 					b[0] != tc.market || strings.TrimRight(string(b[1:10]), "\x00") != tc.wire {
 					t.Error("wrong index request", h, b)
@@ -152,7 +155,7 @@ func TestMarketClientExtendedIndexRouting(t *testing.T) {
 				{protocol.TypeKlineMinute, 8, "2026-11-17 15:00"},
 			} {
 				r, err := c.GetKline(period.category, tc.code, 0, 1)
-				if err != nil || r.Count != 1 || r.Category != period.wire || r.Instrument.String() != tc.code {
+				if err != nil || r.Count != 1 || r.Category != period.category || wire.Load() != uint32(period.wire) || r.Instrument.String() != tc.code {
 					t.Fatal(r, err)
 				}
 				row := r.List[0]
@@ -586,6 +589,15 @@ func extendedKlineAmountClient(t *testing.T, bits uint32) *MarketClient {
 }
 
 func TestExtendedKlineSharedPosition(t *testing.T) {
+	check := func(r *KlineResp) {
+		t.Helper()
+		if r.List[0].Extended.Amount != 0 {
+			t.Errorf("持仓被解读为成交额: %v", r.List[0].Extended.Amount)
+		}
+		if _, err := json.Marshal(r); err != nil {
+			t.Error(err)
+		}
+	}
 	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		bits := math.Float32bits(float32(value))
 		c := extendedKlineAmountClient(t, bits)
@@ -599,10 +611,12 @@ func TestExtendedKlineSharedPosition(t *testing.T) {
 		if err != nil || len(got.List) != 1 || got.List[0].Amount != nil || got.List[0].Extended.Position != bits {
 			t.Fatalf("lost position %08x: %v, %v", bits, got, err)
 		}
+		check(got)
 		got, err = c.GetKlineRange("cff.IF2609", "20261117", "20261117")
-		if err != nil || len(got.List) != 1 || got.List[0].Amount != nil || got.List[0].RangeExtended.Position != bits {
+		if err != nil || len(got.List) != 1 || got.List[0].Amount != nil || got.List[0].Extended.Position != bits || got.List[0].Extended.Price != 10.75 {
 			t.Fatalf("lost range position %08x: %v, %v", bits, got, err)
 		}
+		check(got)
 	}
 }
 
@@ -641,6 +655,9 @@ func TestMarketClientExtendedKlineAmount(t *testing.T) {
 				t.Fatalf("%s category %d: count or error: %v %v", tc.code, tc.category, r, err)
 			}
 			got := r.List[0].Amount
+			if raw := r.List[0].Extended; raw.Position != math.Float32bits(amount) || (!tc.known && raw.Amount != 0) || (tc.known && raw.Amount != float64(amount)) {
+				t.Fatalf("%s category %d: position or raw amount changed: %+v", tc.code, tc.category, raw)
+			}
 			if !tc.known && got != nil || tc.known && (got == nil || *got != float64(amount)) {
 				t.Fatalf("%s category %d: unexpected amount: %v, expected available: %t", tc.code, tc.category, got, tc.known)
 			}
@@ -1668,6 +1685,12 @@ func (m *countingMarket) Resolve(code protocol.MarketCode, snapshot protocol.Ins
 	return m.standardRouteMarket.Resolve(code, snapshot)
 }
 
+func (m *countingMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error) {
+	r, err := m.standardRouteMarket.Rules(i)
+	r.Trade.PriceDivisor = 10
+	return r, err
+}
+
 var countedMarket = &countingMarket{standardRouteMarket: standardRouteMarket{
 	Prefix: "counted", Route: protocol.RouteInfo{ID: "counted", Exchange: 213, Protocol: protocol.ProtocolStandard},
 }}
@@ -1678,14 +1701,41 @@ func TestClientResolutionCount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := marketTestClient(t, func(h, _ []byte) []byte {
-		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeHistoryMinute {
+	c := marketTestClient(t, func(h, b []byte) []byte {
+		typ := binary.LittleEndian.Uint16(h[10:])
+		switch typ {
+		case protocol.TypeHistoryMinute:
 			return make([]byte, 6)
+		case protocol.TypeKline:
+			return testStandardBar(false)
+		case protocol.TypeTrade, protocol.TypeHistoryTrade:
+			header, fields := 2, 5
+			if typ == protocol.TypeHistoryTrade {
+				header, fields = 6, 4
+				if binary.LittleEndian.Uint32(b) != 20261009 {
+					t.Errorf("分笔日期错误 %x", b)
+				}
+				b = b[4:]
+			}
+			if b[0] != countedMarket.Route.Exchange.Uint8() || b[1] != 0 || string(b[2:8]) != "123456" {
+				t.Errorf("分笔证券错误 %x", b)
+			}
+			count := binary.LittleEndian.Uint16(b[10:])
+			if binary.LittleEndian.Uint16(b[8:]) != 0 {
+				count = 1
+			}
+			// 首页满页，第二页一条。每页首笔价格差为 1000 分，后续为零。
+			data := make([]byte, header+int(count)*(2+fields)+1)
+			binary.LittleEndian.PutUint16(data, count)
+			copy(data[header:], []byte{0x3a, 2, 0xa8, 0x0f, 1})
+			return data
+		default:
+			t.Errorf("unexpected request %x", typ)
+			return nil
 		}
-		return make([]byte, 2)
 	}, nil)
 	const code = "counted.123456"
-	// 标准分时和分笔的字符串封包接口还会校验一次代码。这里用空分笔响应隔离解码。
+	// 标准分时的字符串封包接口还会校验一次代码。
 	for _, tc := range []struct {
 		name  string
 		query func() error
@@ -1693,7 +1743,6 @@ func TestClientResolutionCount(t *testing.T) {
 	}{
 		{"K线", func() error { _, err := c.GetKlineDay(code, 0, 1); return err }, 1},
 		{"分时", func() error { _, err := c.GetMinute(code); return err }, 2},
-		{"分笔", func() error { _, err := c.GetTrade(code, 0, 1); return err }, 2},
 	} {
 		countedMarket.calls.Store(0)
 		if err := tc.query(); err != nil {
@@ -1701,6 +1750,33 @@ func TestClientResolutionCount(t *testing.T) {
 		}
 		if got := countedMarket.calls.Load(); got > tc.want {
 			t.Errorf("%s 调用 Resolve %d 次，预期最多 %d 次", tc.name, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		query func() (*TradeResp, error)
+		want  int
+	}{
+		{"实时单页", func() (*TradeResp, error) { return c.GetTrade(code, 0, 1) }, 1},
+		{"历史单页", func() (*TradeResp, error) { return c.GetHistoryTrade("20261009", code, 0, 1) }, 1},
+		{"实时分页", func() (*TradeResp, error) { return c.GetTradeAll(code) }, 1801},
+		{"历史分页", func() (*TradeResp, error) { return c.GetHistoryTradeDay("20261009", code) }, 2001},
+	} {
+		countedMarket.calls.Store(0)
+		r, err := tc.query()
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		if r.Count != tc.want || len(r.List) != tc.want {
+			t.Fatalf("%s Count=%d len=%d，预期 %d", tc.name, r.Count, len(r.List), tc.want)
+		}
+		for _, row := range r.List {
+			if row.Price == nil || *row.Price != 1 || row.Standard == nil || row.Standard.Price != 1 {
+				t.Fatalf("%s 未按品种规则换算价格 %+v", tc.name, row)
+			}
+		}
+		if got := countedMarket.calls.Load(); got != 1 {
+			t.Errorf("%s 调用 Resolve %d 次，预期 1 次", tc.name, got)
 		}
 	}
 }

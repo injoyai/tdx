@@ -334,10 +334,10 @@ func TestCrossValidationSamplesLive(t *testing.T) {
 	}
 	samples["hk_minute"] = rawMinute
 	rangeResult, err := ex.GetKlineRange("hk/stock.00700", latest.Format("20060102"), latest.Format("20060102"))
-	ranges := []protocol.ExRangeKline{}
+	ranges := []protocol.ExKline{}
 	if err == nil {
 		for _, k := range rangeResult.List {
-			ranges = append(ranges, *k.RangeExtended)
+			ranges = append(ranges, *k.Extended)
 		}
 	}
 	if err != nil || len(ranges) == 0 {

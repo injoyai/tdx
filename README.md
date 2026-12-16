@@ -26,7 +26,7 @@
 | 分时图 / 历史分时图    | ✅ 已完成 | `GetMinute` `GetHistoryMinute`                  |
 | 分时成交 / 历史分时成交  | ✅ 已完成 | `GetTrade` `GetHistoryTrade`                    |
 | K线 / 历史K线 / 指数 | ✅ 已完成 | `GetKline*`（自动识别指数）                         |
-| 股本变迁(除权除息)     | ✅ 已完成 | `GetGbbq` `GetGbbqAll`                          |
+| 股本变迁(除权除息)     | ✅ 已完成 | `GetGbbq`                                       |
 | 前/后复权(对齐通达信)   | ✅ 已完成 | `protocol.ApplyQFQ` `protocol.ApplyHFQ`     |
 | 集合竞价           | ✅ 已完成 | `GetCallAuction`                               |
 | 财务信息           | ✅ 已完成 | `GetFinanceInfo`                               |

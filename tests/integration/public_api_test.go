@@ -14,7 +14,7 @@ func TestClientCapabilities(t *testing.T) {
 	common := reflect.TypeFor[tdx.CommonClient]()
 	st := reflect.TypeFor[tdx.StClient]()
 	ex := reflect.TypeFor[tdx.ExClient]()
-	for typ, want := range map[reflect.Type]int{all: 72, common: 49, st: 70, ex: 51} {
+	for typ, want := range map[reflect.Type]int{all: 69, common: 47, st: 67, ex: 49} {
 		if got := typ.NumMethod(); got != want {
 			t.Errorf("%v has %d methods, want %d", typ, got, want)
 		}

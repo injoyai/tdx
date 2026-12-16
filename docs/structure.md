@@ -48,6 +48,8 @@ tdx/
 
 [QuoteProtocol](../protocol/instrument_snapshot.go) 和 Client 共用[证券路由解析](../internal/route/route.go)。已确定市场时直接使用解析出的证券。需要快照时先核对候选路由的协议，协议冲突时要求调用方显式指定市场。扩展连接按需探测归属。K 线和分笔在同一次分页查询中复用已确定的证券与规则。
 
+标准分笔用 `MTrade.FrameInstrument` 或 `MHistoryTrade.FrameInstrument` 直接封装已解析的证券。连接将本次查询的 `rules.Trade` 随请求传给 `protocol.DecodeTradePage`，各页使用相同的价格除数。直接调用底层 `Frame` 和 `Decode` 的代码仍可传入字符串代码和 `protocol.TradeCache{Code: code}`。
+
 `cff`、`czc`、`dce`、`shf`、`gfe` 各自在市场文件中注册独立的 [future](../protocol/market/extended.go) 对象。合约代码必须同时含字母和数字，批量报价类别由各市场声明。[期货类指数](../protocol/market/qhz.go) 单独处理，允许 `qhz.IMCI` 这样的纯字母代码。
 
 ### 默认规则与中间件

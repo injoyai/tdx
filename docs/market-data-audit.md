@@ -58,7 +58,7 @@
 
 ## 期货成交量、持仓和成交额
 
-[期货市场规则](../protocol/market/extended.go)与[扩展报文](../protocol/model_ex.go)中，每根记录偏移 20 的字节表示持仓，偏移 24 为成交量，偏移 28 可对照已结算日线的结算价。统一 K 线 Amount 为空。原始 Extended.Amount 与 Position 读取同一位置，不用它计算成交额。日内结算槽为零也不能当作有效结算价。
+[期货市场规则](../protocol/market/extended.go)与[扩展报文](../protocol/model_ex.go)中，每根记录偏移 20 的字节表示持仓，偏移 24 为成交量，偏移 28 可对照已结算日线的结算价。底层协议的 `ExKline.Amount` 与 `Position` 读取同一位置。统一查询保留 `Extended.Position`，返回 `Amount=nil` 和 `Extended.Amount=0`。日内结算槽为零也不能当作有效结算价。
 
 12 月 8 至 11 日，IF2612、RB2701、SC2701、M2701、SR2701、SI2701 共 24 个合约日对新浪，四价 96/96、成交量 22/24、持仓 21/24、有效结算 20/20 相同。IF 的新浪结算值为零，未比较。RB、SC 对上期所日表 56/56 全部相同，包含以下五项新浪差异。
 

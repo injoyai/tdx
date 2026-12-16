@@ -235,7 +235,11 @@ func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 		var price float64
 		if rule.Fields.Price {
 			// 实时和历史都走 MHistoryMinute，先还原其除以 100 前的整数，避免连续浮点除法引入尾差。
-			price = math.Round(k.Price*100) / (100 * rule.PriceDivisor)
+			divisor := 100 * rule.PriceDivisor
+			price = math.Round(k.Price*100) / divisor
+			if math.IsInf(divisor, 0) || math.IsInf(price, 0) {
+				return nil, fmt.Errorf("%s 的分时价格换算溢出", i)
+			}
 		}
 		out.List = append(out.List, Minute{Time: k.Time, Price: price, Volume: volume, Amount: amount, Standard: k})
 	}
@@ -246,18 +250,22 @@ func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 
 func (c *StConn) tradePage(date string, i protocol.Instrument, info *protocol.InstrumentRules, start, count uint16) (*TradeResp, error) {
 	rule := info.Trade
-	var err error
-	out := &TradeResp{Instrument: i, Date: date}
-	var r *protocol.TradeResp
+	var f *protocol.Frame
 	if date == "" {
-		r, err = c.getStandardTrade(i.QueryCode(), start, count)
+		f = protocol.MTrade.FrameInstrument(i, start, count)
 	} else {
-		r, err = c.getStandardHistoryTrade(date, i.QueryCode(), start, count)
+		var err error
+		f, err = protocol.MHistoryTrade.FrameInstrument(date, i, start, count)
+		if err != nil {
+			return nil, err
+		}
 	}
+	result, err := c.SendFrame(f, rule)
 	if err != nil {
 		return nil, err
 	}
-	for _, k := range r.List {
+	out := &TradeResp{Instrument: i, Date: date}
+	for _, k := range result.(*protocol.TradeResp).List {
 		volume, amount, err := tickVolumeAmount(int64(k.Volume), rule)
 		if err != nil {
 			return nil, err
@@ -514,28 +522,6 @@ func (c *StConn) GetGbbq(code string) (*protocol.GbbqResp, error) {
 		return nil, err
 	}
 	return result.(*protocol.GbbqResp), nil
-}
-
-func (c *StConn) GetGbbqAll() (map[string][]*protocol.Gbbq, error) {
-	codes, err := c.GetStockCodeAll()
-	if err != nil {
-		return nil, err
-	}
-	gbbqs := map[string][]*protocol.Gbbq{}
-	var resp *protocol.GbbqResp
-	for _, code := range codes {
-		for i := 0; i == 0 || i < DefaultRetry; i++ {
-			resp, err = c.GetGbbq(code)
-			if err == nil {
-				gbbqs[code] = resp.List
-				break
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	return gbbqs, nil
 }
 
 // GetCompanyCategory 获取 F10 公司信息分类目录。
@@ -814,31 +800,6 @@ func (c *StConn) getStandardHistoryMinute(date string, i protocol.Instrument) (*
 	return result.(*protocol.MinuteResp), nil
 }
 
-// getStandardTrade 获取标准分时交易详情,服务器最多返回1800条,count-start<=1800
-func (c *StConn) getStandardTrade(code string, start, count uint16) (*protocol.TradeResp, error) {
-	f, err := protocol.MTrade.Frame(code, start, count)
-	if err != nil {
-		return nil, err
-	}
-	result, err := c.SendFrame(f, protocol.TradeCache{Code: code})
-	if err != nil {
-		return nil, err
-	}
-	return result.(*protocol.TradeResp), nil
-}
-
-func (c *StConn) getStandardHistoryTrade(date, code string, start, count uint16) (*protocol.TradeResp, error) {
-	f, err := protocol.MHistoryTrade.Frame(date, code, start, count)
-	if err != nil {
-		return nil, err
-	}
-	result, err := c.SendFrame(f, protocol.TradeCache{Code: code})
-	if err != nil {
-		return nil, err
-	}
-	return result.(*protocol.TradeResp), nil
-}
-
 // getStandardKline 使用入口已解析的品种和规则封包与解码，不再从代码字符串重复解析。
 func (c *StConn) getStandardKline(category uint8, i protocol.Instrument, start, count uint16, kind string, info protocol.InstrumentRules) (*protocol.KlineResp, error) {
 	f, err := protocol.MKline.FrameCode(category, i.Exchange, i.Code, start, count)
@@ -881,11 +842,15 @@ func (*StConn) decode(f *protocol.Response, val any) (resp any, err error) {
 	case protocol.TypeCallAuction:
 		resp, err = protocol.MCallAuction.Decode(f.Data)
 
-	case protocol.TypeTrade:
-		resp, err = protocol.MTrade.Decode(f.Data, val.(protocol.TradeCache))
-
-	case protocol.TypeHistoryTrade:
-		resp, err = protocol.MHistoryTrade.Decode(f.Data, val.(protocol.TradeCache))
+	case protocol.TypeTrade, protocol.TypeHistoryTrade:
+		// Client 传入本次查询的规则，直接使用 SendFrame 的调用方也可按代码解码。
+		if rule, ok := val.(protocol.TickRule); ok {
+			return protocol.DecodeTradePage(f.Data, f.Type == protocol.TypeHistoryTrade, rule)
+		}
+		if f.Type == protocol.TypeHistoryTrade {
+			return protocol.MHistoryTrade.Decode(f.Data, val.(protocol.TradeCache))
+		}
+		return protocol.MTrade.Decode(f.Data, val.(protocol.TradeCache))
 
 	case protocol.TypeKline:
 		resp, err = protocol.MKline.Decode(f.Data, val.(protocol.KlineCache))

@@ -10,7 +10,7 @@ import (
 // 只读取 K 线的消费者无需依赖完整 Client。
 type KlineReader interface {
 	// GetKline 使用 protocol.TypeKline* 周期，start 从最新端偏移，count 为 1..800。
-	// 单页保留报文顺序，日内时分按市场声明换算。按 Count + Skipped 推进偏移，两者均为零时已读到空页。
+	// 单页保留报文顺序，日内时分按市场声明换算。Count 不含占位，跨页查询使用 GetKlineAll 或 GetKlineUntil。
 	// 标准指数日内 K 线的成交量不可用，Volume 为 0，原始字段保留在 Standard。
 	GetKline(category uint8, code string, start, count uint16) (*KlineResp, error)
 }
@@ -29,7 +29,7 @@ type Client interface {
 // 仅 sh、sz、bj 可直接拼接六位数字，如 sh600000、sz000001、bj899050。
 // 显式传入 exchange 的方法使用该市场的代码主体。date 使用有效 YYYYMMDD。
 // 统一结果的价格按品种原币种/报价单位表示，成交量和五档买卖量使用最小单位：股票为股，可转债和期货为张；
-// Standard、Extended 和 RangeExtended 保留原始协议数据，未知尺度不推测换算。
+// Standard 和 Extended 保留各来源的协议字段，未知尺度不推测换算。
 type CommonClient interface {
 	KlineReader
 	// Close 结束整个客户端生命周期，关闭后不再重连或建立新连接。
@@ -49,13 +49,8 @@ type CommonClient interface {
 	// 声明 SourceTimeZone 的扩展市场按当地时分返回，Date 保留请求日期。
 	// 查询前检查该日期日线，无对应日线时返回空列表，检查失败则返回错误。
 	GetHistoryTrade(date, code string, start, count uint16) (*TradeResp, error)
-	// GetHistoryTradeBefore 从最早可用月线所在月份起，按日历读取到 before 的整日分笔。
-	// calendar 必须匹配证券市场且非 nil。标准行情按固定东八区取交易日，结束边界沿用日历的 Range 语义。
-	GetHistoryTradeBefore(code string, calendar TradingCalendar, before time.Time) (*TradeResp, error)
 	// GetHistoryTradeDay 分页读取指定日期全部可用分笔；无对应日线时返回空列表。
 	GetHistoryTradeDay(date, code string) (*TradeResp, error)
-	// GetHistoryTradeFull 按指定市场日历读取截至当前时间的可用历史分笔。
-	GetHistoryTradeFull(code string, calendar TradingCalendar) (*TradeResp, error)
 	// GetKline15Minute 获取十五分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline15Minute(code string, start, count uint16) (*KlineResp, error)
 	// GetKline15MinuteAll 分页读取全部可用十五分钟 K 线，排序同 GetKlineUntil。
@@ -110,7 +105,7 @@ type CommonClient interface {
 	GetKlineQuarterAll(code string) (*KlineResp, error)
 	// GetKlineQuarterUntil 读取季 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKlineQuarterUntil(code string, stop func(Kline) bool) (*KlineResp, error)
-	// GetKlineRange 获取包含两端日期的一分钟线。日期为 YYYYMMDD，扩展原始字段在 RangeExtended。
+	// GetKlineRange 获取包含两端日期的一分钟线。日期为 YYYYMMDD，扩展原始字段在 Extended，结算价为 Extended.Price。
 	// 排序及标准行情的午休时间修正同 GetKlineUntil。
 	// 扩展行情续查响应首尾涉及的日期，按分钟去重。单日复核缺少已读分钟或请求失败时返回错误。
 	// 扩展区间查询在连接就绪后默认共用一分钟超时。请求上下文的显式截止时间也约束首次建连。
@@ -175,8 +170,6 @@ type StClient interface {
 	GetFinanceInfo(code string) (*protocol.FinanceInfo, error)
 	// GetGbbq 获取标准证券的股本、除权除息记录，响应品种与请求不符时返回错误。
 	GetGbbq(code string) (*protocol.GbbqResp, error)
-	// GetGbbqAll 逐只查询标准股票的股本、除权除息记录，以带前缀代码为键。
-	GetGbbqAll() (map[string][]*protocol.Gbbq, error)
 	// GetIndexCodeAll 从沪深北证券列表中筛选指数，返回值带市场前缀。
 	GetIndexCodeAll() ([]string, error)
 	// GetReportFile 通过标准报表协议下载指定文件的原始字节。

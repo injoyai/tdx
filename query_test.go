@@ -17,16 +17,6 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-func TestHistoryTradeRejectsTypedNilCalendar(t *testing.T) {
-	// 没有行情来源：空日历必须在访问数据源之前报错。
-	q := &queries{}
-	for _, calendar := range []TradingCalendar{nil, (*completionCalendar)(nil)} {
-		if r, err := q.GetHistoryTradeBefore("sz.000001", calendar, time.Now()); r != nil || err == nil || err.Error() != "交易日历不能为空" {
-			t.Fatalf("accepted nil calendar: %v, %v", r, err)
-		}
-	}
-}
-
 func TestHistoryTradeRequiresDailyKline(t *testing.T) {
 	for _, extended := range []bool{false, true} {
 		for _, wholeDay := range []bool{false, true} {
@@ -670,6 +660,28 @@ func TestMinute241CorrectedVolumeExceedsRaw(t *testing.T) {
 	}
 }
 
+func TestMinute241AuctionOrder(t *testing.T) {
+	price, amount := 10.0, 2000.0
+	first := Kline{
+		Time: "2026-10-09 09:31", Open: price, High: price, Low: price, Close: price,
+		Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 2, Amount: amount, Order: 11},
+	}
+	trades := []Trade{
+		{Time: "09:24:59", Price: &price, Volume: 100, Standard: &protocol.Trade{Number: 3}},
+		{Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Number: 7}},
+		{Time: "09:30:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Number: 4}},
+	}
+	auction, rest := splitTestAuction(t, first, trades)
+	if auction.Standard.Order != 7 || rest.Standard.Order != 4 || first.Standard.Order != 11 {
+		t.Fatalf("竞价、连续成交、原生单数 = %d, %d, %d", auction.Standard.Order, rest.Standard.Order, first.Standard.Order)
+	}
+	trades[1].Standard = nil
+	auction, rest = splitTestAuction(t, first, trades)
+	if auction.Volume != 100 || auction.Standard.Order != 0 || rest.Standard.Order != 11 {
+		t.Fatal("竞价单数缺失时不能借用其他分笔的单数", auction.Standard, rest.Standard)
+	}
+}
+
 func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 	amount, auctionPrice, first, last := 3000.0, 9.0, 10.0, 11.0
 	original := Kline{
@@ -958,7 +970,7 @@ func TestExtendedKlineRangeContinuesAtBoundary(t *testing.T) {
 				t.Fatalf("count=%d rows=%v, want %v", r.Count, r.List, tc.want)
 			}
 			for j, row := range r.List {
-				if row.Time != tc.want[j] || row.Close != tc.closes[j] || row.RangeExtended == nil || row.RangeExtended.Close != row.Close {
+				if row.Time != tc.want[j] || row.Close != tc.closes[j] || row.Extended == nil || row.Extended.Close != row.Close {
 					t.Errorf("row %d time=%s close=%v, want %s close=%v", j, row.Time, row.Close, tc.want[j], tc.closes[j])
 				}
 			}
@@ -1199,7 +1211,7 @@ func TestUnifiedConvenienceAndRange(t *testing.T) {
 			}
 			if extended {
 				row := r.List[0]
-				if row.RangeExtended.Position != math.Float32bits(456000) || row.RangeExtended.SettlementPrice != 9 || row.Amount == nil || *row.Amount != 456000 {
+				if row.Extended.Position != math.Float32bits(456000) || row.Extended.Price != 9 || row.Amount == nil || *row.Amount != 456000 {
 					t.Fatal("range fields lost", r)
 				}
 				if _, err = r.StandardResponse(); err == nil {
@@ -1547,18 +1559,13 @@ func TestExtendedKlineMarketTime(t *testing.T) {
 				}
 				return data
 			})
-			check := func(r *KlineResp, err error, first int, isRange bool) {
+			check := func(r *KlineResp, err error, first int) {
 				t.Helper()
 				if err != nil || r.Count != len(tc.raw)-first || len(r.List) != r.Count {
 					t.Fatalf("response=%+v, err=%v", r, err)
 				}
 				for j, row := range r.List {
-					var raw string
-					if isRange {
-						raw = row.RangeExtended.Datetime
-					} else {
-						raw = row.Extended.Datetime
-					}
+					raw := row.Extended.Datetime
 					if raw != tc.date+" "+tc.raw[j+first] || row.Time != tc.date+" "+tc.local[j+first] {
 						t.Fatalf("row %d: raw %s, SDK %s", j, raw, row.Time)
 					}
@@ -1566,12 +1573,12 @@ func TestExtendedKlineMarketTime(t *testing.T) {
 			}
 			const code = "us.MSFT"
 			r, err := c.GetKlineMinute(code, 0, 4)
-			check(r, err, 0, false)
+			check(r, err, 0)
 			d := date.Format("20060102")
 			r, err = c.GetKlineRange(code, d, d)
-			check(r, err, 0, true)
+			check(r, err, 0)
 			r, err = c.GetKlineMinuteUntil(code, func(k Kline) bool { return k.Time <= tc.date+" "+tc.local[1] })
-			check(r, err, 1, false)
+			check(r, err, 1)
 		})
 	}
 }
@@ -1700,10 +1707,26 @@ func TestExtendedKlineShortPage(t *testing.T) {
 	}
 }
 
+func TestUnifiedKlineFields(t *testing.T) {
+	resp := reflect.TypeFor[KlineResp]()
+	for i := range resp.NumField() {
+		field := resp.Field(i)
+		if !field.IsExported() || field.Name == "Skipped" {
+			t.Fatalf("KlineResp contains internal state: %s", field.Name)
+		}
+	}
+	if _, ok := reflect.PointerTo(resp).MethodByName("Next"); ok {
+		t.Fatal("KlineResp exposes pagination")
+	}
+	if _, ok := reflect.TypeFor[Kline]().FieldByName("RangeExtended"); ok {
+		t.Fatal("Kline exposes a separate range object")
+	}
+}
+
 func TestExtendedDayPaginationSkipsPlaceholders(t *testing.T) {
 	const total = 704
 	oldest := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	starts := []uint32{0, 0, 700, 702, total}
+	starts := []uint32{0, 700, 702, total, 0, 700, 702, total, 0, 700, 702}
 	var requests atomic.Int32
 	c := marketTestClient(t, nil, func(_, b []byte) []byte {
 		start := binary.LittleEndian.Uint32(b[14:18])
@@ -1729,21 +1752,20 @@ func TestExtendedDayPaginationSkipsPlaceholders(t *testing.T) {
 	})
 
 	const code = "hk/stock.00277"
-	page, err := c.GetKlineDay(code, 0, 700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if page.Count != 699 || len(page.List) != 699 || page.Skipped != 1 {
-		t.Fatalf("single page count=%d, list length=%d, skipped=%d", page.Count, len(page.List), page.Skipped)
+	for i, want := range []int{699, 0, 2, 0} {
+		page, err := c.GetKlineDay(code, uint16(starts[i]), 700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page == nil || page.Count != want || len(page.List) != want || page.Category != protocol.TypeKlineDay {
+			t.Fatalf("expected %d valid day bars, got %+v", want, page)
+		}
 	}
 	all, err := c.GetKlineDayAll(code)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := int(requests.Load()); got != len(starts) {
-		t.Fatalf("got %d requests, want %d", got, len(starts))
-	}
-	if all.Count != 701 || len(all.List) != 701 {
+	if all.Count != 701 || len(all.List) != 701 || all.Category != protocol.TypeKlineDay {
 		t.Fatalf("history count=%d, list length=%d", all.Count, len(all.List))
 	}
 	var j int
@@ -1755,6 +1777,55 @@ func TestExtendedDayPaginationSkipsPlaceholders(t *testing.T) {
 			t.Fatalf("bar %d date=%s, want %s", j, all.List[j].Time, want)
 		}
 		j++
+	}
+	boundary := oldest.AddDate(0, 0, 1).Format(time.DateOnly)
+	until, err := c.GetKlineDayUntil(code, func(k Kline) bool { return k.Time <= boundary })
+	if err != nil || until.Count != 700 || !reflect.DeepEqual(until.List, all.List[1:]) {
+		t.Fatalf("unexpected history through %s: %v", boundary, err)
+	}
+	if got := int(requests.Load()); got != len(starts) {
+		t.Fatalf("got %d requests, want %d", got, len(starts))
+	}
+}
+
+func TestKlineSinglePageOffsetAndCategory(t *testing.T) {
+	st := respondingStConn(t, func(_, b []byte) []byte {
+		if binary.LittleEndian.Uint16(b[12:]) != math.MaxUint16 || b[8] != protocol.TypeKlineDay {
+			t.Errorf("unexpected standard request %x", b)
+		}
+		return testStandardBar(false)
+	})
+	page, err := st.GetKline(protocol.TypeKlineDay2, "sz.000001", math.MaxUint16, 2)
+	if err != nil || page.Category != protocol.TypeKlineDay {
+		t.Fatal(page, err)
+	}
+	ex := respondingExConn(t, func(_, b []byte) []byte {
+		start := binary.LittleEndian.Uint32(b[14:])
+		if start != math.MaxUint16 || binary.LittleEndian.Uint16(b[18:]) != 3 || b[10] != protocol.TypeKlineMinute2 {
+			t.Errorf("unexpected extended request %x", b)
+		}
+		return append(make([]byte, 18), completionRange()[12:]...)
+	})
+	page, err = ex.GetKline(protocol.TypeKlineMinute2, "hk/stock.00700", math.MaxUint16, 3)
+	if err != nil || page.Count != 1 || page.Category != protocol.TypeKlineMinute {
+		t.Fatal(page, err)
+	}
+}
+
+func TestKlineCancelBetweenPages(t *testing.T) {
+	var calls atomic.Int32
+	ex := respondingExConn(t, func(_, _ []byte) []byte {
+		calls.Add(1)
+		return testExtendedBar(20261009)
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r, err := ex.WithContext(ctx).GetKlineDayUntil("hk/stock.00700", func(Kline) bool {
+		cancel()
+		return false
+	})
+	if r != nil || !errors.Is(err, context.Canceled) || calls.Load() != 1 {
+		t.Fatal("canceled pagination", r, err, calls.Load())
 	}
 }
 
@@ -1896,99 +1967,42 @@ func TestUnifiedTradePaging(t *testing.T) {
 	}
 }
 
-type completionCalendar struct{ days []time.Time }
-
-func (c completionCalendar) Range(start, end time.Time, visit func(time.Time) bool) {
-	for _, d := range c.days {
-		if !d.Before(start) && d.Before(end) && !visit(d) {
-			return
-		}
-	}
-}
-
-func TestStandardHistoryCalendarLocation(t *testing.T) {
-	c := respondingTestClient(t, false, func(h, b []byte) []byte {
-		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
-			if binary.LittleEndian.Uint16(b[12:]) == 0 {
-				return completionStandardBars([]uint32{20261001}, nil, false)
-			}
-			return []byte{0, 0}
-		}
-		return []byte{1, 0, 0, 0, 0, 0, 58, 2, 50, 1, 1, 0}
-	})
-	// 月初零点在 UTC 中仍是前一天，日历用 UTC 回传同一时刻。
-	day := time.Date(2026, 10, 1, 0, 0, 0, 0, protocol.Location())
-	calendar := completionCalendar{[]time.Time{day.UTC()}}
-	for _, loc := range []*time.Location{time.UTC, protocol.Location(), time.FixedZone("UTC+9", 9*3600)} {
-		r, err := c.GetHistoryTradeBefore("sz.000001", calendar, day.Add(time.Hour).In(loc))
-		if err != nil || r.Count != 1 || r.List[0].Date != "20261001" {
-			t.Fatalf("cutoff in %s: got %+v, %v", loc, r, err)
-		}
-	}
-}
-
-func TestUnifiedHistoryCalendar(t *testing.T) {
-	var daily atomic.Int32
+func TestHistoryTradeDayPageFailure(t *testing.T) {
+	var daily, trades atomic.Int32
 	c := respondingTestClient(t, true, func(h, b []byte) []byte {
-		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBars {
-			isDay := binary.LittleEndian.Uint16(b[10:]) == 4
-			if isDay {
-				daily.Add(1)
+		switch typ := binary.LittleEndian.Uint16(h[10:]); typ {
+		case protocol.TypeExBars:
+			daily.Add(1)
+			if category := binary.LittleEndian.Uint16(b[10:]); category != 4 {
+				t.Errorf("expected daily bars, got category %d", category)
 			}
-			if binary.LittleEndian.Uint32(b[14:18]) != 0 {
-				return make([]byte, 20)
+			return testExtendedBar(20261009)
+		case protocol.TypeExHistTrade:
+			trades.Add(1)
+			const count = 2000
+			if start := binary.LittleEndian.Uint32(b[14:]); start != 0 {
+				if start != count {
+					t.Errorf("second page offset = %d", start)
+				}
+				return nil
 			}
-			if isDay {
-				r := testExtendedBar(20261008)
-				r = append(r, testExtendedBar(20261009)[20:]...)
-				binary.LittleEndian.PutUint16(r[18:], 2)
-				return r
+			r := make([]byte, 16+16*count)
+			binary.LittleEndian.PutUint16(r[14:], count)
+			for j := range count {
+				binary.LittleEndian.PutUint16(r[16+16*j:], 570)
 			}
-			return testExtendedBar(20261001)
-		}
-		r := make([]byte, 32)
-		binary.LittleEndian.PutUint16(r[14:], 1)
-		binary.LittleEndian.PutUint16(r[16:], 570)
-		binary.LittleEndian.PutUint32(r[18:], 500000)
-		if d := binary.LittleEndian.Uint32(b[:4]); d != 20261008 && d != 20261009 {
-			t.Error("wrong calendar day", d)
-		}
-		return r
-	})
-	days := []time.Time{time.Date(2026, 10, 8, 0, 0, 0, 0, time.FixedZone("caller", 8*3600)), time.Date(2026, 10, 9, 0, 0, 0, 0, time.FixedZone("caller", 8*3600))}
-	calendar := completionCalendar{append([]time.Time{days[0].AddDate(0, 0, -1)}, days...)}
-	r, err := c.GetHistoryTradeBefore("hk/stock.00700", calendar, days[1].AddDate(0, 0, 1))
-	if err != nil || r.Count != 2 || r.List[0].Date != "20261008" || r.List[1].Date != "20261009" {
-		t.Fatal(r, err)
-	}
-	if daily.Load() != 2 {
-		t.Fatal("repeated daily guard", daily.Load())
-	}
-	if _, err = c.GetHistoryTradeFull("hk/stock.00700", nil); err == nil {
-		t.Fatal("nil calendar accepted")
-	}
-	failed := respondingTestClient(t, true, func(h, b []byte) []byte {
-		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBars {
-			if binary.LittleEndian.Uint32(b[14:18]) != 0 {
-				return make([]byte, 20)
-			}
-			if binary.LittleEndian.Uint16(b[10:]) == 4 {
-				r := testExtendedBar(20261008)
-				r = append(r, testExtendedBar(20261009)[20:]...)
-				binary.LittleEndian.PutUint16(r[18:], 2)
-				return r
-			}
-			return testExtendedBar(20261001)
-		}
-		if binary.LittleEndian.Uint32(b) == 20261009 {
+			return r
+		default:
+			t.Errorf("unexpected request %x", typ)
 			return nil
 		}
-		r := make([]byte, 32)
-		binary.LittleEndian.PutUint16(r[14:], 1)
-		return r
 	})
-	if r, err = failed.GetHistoryTradeBefore("hk/stock.00700", calendar, days[1].AddDate(0, 0, 1)); r != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatal("failed day returned partial history", r, err)
+	r, err := c.GetHistoryTradeDay("20261009", "hk/stock.00700")
+	if r != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("failed page returned partial history", r, err)
+	}
+	if daily.Load() != 1 || trades.Load() != 2 {
+		t.Fatalf("daily requests = %d, trade requests = %d", daily.Load(), trades.Load())
 	}
 }
 

@@ -13,31 +13,29 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-// KlineResp 是统一 K 线结果，Category 为实际协议周期，List 按时间升序排列。
+// KlineResp 是统一 K 线结果。单页保留报文顺序，自动分页按交易顺序合并。
 type KlineResp struct {
 	Instrument protocol.Instrument
-	Category   uint8 // 实际发送的协议周期
+	Category   uint8 // 业务周期，日线和一分钟分别为 TypeKlineDay 和 TypeKlineMinute
 	Count      int   // List 中的有效记录数
 	List       []Kline
-	Skipped    int `json:",omitempty"` // 单页中跳过的占位数，分页偏移增加 Count + Skipped
 }
 
-// Kline 是统一 K 线记录，Standard/Extended/RangeExtended 保留各来源的协议字段。
+// Kline 是统一 K 线记录，Standard/Extended 保留各来源的协议字段。
 // 声明 SourceTimeZone 的市场按当地时分返回日内 Time，原始 Datetime 保留报文时分。
 // 沪深北日内 K 线合页时，Time 和 Standard.Time 同步应用市场午休修正规则。
 // 港股股票和基金的分钟 K 线数量以百股或百份为最小步长。Volume 为零时仍可能有成交额。
 // 各市场即使 Volume 大于零，成交额除以成交量也可能超出该分钟的高低价范围。
 type Kline struct {
-	Time          string   // 源日期 YYYY-MM-DD，日内周期为 YYYY-MM-DD HH:MM
-	Open          float64  // 开盘价，原币种/报价单位
-	High          float64  // 最高价，原币种/报价单位
-	Low           float64  // 最低价，原币种/报价单位
-	Close         float64  // 收盘价/该周期最新价，原币种/报价单位
-	Volume        int64    // 股票为股，可转债和期货为张；无可用成交量时为 0
-	Amount        *float64 // 原币种成交额；nil 表示该市场和周期的成交额不可用
-	Standard      *protocol.Kline
-	Extended      *protocol.ExKline
-	RangeExtended *protocol.ExRangeKline // 区间协议的持仓和结算价等原始字段
+	Time     string   // 源日期 YYYY-MM-DD，日内周期为 YYYY-MM-DD HH:MM
+	Open     float64  // 开盘价，原币种/报价单位
+	High     float64  // 最高价，原币种/报价单位
+	Low      float64  // 最低价，原币种/报价单位
+	Close    float64  // 收盘价/该周期最新价，原币种/报价单位
+	Volume   int64    // 股票为股，可转债和期货为张；无可用成交量时为 0
+	Amount   *float64 // 原币种成交额；nil 表示该市场和周期的成交额不可用
+	Standard *protocol.Kline
+	Extended *protocol.ExKline // 无成交额时保留 Position，Extended.Amount 为 0
 }
 
 // Quote 是统一报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，可转债和期货为张）。
@@ -77,7 +75,7 @@ type Minute struct {
 	Extended *protocol.ExMinuteTick
 }
 
-// TradeResp 是统一分笔结果。实时和跨日查询的 Date 为空，历史分笔逐条保留请求日期。
+// TradeResp 是统一分笔结果。历史查询的响应和每条记录都保留请求日期，实时查询的 Date 为空。
 type TradeResp struct {
 	Instrument protocol.Instrument
 	Date       string
@@ -605,10 +603,6 @@ func (c *MarketClient) GetGbbq(code string) (*protocol.GbbqResp, error) {
 		return nil, err
 	}
 	return link.GetGbbq(code)
-}
-
-func (c *MarketClient) GetGbbqAll() (map[string][]*protocol.Gbbq, error) {
-	return standardCall(c, (*StConn).GetGbbqAll)
 }
 
 func (c *MarketClient) GetIndexCodeAll() ([]string, error) {

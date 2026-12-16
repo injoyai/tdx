@@ -28,7 +28,7 @@ func TestCapturedUSDayVolume(t *testing.T) {
 			return data
 		})
 		r, err := c.GetKlineDay("us.AAPL", 0, tc.count)
-		if err != nil || r.Count != int(tc.count) || r.Category != protocol.TypeKlineDay2 {
+		if err != nil || r.Count != int(tc.count) || r.Category != protocol.TypeKlineDay {
 			t.Fatal(r, err)
 		}
 		last := r.List[len(r.List)-1]

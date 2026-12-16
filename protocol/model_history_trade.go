@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"errors"
 	"fmt"
 	"time"
 )
@@ -16,31 +15,28 @@ func parseTradeDay(date string) (time.Time, error) {
 	return day, nil
 }
 
-func (historyTrade) Frame(date, code string, start, count uint16) (*Frame, error) {
+func (m historyTrade) Frame(date, code string, start, count uint16) (*Frame, error) {
 	exchange, number, err := DecodeCode(code)
 	if err != nil {
 		return nil, err
 	}
+	return m.FrameInstrument(date, Instrument{Exchange: exchange, Code: number}, start, count)
+}
+
+// FrameInstrument 使用已解析的标准证券构造指定交易日的历史分笔请求。
+func (historyTrade) FrameInstrument(date string, i Instrument, start, count uint16) (*Frame, error) {
 	day, err := parseTradeDay(date)
 	if err != nil {
 		return nil, err
 	}
-	dataBs := Bytes(uint32(day.Year()*10000 + int(day.Month())*100 + day.Day()))
-	dataBs = append(dataBs, exchange.Uint8(), 0x0)
-	dataBs = append(dataBs, []byte(number)...)
-	dataBs = append(dataBs, Bytes(start)...)
-	dataBs = append(dataBs, Bytes(count)...)
+	data := Bytes(uint32(day.Year()*10000 + int(day.Month())*100 + day.Day()))
 	return &Frame{
 		Control: Control01,
 		Type:    TypeHistoryTrade,
-		Data:    dataBs,
+		Data:    appendTradePage(data, i, start, count),
 	}, nil
 }
 
 func (historyTrade) Decode(bs []byte, c TradeCache) (*TradeResp, error) {
-	if len(bs) < 6 {
-		return nil, errors.New("数据长度不足")
-	}
-
-	return decodeTrades(bs[6:], Uint16(bs[:2]), c, true)
+	return decodeTrades(bs, true, c.Code, nil)
 }

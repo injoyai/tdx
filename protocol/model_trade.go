@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -75,45 +76,61 @@ func (t *Trade) IsSell() bool {
 
 type trade struct{}
 
-func (trade) Frame(code string, start, count uint16) (*Frame, error) {
+func (m trade) Frame(code string, start, count uint16) (*Frame, error) {
 	exchange, number, err := DecodeCode(code)
 	if err != nil {
 		return nil, err
 	}
+	return m.FrameInstrument(Instrument{Exchange: exchange, Code: number}, start, count), nil
+}
 
-	codeBs := []byte(number)
-	codeBs = append(codeBs, Bytes(start)...)
-	codeBs = append(codeBs, Bytes(count)...)
-	return &Frame{
-		Control: Control01,
-		Type:    TypeTrade,
-		Data:    append([]byte{exchange.Uint8(), 0x0}, codeBs...),
-	}, nil
+// FrameInstrument 使用已解析的标准证券构造实时分笔请求。
+func (trade) FrameInstrument(i Instrument, start, count uint16) *Frame {
+	return &Frame{Control: Control01, Type: TypeTrade, Data: appendTradePage(nil, i, start, count)}
+}
+
+func appendTradePage(data []byte, i Instrument, start, count uint16) []byte {
+	data = append(data, i.Exchange.Uint8(), 0)
+	data = append(data, i.Code...)
+	data = binary.LittleEndian.AppendUint16(data, start)
+	return binary.LittleEndian.AppendUint16(data, count)
 }
 
 func (trade) Decode(bs []byte, c TradeCache) (*TradeResp, error) {
-
-	if len(bs) < 2 {
-		return nil, errors.New("数据长度不足")
-	}
-
-	return decodeTrades(bs[2:], Uint16(bs[:2]), c, false)
+	return decodeTrades(bs, false, c.Code, nil)
 }
 
-func decodeTrades(bs []byte, count uint16, c TradeCache, historical bool) (*TradeResp, error) {
-	resp := &TradeResp{Count: count}
-	fields := 5
+// DecodeTradePage 按已解析的标准分笔规则解码一页响应，historical 区分历史和实时布局。
+func DecodeTradePage(bs []byte, historical bool, rule TickRule) (*TradeResp, error) {
+	return decodeTrades(bs, historical, "", &rule)
+}
+
+func decodeTrades(bs []byte, historical bool, code string, rule *TickRule) (*TradeResp, error) {
+	header, fields := 2, 5
 	if historical {
-		fields = 4
+		header, fields = 6, 4
 	}
+	if len(bs) < header {
+		return nil, errors.New("数据长度不足")
+	}
+	count := Uint16(bs[:2])
+	bs = bs[header:]
+	resp := &TradeResp{Count: count}
 	if int(count) > len(bs)/(2+fields) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	if count == 0 {
 		return resp, nil
 	}
+	if rule == nil {
+		info := standardMarketInfo(code)
+		rule = &info.Trade
+	}
+	validDivisor := rule.PriceDivisor > 0 && isFinite(rule.PriceDivisor)
+	if rule.Fields.Price && !validDivisor {
+		return nil, errors.New("分笔价格除数无效")
+	}
 	resp.List = make(Trades, 0, count)
-	divisor := standardMarketInfo(c.Code).Trade.PriceDivisor
 	var lastPrice int64
 	for i := uint16(0); i < resp.Count; i++ {
 		if len(bs) < 2 {
@@ -135,9 +152,14 @@ func decodeTrades(bs []byte, count uint16, c TradeCache, historical bool) (*Trad
 		lastPrice += int64(values[0]) // 先累计线上整数分，再换算为元。
 		mt := &Trade{
 			Time:   fmt.Sprintf("%02d:%02d", clock/60, clock%60),
-			Price:  float64(lastPrice) / 100 / divisor,
 			Volume: values[1],
 			Status: values[2],
+		}
+		if validDivisor {
+			mt.Price = float64(lastPrice) / 100 / rule.PriceDivisor
+			if !isFinite(mt.Price) {
+				return nil, fmt.Errorf("成交记录 %d: 分笔价格溢出", i)
+			}
 		}
 		if !historical {
 			mt.Number = values[2]

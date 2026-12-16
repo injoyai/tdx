@@ -150,7 +150,7 @@ type TickRule struct {
 	Fields       Fields
 	VolumeScale  int64
 	AmountScale  int64
-	PriceDivisor float64
+	PriceDivisor float64 // Fields.Price 为真时必须为有限正数。
 }
 
 // InstrumentRules describes the wire fields and units for a resolved security.
@@ -302,10 +302,15 @@ func (m QuoteRule) PriceScale(decimal int8) float64 {
 
 // ExtendedTradePrice 将扩展分笔价格转为报价单位，仅在价格尺度已确认时返回 true。
 func (m InstrumentRules) ExtendedTradePrice(raw uint32) (float64, bool) {
-	if !m.Trade.Supported || !m.Trade.Fields.Price || m.Protocol != ProtocolExtended || m.Trade.PriceDivisor <= 0 {
+	d := m.Trade.PriceDivisor
+	if !m.Trade.Supported || !m.Trade.Fields.Price || m.Protocol != ProtocolExtended || !(d > 0 && d <= math.MaxFloat64) {
 		return 0, false
 	}
-	return float64(raw) / m.Trade.PriceDivisor, true
+	price := float64(raw) / d
+	if math.IsInf(price, 0) {
+		return 0, false
+	}
+	return price, true
 }
 
 // HasExtendedKlineAmount 报告该市场和周期的扩展协议金额是否可用。
@@ -348,7 +353,7 @@ func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind 
 }
 
 // StandardKlineBusinessVolume 按实际报文周期将标准协议原始数量槽位换算为最小单位。
-// category 使用响应的 Category，例如沪深可转债日线请求别名映射后的 TypeKlineDay2。
+// category 使用实际报文周期，例如沪深可转债日线用 TypeKlineDay2。统一结果的业务周期不能用于解码。
 //
 // 与 StandardKlineVolume 不同，分钟除数和倍率在一次换算中合并计算，不会先整除而丢失余数。
 // 余数部分不足一个最小单位时按整数截断，其余情况保留全部数量；负量与溢出返回错误。

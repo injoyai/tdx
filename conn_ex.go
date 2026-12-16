@@ -37,29 +37,42 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 		return nil, 0, errors.New("K线响应数量超过请求数量")
 	}
 	for j := range page.bars {
-		k := &page.bars[j]
-		at, err := req.info.KlineTime(rule.Category, k.Datetime)
+		row, err := extendedKline(req.code, &page.bars[j], req.info, rule, req.scale)
 		if err != nil {
 			return nil, 0, err
 		}
-		row := Kline{Time: at, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Extended: k}
-		if req.scale > 0 {
-			row.Volume, err = scaleVolume(int64(k.Trade), req.scale)
-			if err != nil {
-				return nil, 0, err
-			}
-		}
-		if rule.AmountField == protocol.AmountInAmount {
-			amount := k.Amount * rule.AmountScale
-			if math.IsNaN(amount) || math.IsInf(amount, 0) {
-				return nil, 0, fmt.Errorf("%s 扩展K线 %s 成交额无效", req.code, k.Datetime)
-			}
-			row.Amount = &amount
-		}
-		row.applyFields(rule.Fields)
 		out.List = append(out.List, row)
 	}
 	return out, page.count, nil
+}
+
+func extendedKline(code string, raw *protocol.ExKline, info *protocol.InstrumentRules, rule protocol.KlineRule, scale int64) (Kline, error) {
+	at, err := info.KlineTime(rule.Category, raw.Datetime)
+	if err != nil {
+		return Kline{}, err
+	}
+	row := Kline{Time: at, Open: raw.Open, High: raw.High, Low: raw.Low, Close: raw.Close, Extended: raw}
+	if scale > 0 {
+		row.Volume, err = scaleVolume(int64(raw.Trade), scale)
+		if err != nil {
+			return Kline{}, err
+		}
+	}
+	if rule.Fields.Amount {
+		if rule.AmountField == protocol.AmountInPosition {
+			raw.Amount = float64(math.Float32frombits(raw.Position))
+		}
+		amount := raw.Amount * rule.AmountScale
+		if math.IsNaN(amount) || math.IsInf(amount, 0) {
+			return Kline{}, fmt.Errorf("%s 扩展K线 %s 成交额无效", code, raw.Datetime)
+		}
+		row.Amount = &amount
+	} else {
+		// 普通报文解码时也把持仓位模式读成了浮点数，未声明金额时只保留 Position。
+		raw.Amount = 0
+	}
+	row.applyFields(rule.Fields)
+	return row, nil
 }
 
 // GetQuote 逐品种获取扩展五档报价，任一请求失败不返回部分结果。
@@ -317,6 +330,9 @@ func (c *ExConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 		var price float64
 		if rule.Fields.Price {
 			price = k.Price / rule.PriceDivisor
+			if math.IsInf(price, 0) {
+				return nil, fmt.Errorf("%s 的分时价格溢出", i)
+			}
 		}
 		out.List = append(out.List, Minute{Time: info.TimeShareTime(day, k.Hour, k.Minute), Price: price, Volume: volume, Amount: amount, Extended: k})
 	}
@@ -351,7 +367,11 @@ func (c *ExConn) tradePage(date string, i protocol.Instrument, info *protocol.In
 			return nil, err
 		}
 		var price *float64
-		if value, ok := info.ExtendedTradePrice(k.Price); ok {
+		if rule.Fields.Price {
+			value, ok := info.ExtendedTradePrice(k.Price)
+			if !ok {
+				return nil, fmt.Errorf("%s 的分笔价格无效", i)
+			}
 			price = &value
 		}
 		at, err := info.TradeTime(day, k.Hour, k.Minute, k.Second)
@@ -405,27 +425,16 @@ func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) 
 	if err != nil {
 		return nil, err
 	}
-	out := &KlineResp{Instrument: i, Category: rule.Category, List: make([]Kline, 0, len(bars))}
+	out := &KlineResp{Instrument: i, Category: protocol.TypeKlineMinute, List: make([]Kline, 0, len(bars))}
 	for _, k := range bars {
-		at, err := info.KlineTime(out.Category, k.Datetime)
+		raw := &protocol.ExKline{
+			Datetime: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close,
+			Position: k.Position, Trade: k.Trade, Price: k.SettlementPrice,
+		}
+		row, err := extendedKline(code, raw, &info, rule, scale)
 		if err != nil {
 			return nil, err
 		}
-		row := Kline{Time: at, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, RangeExtended: k}
-		if scale > 0 {
-			row.Volume, err = scaleVolume(int64(k.Trade), scale)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if rule.AmountField == protocol.AmountInPosition {
-			amount := float64(math.Float32frombits(k.Position)) * rule.AmountScale
-			if math.IsNaN(amount) || math.IsInf(amount, 0) {
-				return nil, fmt.Errorf("%s 扩展区间K线 %s 成交额无效", code, k.Datetime)
-			}
-			row.Amount = &amount
-		}
-		row.applyFields(rule.Fields)
 		out.List = append(out.List, row)
 	}
 	if !info.MinuteClockWraps() {

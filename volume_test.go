@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/injoyai/tdx/v2/protocol"
 )
@@ -145,12 +144,8 @@ func TestHKIndexKlineWithoutVolume(t *testing.T) {
 			if row.Amount == nil || *row.Amount != 198051562500 {
 				t.Fatalf("%s amount = %v, want %d", code, row.Amount, int64(198051562500))
 			}
-			if row.Extended != nil {
-				if row.Extended.Trade != 19805 || row.Extended.Amount != float64(rawAmount) {
-					t.Fatal(row.Extended)
-				}
-			} else if row.RangeExtended == nil || row.RangeExtended.Trade != 19805 || row.RangeExtended.Position != math.Float32bits(rawAmount) {
-				t.Fatal(row.RangeExtended)
+			if row.Extended == nil || row.Extended.Trade != 19805 || row.Extended.Position != math.Float32bits(rawAmount) || row.Extended.Amount != float64(rawAmount) {
+				t.Fatal(row.Extended)
 			}
 		}
 		check(c.GetKlineDay(code, 0, 1))
@@ -361,7 +356,7 @@ func TestConvertibleBondDayKeepsTenBondLots(t *testing.T) {
 	}, nil)
 	for _, category := range []uint8{protocol.TypeKlineDay, protocol.TypeKlineDay2} {
 		r, err := c.GetKline(category, "sh/bond.113052", 0, 1)
-		if err != nil || r.Category != protocol.TypeKlineDay2 || r.Count != 1 {
+		if err != nil || r.Category != protocol.TypeKlineDay || r.Count != 1 {
 			t.Fatal(r, err)
 		}
 		k := r.List[0]
@@ -392,7 +387,7 @@ func TestCapturedBlockDayVolume(t *testing.T) {
 	}, nil)
 	for _, category := range []uint8{protocol.TypeKlineDay, protocol.TypeKlineDay2} {
 		r, err := c.GetKline(category, "sh/block.880741", 0, 3)
-		if err != nil || r.Category != protocol.TypeKlineDay2 || r.Count != 3 {
+		if err != nil || r.Category != protocol.TypeKlineDay || r.Count != 3 {
 			t.Fatal(r, err)
 		}
 		k := r.List[2]
@@ -647,6 +642,32 @@ func TestUnclassifiedDomesticQueries(t *testing.T) {
 	}
 }
 
+func TestTickPriceDivisor(t *testing.T) {
+	i := protocol.Instrument{Exchange: protocol.ExchangeUS, Code: "AAPL"}
+	rules, ok := i.Rules()
+	if !ok {
+		t.Fatal("missing trade rules")
+	}
+	for _, d := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		rules.Trade.PriceDivisor = d
+		if err := checkTickRule(i, "分笔", rules.Trade); err == nil {
+			t.Errorf("accepted price divisor %v", d)
+		}
+		if p, ok := rules.ExtendedTradePrice(12345); ok || p != 0 {
+			t.Errorf("divisor %v produced %v, %v", d, p, ok)
+		}
+	}
+	rules.Trade.PriceDivisor = math.SmallestNonzeroFloat64
+	if p, ok := rules.ExtendedTradePrice(12345); ok || p != 0 {
+		t.Errorf("overflow produced %v, %v", p, ok)
+	}
+	rules.Trade.PriceDivisor = 0
+	rules.Trade.Fields.Price = false
+	if err := checkTickRule(i, "分笔", rules.Trade); err != nil {
+		t.Fatal("price unavailable", err)
+	}
+}
+
 func TestTickSupportAndFieldsAreIndependentOfScales(t *testing.T) {
 	i := protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "000001"}
 	rule := protocol.TickRule{
@@ -693,7 +714,6 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 			func() error { _, err := c.GetTrade(code, 0, 1); return err },
 			func() error { _, err := c.GetHistoryTrade("20261117", code, 0, 1); return err },
 			func() error { _, err := c.GetHistoryTradeDay("20261117", code); return err },
-			func() error { _, err := c.GetHistoryTradeBefore(code, completionCalendar{}, time.Now()); return err },
 		} {
 			if err := query(); err == nil {
 				t.Fatalf("unsupported query accepted: %s", code)

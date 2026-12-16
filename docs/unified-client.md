@@ -97,10 +97,10 @@ SDK 的公开接口、JSON 和本地数据一致性测试位于 [`tests/integrat
 
 | 函数参数类型 | 可用方法 | 可传入的原生客户端 |
 | --- | --- | --- |
-| `tdx.CommonClient` | 47 个公共查询，以及 `Close` 和 `SetTimeout` | `NewClient()`、`*StConn`、`*ExConn` |
-| `tdx.StClient` | 公共方法及 21 个标准专用方法，包括财务、F10、除权和板块 | `NewClient()`、`*StConn` |
+| `tdx.CommonClient` | 45 个公共查询，以及 `Close` 和 `SetTimeout` | `NewClient()`、`*StConn`、`*ExConn` |
+| `tdx.StClient` | 公共方法及 20 个标准专用方法，包括财务、F10、除权和板块 | `NewClient()`、`*StConn` |
 | `tdx.ExClient` | 公共方法及 `GetInstruments`、`GetQuoteList` | `NewClient()`、`*ExConn` |
-| `tdx.Client` | 全部 72 个方法 | `NewClient()` |
+| `tdx.Client` | 全部 69 个方法 | `NewClient()` |
 
 只读单页 K 线时，参数也可用 `tdx.KlineReader`。接口决定能调用哪些方法，实际传入的客户端决定能否跨协议查询。
 
@@ -119,7 +119,9 @@ return err
 
 拓展连接使用 `DialExDefault()`。两种连接各自指定握手、心跳、默认超时和解码，共享内部传输实现；不再使用 `NewStConn(conn)` / `NewExConn(conn)` 包装，也不对外暴露通用 `Conn`。通过建连入口取得可用对象，零值不用于查询。
 
-标准和扩展连接按消息 ID 和命令配对响应。命令不符时，当前请求在业务解码前返回错误，同一连接仍可继续查询。`GetGbbq` 校验响应头中的市场和代码，逐条核对记录身份。没有证券信息的全零空响应仍返回空列表。
+标准和扩展连接按消息 ID 和命令配对响应。命令不符时，当前请求在业务解码前返回错误，同一连接仍可继续查询。
+
+`GetGbbq(code)` 查询单只证券的股本变迁和除权除息记录，校验响应头中的市场和代码，逐条核对记录身份。没有证券信息的全零空响应仍返回空列表。查询沪深北全部股票时，可先用 `GetStockCodeAll()` 取得代码，再逐只调用 `GetGbbq`。调用方决定失败后是否重试、是否继续处理其他证券以及如何保存结果。
 
 标准行情的报价成交额、代码表 `LastPrice`、集合竞价价格和股本变迁有效字段出现 NaN 或无穷值时，整次查询报错。`GetReportFile` 和 `GetBlockFileRaw` 拒绝残缺的分块头和声明长度与实际内容不符的分块，不返回部分文件。
 
@@ -226,24 +228,36 @@ func addBJIndex(code, name string) error {
 | `GetQuoteList(market, category, start, count)` | `[]protocol.QuoteListItem`，仅扩展市场 |
 | `GetKline(category, code, start, count)` | `*KlineResp` |
 | `GetKlineMinute/5Minute/15Minute/30Minute/60Minute/Day/Week/Month/Quarter/Year` | `*KlineResp` |
-| `GetKlineAll/GetKlineUntil`，以及全部周期便捷方法的 `All/Until` | `*KlineResp` |
+| `GetKlineAll/GetKlineUntil`，以及各周期的 `All/Until` 方法 | `*KlineResp` |
 | `GetKlineRange(code, startDate, endDate)` | `*KlineResp` |
 | `GetMinute(code)`、`GetHistoryMinute(date, code)` | `*MinuteResp` |
 | `GetTrade(code, start, count)`、`GetHistoryTrade(date, code, start, count)` | `*TradeResp` |
-| `GetTradeAll/GetHistoryTradeDay/GetHistoryTradeBefore/GetHistoryTradeFull` | `*TradeResp` |
+| `GetTradeAll/GetHistoryTradeDay` | `*TradeResp` |
 | `GetCode(exchange, start, count)`、`GetCodeAll(exchange)` | `*CodeResp` |
 | `GetCount(exchange)` | `int`，指定市场数量 |
 | `GetMarkets()` | `[]Exchange`，市场发现结果 |
 
-日期为有效 `YYYYMMDD`。K 线单次数量 1..800，实时/历史分笔单次数量分别为 1..1800/1..2000。K 线周期使用既有 `protocol.TypeKline*` 常量；`Day/Day2` 和 `Minute/Minute2` 在业务入口分别视作日线、一分钟别名，实际周期按市场配置映射，记录在返回的 `Category` 中。其他周期沿用协议编号，能否取得数据取决于服务器，不能把成功路由视为每个市场/周期已经通过实盘验证。周期编号或数量超出协议编码范围时在发送前报错。
+**如何选择 K 线周期**
+
+周期固定时，在编辑器里输入 `c.GetKline`，通过自动补全选择日线、周线或不同分钟数的快捷方法，无需记忆周期编号。周期由配置或用户输入决定时，使用通用方法，传入相应的 `protocol.TypeKline*` 常量。
+
+| 查询需求 | 固定周期的快捷写法 | 对应的通用写法 |
+|---|---|---|
+| 最近 100 根日线 | `c.GetKlineDay(code, 0, 100)` | `c.GetKline(protocol.TypeKlineDay, code, 0, 100)` |
+| 全部可用周线 | `c.GetKlineWeekAll(code)` | `c.GetKlineAll(protocol.TypeKlineWeek, code)` |
+| 按条件读取 5 分钟线 | `c.GetKline5MinuteUntil(code, stop)` | `c.GetKlineUntil(protocol.TypeKline5Minute, code, stop)` |
+
+一分钟线的条件查询还要看是否需要[分钟中间件](#分钟中间件)。`c.GetKlineMinuteUntil(code, stop)` 会在合页后执行已注册的分钟中间件，`c.GetKlineUntil(protocol.TypeKlineMinute, code, stop)` 则跳过这些步骤。
+
+日期为有效 `YYYYMMDD`。K 线单次数量 1..800，实时/历史分笔单次数量分别为 1..1800/1..2000。K 线周期使用既有 `protocol.TypeKline*` 常量；`Day/Day2` 和 `Minute/Minute2` 在业务入口分别视作日线、一分钟别名，返回的 `Category` 分别统一为 `protocol.TypeKlineDay` 和 `protocol.TypeKlineMinute`，实际发包周期由市场规则决定。其他周期沿用协议编号，能否取得数据取决于服务器，不能把成功路由视为每个市场/周期已经通过实盘验证。周期编号或数量超出协议编码范围时在发送前报错。
 
 标准股票、指数和板块指数统一调用 `GetKline*`，内部自动选择股票/指数解码，不需要另选 `GetIndex*`。沪深北分别使用 `sh`、`sz`、`bj` 市场键。`Instrument.Kind()` 返回品种分类，`Instrument.Rules()` 返回该证券的 K 线周期和量价规则。
 
 `Instrument.Rules()` 明确声明当前 SDK 的行情支持范围。报价、分时、分笔分别读取 `Quote.Supported`、`TimeShare.Supported`、`Trade.Supported`。`Kline(category, mode).Supported` 检查周期和普通／区间查询方式，先将日线和一分钟别名映射为市场的实际协议周期。市场通过 `KlinePeriods` 和 `RangePeriods` 声明可请求的协议周期。区间查询采用一分钟周期。路由另外声明交易时段（`RouteInfo.Session`）；历史分时等报文不带逐条时间的布局按该时段从记录序号推导钟面，未声明时段的市场返回错误。
 
-每类规则的 `Fields.Price`、`Fields.Volume`、`Fields.Amount` 声明对应统一字段。标准指数分时和分笔声明成交额，日内 K 线声明价格与成交额；港股指数 K 线声明价格与成交额。字段缺失沿用返回模型的零值或 nil 约定，已知零成交额保留非 nil 的 0。报价返回模型没有成交额字段。`Supported` 表示支持该查询方式。若 `Fields.Volume=true`，还需要有效的成交量倍率。实际数据覆盖取决于服务器。
+每类规则的 `Fields.Price`、`Fields.Volume`、`Fields.Amount` 声明对应统一字段。标准指数分时和分笔声明成交额，日内 K 线声明价格与成交额；港股指数 K 线声明价格与成交额。字段缺失沿用返回模型的零值或 nil 约定，已知零成交额保留非 nil 的 0。报价返回模型没有成交额字段。`Supported` 表示支持该查询方式。若 `Fields.Volume=true`，还需要有效的成交量倍率。分时和分笔声明 `Fields.Price=true` 时，`PriceDivisor` 必须为有限正数，价格换算溢出时查询返回错误。未声明价格时无需提供除数。实际数据覆盖取决于服务器。
 
-查询在相关行情请求发出前校验支持范围。报价批量查询先检查全部证券，历史分笔在查询日线或月线前检查分笔支持范围。字段有可用声明时校验对应换算参数，规则中的倍率用于转换已声明的字段。
+查询在相关行情请求发出前校验支持范围。报价批量查询先检查全部证券，历史分笔在查询日线前检查分笔支持范围。字段有可用声明时校验对应换算参数，规则中的倍率用于转换已声明的字段。
 
 
 `MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由、时区和收盘时间。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空。
@@ -270,7 +284,7 @@ fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 
 扩展市场通过 `MarketSpec` 或 `MarketDef` 的 `SourceTimeZone` 声明报文时分所属的 IANA 时区，`TimeZone` 声明市场当地时区。同一市场的各品类共用声明，适用于日内 K 线、历史分时和历史分笔。来源时区留空时保留原始时分。
 
-日内 K 线保留报文日期，历史分笔保留请求日期。每条记录独立换算时分，分页不影响结果。若在来源时区的前一天、当天和后一天中无法唯一匹配市场日期，查询返回错误。K 线原始值可从 `Extended.Datetime` 或 `RangeExtended.Datetime` 读取。
+日内 K 线保留报文日期，历史分笔保留请求日期。每条记录独立换算时分，分页不影响结果。若在来源时区的前一天、当天和后一天中无法唯一匹配市场日期，查询返回错误。扩展 K 线的原始时间均从 `Extended.Datetime` 读取。
 
 例如美股报文 `2026-12-14 00:00` 对应北京 12 月 15 日零点，统一 `Time` 为 `2026-12-14 11:00`。夏令时的 `2026-10-30 00:00` 对应 `2026-10-30 12:00`。分页回调和排序均使用换算后的 `Time`。日及更长周期保持原有时间口径。
 
@@ -290,9 +304,9 @@ fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 
 标准行情的 `stop` 回调使用报文时间和页内解码的 `Standard.Last`。跨页衔接昨收时，回调保留的记录仍保持页内值。午休时间修正在合页、去重和裁剪后执行。如果回调在 13:00 命中，返回列表以 13:00 开始，缺少前一根时保留该时间。返回结果以已读记录中时间严格更早的最近一根收盘价衔接 `Last`，包括被停止边界裁掉的前驱。没有已读前驱时，首根的 `Last` 为 0。
 
-扩展报价、批量行情、分时及 K 线的浮点价格和实际成交额出现 NaN 或无穷值时，查询返回错误。无效报价不会用于确认或保存港股归属。扩展 K 线的持仓和金额共用四字节，按品种和周期规则解释。期货请使用整数 `Position`，统一 `Amount` 为 nil。普通 K 线原始 `Extended.Amount` 仍是同一组字节的浮点解释，若整数持仓的位模式对应 NaN 或无穷值，带有该原始字段的完整结果无法直接编码为 JSON。
+扩展报价、批量行情、分时及 K 线的浮点价格和实际成交额出现 NaN 或无穷值时，查询返回错误。无效报价不会用于确认或保存港股归属。扩展 K 线的持仓和金额共用四字节，按品种和周期规则解释。期货持仓请读 `Extended.Position`。普通和区间查询在品种规则未声明成交额时均返回 `Amount=nil`、`Extended.Amount=0`，完整保留持仓整数。直接调用底层 `protocol.MEx.DecodeBarsPage` 时，`ExKline.Amount` 仍是这四字节的浮点解释，可能为 NaN 或无穷值。
 
-扩展日线解码会跳过 32 字节全零的占位记录。单页的 `Count` 等于 `len(List)`，`Skipped` 记录该页跳过的条数。手动分页用 `start += Count + Skipped`，仅在两者都为零时结束。使用 `GetKlineAll` 或 `GetKlineUntil` 时，SDK 会自动处理偏移。
+扩展日线解码会跳过 32 字节全零的占位记录。例如首页的 700 条报文记录中有 1 条占位，返回 699 条有效记录。自动分页从偏移 700 继续，若该页只含 2 条占位，下一次请求从 702 开始。因此单页的 `Count` 不能用于推算下一页偏移，短页和 `Count == 0` 也不能证明历史已读完。
 
 代码分页 `start` 为 `uint32`，表示指定市场内偏移，`count` 为 `uint16`，有效范围 1..1000。标准沪深协议每次最多 1000 项，按请求数量截取；沪深偏移超过 65535 提前报错。扩展品种按全局序号分页，再按 `Exchange` 过滤，分页偏移作用于过滤后的列表；统一 `GetCount` 返回指定市场数量，因此扩展数量和分页查询均会扫描全局列表，暂不引入跨查询缓存。超出列表的页返回空列表。北交所沿用 `zhb.zip/tdxbjmore.cfg`，其报表成员与解析器由市场定义选择，可能包括已分配未上市代码。未知代码来源不得回退为普通分页；报表成员缺失时返回包含市场与文件名的错误。列表不自动推断美股的股票/ETF/指数类别。
 
@@ -304,7 +318,7 @@ fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 
 `GetIndexCodeAll` 依次读取沪、深、北目录并筛选指数，包含北交所名录中补充的指数。
 
-`GetKlineRange` 固定查询一分钟区间，日期包含两端。扩展使用原固定周期 7 的区间协议（普通扩展分钟周期为 8），结果原字段保留在 `RangeExtended`。港美股返回原币种成交额，期货的统一金额为 nil。标准行情读到空页或整页早于起始日期时结束。页内同时有起始日之前和区间内的记录时继续翻页，以纳入与边界页交叠的记录。仍需翻页且所需偏移超过上限时返回错误。
+`GetKlineRange` 固定查询一分钟区间，日期包含两端。扩展使用原固定周期 7 的区间协议（普通扩展分钟周期为 8），原始字段保留在 `Extended`。港美股返回原币种成交额，期货的统一金额为 nil。标准行情读到空页或整页早于起始日期时结束。页内同时有起始日之前和区间内的记录时继续翻页，以纳入与边界页交叠的记录。仍需翻页且所需偏移超过上限时返回错误。
 
 扩展行情先查整个区间，再以首个和最后一个返回日期为边界，向两侧续查，续查包含边界日。响应只有一个日期时，将该日和两侧的剩余日期拆开请求。SDK 按分钟去重，按日期升序返回。日内顺序与自动分页一致，边界日以单日复核的顺序和字段为准。续查为空却包含已读到数据的边界日时，单独复核该日并继续查询其余日期。单日复核缺少任一已读分钟，或任一次请求失败时，整次调用返回错误。协议尚无已确认的完整性标志，所有响应中都未出现的分钟仍可能无法识别。
 
@@ -380,7 +394,7 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 
 #### 竞价拆分
 
-拆分时忽略 09:25 之前的分笔，从 09:25 起核对竞价成交。09:31 的连续成交四价从 09:30 起的分笔得到。拆分前核对原生首分钟的价、量及成交额。成交额按标准分笔价格刻度和统一股数精确累计，再按原生协议的 float32 精度舍入一次。舍入差额归入成交额较大的一侧，保留另一侧的分笔金额及原生总额。无法核对时，返回零量额的 09:30 占位和原生 09:31。
+拆分时忽略 09:25 之前的分笔，从 09:25 起核对竞价成交。竞价的 `Standard.Order` 取参与拆分的标准分笔单数。历史分笔不提供单数，此时竞价单数为 0。09:31 的连续成交四价从 09:30 起的分笔得到。拆分前核对原生首分钟的价、量及成交额。成交额按标准分笔价格刻度和统一股数精确累计，再按原生协议的 float32 精度舍入一次。舍入差额归入成交额较大的一侧，保留另一侧的分笔金额及原生总额。无法核对时，返回零量额的 09:30 占位和原生 09:31。
 
 拆分后的 `Kline.Volume` 保留统一业务量。`Standard.Volume` 使用分钟线的单位，即使分笔倍率不同，也按 `Minute.VolumeScale` 将竞价量换算为整数。09:31 保留原首分钟扣除竞价后的余额，两条记录的 `Standard.Volume` 之和保持不变。如果前置中间件调高了业务量，换算出的竞价量超过原始分钟量，则返回空竞价占位，09:31 保留修正后的业务量价和原始协议记录。
 
@@ -396,9 +410,11 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 
 港股股票和基金的一分钟 K 线将原始数量乘 100，返回股数或份数，粒度仍为百股或百份。历史分时可保留更细的数量。K 线量为零时仍可能有成交，金额也可能非零。逐分钟量额的比值可能超出高低价区间，不能据此反推精确成交量或成交均价。
 
-实时和历史分笔的单页响应条数超过请求数量时返回错误。完整分笔按递增偏移查询，较早页放在结果前面。偏移超过 65535 或任一页失败时不返回部分结果。跨日 `Before/Full` 需要实现 `TradingCalendar.Range` 的对应市场日历。SDK 不自动用沪深日历判断港美股或期货交易日。标准行情的月初、截止时刻和日历回传的日期统一按固定东八区处理。同一个截止时刻用不同的时区表示，结果相同。扩展行情沿用调用方的日历约定。每条历史分笔的 `Date` 为请求交易日期，夜盘自然日和未知价格尺度仍不推断。查询始于服务器最早可获取月线所在月份，不保证上市以来的全部历史。
+实时分笔用 `GetTrade` 查询一页，或用 `GetTradeAll` 自动分页。指定交易日的历史分笔用 `GetHistoryTrade` 查询一页，或用 `GetHistoryTradeDay` 自动分页。单页返回条数超过请求数量时报错。自动分页按递增偏移查询，较早页排在结果前面。偏移超过 65535 或任一页失败时返回错误，不返回部分结果。
 
-历史分笔 `GetHistoryTrade/GetHistoryTradeDay` 在请求前查询同代码、同交易日期的日线；`Before/Full` 逐日沿用此检查。没有对应日线时不发送分笔请求，返回保留证券及日期的空响应（`Count=0`）；日线查询失败直接返回带代码、日期的错误。整日分页仅在首个分笔请求前检查一次，单页查询每次检查，包括非零偏移。检查只要求日期存在，不以日线成交量判定；当天实时 `GetTrade/GetTradeAll` 保持原行为。较早日期可能需要多页日线查询；服务器不再保留对应日线时，即使分笔接口非空也会跳过，日线存在也不保证分笔内容准确。
+历史查询先核对同一证券在请求交易日的日线。没有对应日线时不发送分笔请求，返回保留证券和日期的空响应（`Count=0`）。日线查询失败时返回带代码和日期的错误。整日分页只在首个分笔请求前检查一次，单页查询每次检查，包括非零偏移。检查只要求日期存在，不以日线成交量判定。服务器不再保留对应日线时，即使分笔接口有数据也会跳过。日线存在也不保证分笔内容准确。
+
+跨日查询由调用方按对应市场的交易日历确定日期范围，逐日调用 `GetHistoryTradeDay(date, code)`，自行决定何时重试和保存结果。每次调用独立检查日线，查询较早日期时可能反复读取多页日线。历史响应及每条分笔的 `Date` 都保留请求交易日（`YYYYMMDD`），不据此推断夜盘成交的自然日或未知的价格尺度。
 
 `GetTrade` 和 `GetTradeAll` 返回实时分笔。响应和逐条记录的 `Date` 均为空，读 `List[i].Time` 获取 `HH:MM:SS`。标准报文精确到分钟，秒补 `00`。扩展实时和历史分笔均按品种的 `Trade.Nature` 解码秒数。`TradeFutures` 从原始标记取秒，其余编码补 `00`。休市时可能仍能读到之前的成交，不能根据查询日期确定交易日。
 
@@ -434,7 +450,7 @@ func stockMinutes(c tdx.StClient, code string, dates []string) (protocol.Klines,
 }
 ```
 
-使用 `GetHistoryTradeBefore` 或 `GetHistoryTradeFull` 时，先按每条统一记录的 `Date` 分组，再逐日合成。原始分笔没有日期，一旦混合多个交易日，无法仅靠 `HH:MM` 还原归属。
+如果业务层已合并多日分笔，先按每条统一记录的 `Date` 分组，再逐日合成。原始分笔没有日期，一旦混合多个交易日，无法仅靠 `HH:MM` 还原归属。
 
 ### 扩展品种发现
 
@@ -545,6 +561,30 @@ func RegisterExample() error {
 
 可注册的范围取决于已有请求与响应格式。接入新的报文格式需增加相应的解码器。
 
+## 统一返回规范
+
+`Client` 负责查询，`Resp` 只保存结果。返回对象可以在本地转换数据，不持有客户端、请求上下文或分页游标，也不会发起后续请求。应用决定查询范围、更新进度以及如何存储和展示数据。
+
+统一查询的业务字段在不同市场和协议下使用相同的名称、含义、单位和缺失值约定。协议专有字段保留在原始协议对象中。带有 `Count` 和 `List` 的结果始终满足 `Count == len(List)`，只统计本次返回的有效记录。
+
+- `KlineResp.Category` 表示业务周期。日线统一为 `protocol.TypeKlineDay`（9），一分钟线统一为 `protocol.TypeKlineMinute`（7）。需要查询发包编号时，使用该品种的 `rules.Kline(category, mode).Category`。
+- 普通和区间扩展 K 线都通过 `Extended` 读取协议字段。原始时间、持仓槽、成交量和结算价分别对应 `Datetime`、`Position`、`Trade` 和 `Price`。仅当品种规则声明金额时，`Extended.Amount` 才表示未乘倍率的成交额。业务成交额请读 `Kline.Amount`。
+- `GetKline` 只取指定偏移的一页。需要全部可用历史时使用 `GetKlineAll`，需要按条件停止时使用 `GetKlineUntil`。两者都由 SDK 自动翻页并返回合并结果。
+
+例如，按日线从近到远查询，读到指定日期或更早的第一条记录时停止。结果包含命中的记录。
+
+```go
+days, err := c.GetKlineDayUntil("hk/stock.00700", func(bar tdx.Kline) bool {
+    return bar.Time <= "2026-10-09"
+})
+if err != nil {
+    return err
+}
+for _, bar := range days.List {
+    fmt.Println(bar.Time, bar.Close)
+}
+```
+
 ## 数据契约
 
 - 标准行情 K 线的原始量槽须为能用 `int64` 表示的非负整数，成交额须为有限非负数。任一记录不符合要求或指数成交量换算溢出时，解码返回错误，整页不返回部分数据。
@@ -556,10 +596,10 @@ func RegisterExample() error {
 - 沪深北未匹配品种规则的代码仍可解析和列入名录。若 `Fields.Volume=true` 且缺少有效倍率，报价、K 线、分时和分笔查询返回错误。批量报价中任一证券校验失败，整批返回错误。
 - `SecurityOther` 只表示未细分品种。美股市场 74 的名录混有股票、ETF 和指数，SDK 使用 `us/stock` 路由，保留该市场明确声明的换算倍率。对于 `Fields.Volume=false` 的接口（如标准指数分钟 K 线），仍可查询价格，`Volume=0` 表示没有可用的成交量。
 - 标准指数的实时和历史分时、分笔使用 `Amount`（`*float64`）返回人民币成交额，公开 `Volume=0`。分时的 `Standard.Number` 每单位为 10,000 元，分笔的 `Standard.Volume` 每单位为 100 元，由 `TimeShare.AmountScale` 和 `Trade.AmountScale` 配置。已知零金额返回零值地址，其他市场的分时和分笔 `Amount` 为 nil。原始结构及原始响应保留报文尺度。
-- 沪深可转债日线统一请求类型 4，解码量每手 10 张。`TypeKlineDay` 和 `TypeKlineDay2` 两个日线入口都返回 `Category=4`，`Standard.Volume` 为手数，`List` 中的 `Volume` 为张数。周、月、季、年线仍按解码量 ×1000，分钟 K 线、报价、分时和分笔仍按解码量 ×10 转为张数。分钟 K 线价格与成交额直接使用源值，分时价格按其解码值 ÷100，分笔在协议解码时校准为元/张。报价价格继续按代码表精度换算。
-- 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。量取原始 `Trade`（百万股），额取普通 K 线的 `Extended.Amount` 或区间 K 线的 `RangeExtended.Position` 对应 float32 值（百万元）。原始量字段精度为百万股。周线及更长周期提供价格。
-- 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数。普通 K 线取 `Extended.Amount`，区间 K 线取 `RangeExtended.Position` 的 float32 金额，统一乘 1,000,000 写入原币种 `Amount`。原始 `Trade` 为粗粒度金额，日线及日内约以千万为单位，周月季年约以十亿为单位。恒指金额对应港股市场成交额。报价、分时与分笔的成交数量接口对该市场返回错误。原始结果保留在 `Standard`、`Extended`、`RangeExtended` 及 `StandardResponse()`。
-- 国际指数 K 线返回指数点位，量为 0、金额为 nil，原始量额槽位保留在 `Extended` 或 `RangeExtended`。报价列表可经 `GetQuoteList` 获取原始字段，单品种报价、分时和分笔的统一数量接口返回错误。
+- 沪深可转债日线统一请求类型 4，解码量每手 10 张。`TypeKlineDay` 和 `TypeKlineDay2` 两个日线入口都返回 `Category=9`，`Standard.Volume` 为手数，`List` 中的 `Volume` 为张数。周、月、季、年线仍按解码量 ×1000，分钟 K 线、报价、分时和分笔仍按解码量 ×10 转为张数。分钟 K 线价格与成交额直接使用源值，分时价格按其解码值 ÷100，分笔在协议解码时校准为元/张。报价价格继续按代码表精度换算。
+- 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。量取原始 `Trade`（百万股），额取 `Extended.Amount`（百万元）。原始量字段精度为百万股。周线及更长周期提供价格。
+- 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数。普通和区间 K 线均取 `Extended.Amount`，统一乘 1,000,000 写入原币种 `Amount`。原始 `Trade` 为粗粒度金额，日线及日内约以千万为单位，周月季年约以十亿为单位。恒指金额对应港股市场成交额。报价、分时与分笔的成交数量接口对该市场返回错误。原始结果保留在 `Standard`、`Extended` 及 `StandardResponse()`。
+- 国际指数 K 线返回指数点位，量为 0、金额为 nil，原始量额槽位保留在 `Extended`。报价列表可经 `GetQuoteList` 获取原始字段，单品种报价、分时和分笔的统一数量接口返回错误。
 - 美股日线采用实际周期 4；AAPL 单根、多根请求对比及 MSFT 样本与独立报价确认量为股。原周期 9 的量值依请求数量变化，不能用固定乘数修复。
 - 美股、标准指数和板块指数的统一报价保留行情摘要，五档价量数组全零。原始 `Extended` 或 `Standard` 仍可用于检查报文槽位。
 - `GetQuote` 的标准报价只用 `Standard.Kline` 保存量价摘要。`Standard.Kline.Time` 为 Go 零值，直接用 `encoding/json` 编码会保留零值。报价文本省略该时间。`Standard.ServerTime` 保留 `Reserved0` 的十进制字符串，不能据此确定报价日期或新鲜度。
@@ -607,5 +647,3 @@ go test ./examples/... -run '^$'
 ```
 
 验证产物和发布版本固定样本对照保存在 `output/unified-client/`，该目录不提交。
-
-跨日完整分笔在一轮查询中共用日线日期集合；没有对应日线的日期仍跳过，日线校验失败仍返回错误。独立历史分笔查询继续进行日期校验。

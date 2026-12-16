@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -66,8 +65,13 @@ func (q *queries) readKlinePage(req *klineRequest, start uint32, count uint16) (
 		return nil, 0, err
 	}
 	r.Count = len(r.List)
-	r.Category = req.rule.Category
-	r.Skipped = n - r.Count
+	r.Category = req.category
+	switch req.category {
+	case protocol.TypeKlineDay2:
+		r.Category = protocol.TypeKlineDay
+	case protocol.TypeKlineMinute2:
+		r.Category = protocol.TypeKlineMinute
+	}
 	return r, n, nil
 }
 
@@ -496,11 +500,6 @@ func (q *queries) tradePages(date string, i protocol.Instrument, info *protocol.
 	return nil, errors.New("分笔分页偏移超过协议 uint16 上限，历史未完整读取")
 }
 
-// TradingCalendar 由调用方提供证券对应市场的交易日。
-type TradingCalendar interface {
-	Range(start, end time.Time, visit func(time.Time) bool)
-}
-
 func (q *queries) GetTradeAll(code string) (*TradeResp, error) {
 	return q.getTrade("", code, 0, 0, true)
 }
@@ -510,92 +509,6 @@ func (q *queries) GetHistoryTradeDay(date, code string) (*TradeResp, error) {
 		return nil, err
 	}
 	return q.getTrade(date, code, 0, 0, true)
-}
-
-func (q *queries) GetHistoryTradeFull(code string, calendar TradingCalendar) (*TradeResp, error) {
-	return q.GetHistoryTradeBefore(code, calendar, time.Now())
-}
-
-// GetHistoryTradeBefore 按给定日历获取最早可用月线所在月份起的整日分笔；before 沿用日历的结束边界。
-func (q queries) GetHistoryTradeBefore(code string, calendar TradingCalendar, before time.Time) (*TradeResp, error) {
-	if calendar == nil {
-		return nil, errors.New("交易日历不能为空")
-	}
-	if v := reflect.ValueOf(calendar); v.Kind() == reflect.Pointer && v.IsNil() {
-		return nil, errors.New("交易日历不能为空")
-	}
-	if before.IsZero() {
-		return nil, errors.New("结束时间不能为空")
-	}
-	i, info, err := q.resolveInstrument(code)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkTickRule(i, "分笔", info.Trade); err != nil {
-		return nil, err
-	}
-	month := &klineRequest{category: protocol.TypeKlineMonth, code: code, i: i, info: &info}
-	r, err := q.readKlinePages(month, nil, "")
-	if err != nil {
-		return nil, err
-	}
-	out := &TradeResp{Instrument: r.Instrument, List: []Trade{}}
-	if r.Count == 0 {
-		return out, nil
-	}
-	firstDate, _, _ := strings.Cut(r.List[0].Time, " ")
-	route, _ := i.Exchange.Route()
-	if route.Protocol == protocol.ProtocolStandard {
-		before = before.In(protocol.Location())
-	}
-	first, err := time.ParseInLocation(time.DateOnly, firstDate, before.Location())
-	if err != nil {
-		return nil, fmt.Errorf("上市月份日期无效: %w", err)
-	}
-	start := time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, before.Location())
-	// 一轮历史查询共用日线日期校验，避免逐日从最新页重新扫描。
-	daily := &klineRequest{category: protocol.TypeKlineDay, code: code, i: i, info: &info}
-	days, err := q.readKlinePages(daily, func(k Kline) bool {
-		date, _, _ := strings.Cut(k.Time, " ")
-		return date <= start.Format(time.DateOnly)
-	}, "")
-	if err != nil {
-		return nil, fmt.Errorf("%s 查询分笔前检查日线: %w", code, err)
-	}
-	dates := make(map[string]bool, len(days.List))
-	for _, k := range days.List {
-		date, _, _ := strings.Cut(k.Time, " ")
-		dates[strings.ReplaceAll(date, "-", "")] = true
-	}
-	calendar.Range(start, before, func(day time.Time) bool {
-		if err = q.context().Err(); err != nil {
-			return false
-		}
-		if route.Protocol == protocol.ProtocolStandard {
-			day = day.In(protocol.Location())
-		}
-		date := day.Format("20060102")
-		if !dates[date] {
-			return true
-		}
-		var trades *TradeResp
-		for retry := 0; retry < 3; retry++ {
-			trades, err = q.tradePages(date, i, &info, 0, 2000, true)
-			if err == nil {
-				break
-			}
-		}
-		if err != nil {
-			return false
-		}
-		out.List = append(out.List, trades.List...)
-		return true
-	})
-	if err != nil {
-		return nil, err
-	}
-	out.Count = len(out.List)
-	return out, nil
 }
 
 func (q *queries) GetKlineMinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error) {
@@ -694,8 +607,21 @@ func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Klin
 		Time: at, Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close,
 		Volume: auction.Volume, Amount: auction.Amount, Standard: raw,
 	}
-	if tr := trades[0].Standard; tr != nil {
-		raw.Order = tr.Number
+	// Split 会跳过竞价开始前的分笔，单数也只能取归入竞价分钟的那一笔。
+	session := market.DomesticSession
+	for _, tr := range trades {
+		clock, err := time.Parse(time.TimeOnly, tr.Time)
+		if err != nil {
+			continue
+		}
+		minute, ok := session.TradeMinute(clock.Hour()*60 + clock.Minute())
+		if !ok || minute != session.Open {
+			continue
+		}
+		if tr.Standard != nil {
+			raw.Order = tr.Standard.Number
+		}
+		break
 	}
 	rest := v
 	rest.Open, rest.High, rest.Low, rest.Close = continuous.Open, continuous.High, continuous.Low, continuous.Close
