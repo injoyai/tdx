@@ -47,7 +47,7 @@
 
 - **统一行情 API 与连接边界**：单页行情消费者可依赖 KlineReader。NewClient 按市场懒建标准／扩展连接，Dial* 返回 StConn，DialEx* 返回 ExConn；具体连接不暴露可修改的 ios 协议回调。单协议连接不额外建立另一种协议连接。统一结果保留 Standard/Extended 原始字段；未知单位不推测换算，发现市场不代表行情路由已支持。接口与迁移以 docs/unified-client.md 和 docs/v2-migration.md 为准。
 
-- **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，应用可在启动时调用 `protocol.Register`。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错。按市场查询分钟线使用 `Instrument.Auction()` 的起点规则，分页停止条件仍检查拆分前的时间。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。内置市场的 `MinuteMiddlewares` 默认为空。市场中间件仅通过 `MarketID.Use` 注册，分钟步骤只能追加。注册表进程内共享，按市场、品种顺序应用。`MinuteDay.Run` 在同一次调用中为竞价拆分与分笔补线共享当日分笔。标准分钟量按原量槽与倍率一次组合换算并保留余数。
+- **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，应用可在启动时调用 `protocol.Register`。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错。分钟查询和停止条件均使用原生分钟，调用方可用 `tdx.SplitAuction` 独立拆分首分钟。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。市场中间件通过 `MarketID.Use` 注册，注册表进程内共享。分笔合成使用 `TradeResp.StandardDayTrades` 核对交易日，再由 `protocol.Trades.CheckedMinutes` 校验日线业务量。标准分钟量按原量槽与倍率一次组合换算并保留余数。
 
 - **跨包验收夹具**：zzq（标准协议 200，六位数字）通过 `go test -overlay` 将 `tests/acceptance/_fixtures/zzq.go` 挂载为 `protocol/market/zzq.go`；香港基金倍率隔离用临时 overlay 只替换 `hk.go`。下划线目录与运行时 `t.Skip` 保证正常 `go test ./...` 不受影响。
 

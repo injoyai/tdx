@@ -193,14 +193,13 @@ return err
 | --- | --- | --- |
 | 省略市场简称后的点 | `protocol.MarketSH.Use(protocol.CompactCode)` | 沪深北市场默认启用，`sh600000` 等同于 `sh.600000` |
 | 省略股票市场前缀 | `protocol.MarketID("bj/stock").Use(protocol.BareStock)` | 沪深北的 `/stock` 默认启用，`920000` 等同于 `bj.920000` |
-| [启用分钟处理](#分钟中间件) | `protocol.MarketSH.Use(protocol.SplitAuction, protocol.TradeFallback)` | 按顺序追加步骤 |
 | [跨重启复用港股归属](#港股归属表) | `protocol.MarketHK.Use(protocol.FileStore(dir))` | 读取文件，加载成功后替换内存表 |
 | 从已取得的名录补充归属 | `protocol.MarketHK.Use(protocol.WithInstruments(items))` | 合并本批记录，保留未出现的代码 |
 | [补充北交所指数名录](#北交所指数名录) | `protocol.MarketID("bj/index").Use(protocol.WithCodes(entries))` | 默认包含北证50和北证专精特新，可继续导入 |
 
 两种简写无需手动注册，重复注册结果相同。带点的输入始终按显式市场解析。简写只影响输入，`600000` 和 `sh600000` 的查询代码均为 `sh.600000`，存储代码均为 `sh600000`。
 
-分钟步骤可以一次传入多个。空函数、空指针或指向空函数的指针会使整批注册失败。代码格式、存储、归属导入和指数名录导入需各自单独调用 `Use`。需要持久化港股归属时先加载存储，再导入名录。
+每次 `Use` 传入一个中间件值。需要持久化港股归属时，先调用 `Use` 加载存储，成功后再调用 `Use` 导入名录。
 
 #### 北交所指数名录
 
@@ -247,7 +246,7 @@ func addBJIndex(code, name string) error {
 | 全部可用周线 | `c.GetKlineWeekAll(code)` | `c.GetKlineAll(protocol.TypeKlineWeek, code)` |
 | 按条件读取 5 分钟线 | `c.GetKline5MinuteUntil(code, stop)` | `c.GetKlineUntil(protocol.TypeKline5Minute, code, stop)` |
 
-一分钟线的条件查询还要看是否需要[分钟中间件](#分钟中间件)。`c.GetKlineMinuteUntil(code, stop)` 会在合页后执行已注册的分钟中间件，`c.GetKlineUntil(protocol.TypeKlineMinute, code, stop)` 则跳过这些步骤。
+`c.GetKlineMinuteUntil(code, stop)` 等价于 `c.GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。所有 K 线查询都保留原生首分钟，不额外请求分笔。需要单列开盘竞价时，调用 [`tdx.SplitAuction`](#竞价拆分)。
 
 日期为有效 `YYYYMMDD`。K 线单次数量 1..800，实时/历史分笔单次数量分别为 1..1800/1..2000。K 线周期使用既有 `protocol.TypeKline*` 常量；`Day/Day2` 和 `Minute/Minute2` 在业务入口分别视作日线、一分钟别名，返回的 `Category` 分别统一为 `protocol.TypeKlineDay` 和 `protocol.TypeKlineMinute`，实际发包周期由市场规则决定。其他周期沿用协议编号，能否取得数据取决于服务器，不能把成功路由视为每个市场/周期已经通过实盘验证。周期编号或数量超出协议编码范围时在发送前报错。
 
@@ -324,79 +323,42 @@ fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 
 扩展区间查询默认在连接就绪后共用 1 分钟超时，覆盖品种确认、首次查询和续查。`MarketClient` 的首次建连使用独立的建连超时。通过 `tdx.WithContext` 指定显式截止时间时，该截止时间替代默认的区间查询预算，同时约束 `MarketClient` 的首次建连。`SetTimeout` 仍限制单次协议请求。
 
-#### 分钟中间件
-
-`GetKlineMinuteUntil(code, stop)` 合页后按交易日执行市场声明的分钟中间件。`GetKlineUntil(protocol.TypeKlineMinute, code, stop)` 跳过这组中间件。两者的 `stop` 都检查市场时区换算后、分钟中间件执行前的记录，不能为空。单页、全量和区间查询也不执行这组中间件。已有的跨周期午休时间修正仍由合页阶段处理。
-
-```go
-stop := func(k tdx.Kline) bool { return k.Time <= "2025-01-06 09:31" }
-resp, err := client.GetKlineMinuteUntil("sh.600000", stop)
-```
-
-**所有内置市场的分钟中间件默认为空。** 上面的查询默认保留原生 09:31，不拆出 09:30。以下示例注册竞价拆分和分笔补线。客户端查询仅执行其中的竞价拆分，补线需直接调用 `tdx.MinuteDay.Run` 并提供回调。
-
-```go
-for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
-    if err := id.Use(protocol.SplitAuction, protocol.TradeFallback); err != nil {
-        return err
-    }
-}
-```
-
-**选择生效范围。** 市场步骤先执行，品种步骤随后执行。以下配置仅为沪市股票注册补线步骤，沪市基金仍然只拆竞价。
-
-```go
-if err := protocol.MarketSH.Use(protocol.SplitAuction); err != nil {
-    return err
-}
-if err := protocol.MarketID("sh/stock").Use(protocol.TradeFallback); err != nil {
-    return err
-}
-```
-
-上面两段注册示例择一使用。同一市场键多次调用 `Use` 会依次追加步骤。同一个内置步骤在同一键重复注册会报错，在市场和品种两级都注册时只执行一次。动态组装列表时使用 `[]protocol.MarketMiddleware`，自定义步骤用 `protocol.MinuteFunc(fn)`。内置步骤和自定义函数都按值传入，指针会被拒绝。
-
-分钟步骤在进程内持续有效。`Use()` 空调用不改变配置。要减少步骤或缩小生效范围，修改启动配置后重启。未注册的键、不支持的内置步骤、空函数或重复的内置步骤会使整批注册失败，已生效的配置保持不变。
-
-`SplitAuction` 和 `TradeFallback` 都要求 `rules.SupportsAuction(route.Session)` 为真。品类须声明 `AuctionMinute=true`，使用标准协议和 `protocol.DomesticSession`，并支持一分钟分页。声明在 `Rules` 中的步骤和通过 `Use` 追加的步骤都受此约束。按路由注册时至少一个品类须支持，执行时只应用于符合条件的证券。按品类注册时直接检查该品类。
-
-自定义市场还需接入实际数据源。客户端拆分首分钟时需要历史分笔，用分笔合成分钟线时还要能核对日线成交量。注册校验只判断竞价资格，未接入相应数据的市场会在请求或补线时返回错误。
-
-用 `instrument.Rules()` 读取实际列表。`rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 表示已启用拆分。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
-
-内置市场中，沪深北 A 股和沪深基金支持这两个步骤。启用 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。
-
-自定义市场也可以直接在 `Rules` 中排列中间件。下面用标准股票规则在拆竞价后检查成交量。返回的步骤先于 `Use` 追加的步骤执行。
-
-```go
-rules := protocol.StockRules()
-rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
-    protocol.SplitAuction,
-    protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
-        for _, bar := range day.Bars {
-            if bar.Volume < 0 {
-                return fmt.Errorf("%s %s 成交量为负", day.Instrument, bar.Time)
-            }
-        }
-        return nil
-    }),
-    protocol.TradeFallback,
-}
-```
-
-- 每个函数按声明顺序运行，出错会停止当日后续步骤。内置步骤各自最多声明一次。两者同时使用时建议先拆竞价，避免补线时将尚未拆分的 09:31 与单列竞价的 241 根分钟直接合并。
-- `day.Bars` 只含本次处理的当日数据，可能不足一天。补线前可修改业务量价和日内时间，时间须保持同日、严格升序。补线成功后的函数看到合并结果，只能修改价格和金额。自定义函数不能增删记录或改动来源。业务字段修改不回写原始协议字段。
-- `day.Trades()` 按需获取只读分笔，和拆竞价、补线共享同一次加载。不同证券、日期和重试独立加载。函数可能被并发调用，不要跨调用保存上下文。
-- 声明了 `SourceTimeZone` 的市场按分钟线的当地日期选择实时或历史分笔。中间件用 `day.Date` 将实时分笔换算到与 `day.Bars` 相同的时区，历史分笔直接使用已换算的时间。例如纽约冬令时，北京时间次日 00:00 的分笔在中间件中显示为 11:00:00。单独调用 `GetTrade` 或 `GetTradeAll` 仍返回来源时区的时间。
-- 实际拆分和补线还需能够取得当日分笔。仅启用补线时，保留原生首分钟，合并结果仍须通过成交量核对。
-
-直接调用 `tdx.MinuteDay.Run` 时，`Bars` 使用统一业务单位，`First` 指向待拆的原生首分钟。传 `nil` 跳过补线。执行 `TradeFallback` 时，回调可按日线业务量调用合成函数，将返回的 `protocol.Klines` 从标准协议单位转为业务单位后更新 `Bars`。
-
 #### 竞价拆分
+
+`tdx.SplitAuction(instrument, first, trades)` 接受一根原生首分钟和同一证券、同一交易日按时间升序排列的分笔，返回竞价与连续成交两根 K 线。函数只读取传入的数据，不发起请求、不修改输入，也不依赖 `Use` 注册。市场不支持拆分、传入的记录不是首分钟或历史分笔日期不符时返回错误。
+
+沪深北 A 股和沪深基金支持拆分。自定义品类须声明 `AuctionMinute=true`、标准协议、`protocol.DomesticSession` 和一分钟分页能力。可用 `rules.SupportsAuction(route.Session)` 判断，直接使用 `protocol/market` 包时由 `market.NewAuctionRule(exchange, rules)` 构造规则。
+
+下面以沪市股票的历史分钟为例。已有本地数据时可直接调用最后的拆分函数。
+
+```go
+const code = "sh.600000"
+const firstTime = "2025-01-06 09:31"
+ks, err := client.GetKlineMinuteUntil(code, func(k tdx.Kline) bool {
+    return k.Time <= firstTime
+})
+if err != nil {
+    return err
+}
+if len(ks.List) == 0 || ks.List[0].Time != firstTime {
+    return fmt.Errorf("缺少首分钟 %s", firstTime)
+}
+trades, err := client.GetHistoryTradeDay("20250106", code)
+if err != nil {
+    return err
+}
+auction, continuous, err := tdx.SplitAuction(ks.Instrument, ks.List[0], trades.List)
+if err != nil {
+    return err
+}
+fmt.Println(auction, continuous)
+```
+
+实时分笔可用 `GetTradeAll(code)` 获取。实时记录没有交易日期，调用方须确认分笔与首分钟属于同一交易日。
 
 拆分时忽略 09:25 之前的分笔，从 09:25 起核对竞价成交。竞价的 `Standard.Order` 取参与拆分的标准分笔单数。历史分笔不提供单数，此时竞价单数为 0。09:31 的连续成交四价从 09:30 起的分笔得到。拆分前核对原生首分钟的价、量及成交额。成交额按标准分笔价格刻度和统一股数精确累计，再按原生协议的 float32 精度舍入一次。舍入差额归入成交额较大的一侧，保留另一侧的分笔金额及原生总额。无法核对时，返回零量额的 09:30 占位和原生 09:31。
 
-拆分后的 `Kline.Volume` 保留统一业务量。`Standard.Volume` 使用分钟线的单位，即使分笔倍率不同，也按 `Minute.VolumeScale` 将竞价量换算为整数。09:31 保留原首分钟扣除竞价后的余额，两条记录的 `Standard.Volume` 之和保持不变。如果前置中间件调高了业务量，换算出的竞价量超过原始分钟量，则返回空竞价占位，09:31 保留修正后的业务量价和原始协议记录。
+拆分后的 `Kline.Volume` 保留统一业务量。`Standard.Volume` 使用分钟线的单位，即使分笔倍率不同，也按 `Minute.VolumeScale` 将竞价量换算为整数。09:31 保留原首分钟扣除竞价后的余额，两条记录的 `Standard.Volume` 之和保持不变。如果调用方调高了业务量，换算出的竞价量超过原始分钟量，则返回空竞价占位，09:31 保留修正后的业务量价和原始协议记录。
 
 09:30 占位只表示没有单独拆出竞价成交。判断当天是否有竞价成交时，需核对开盘前的分笔。`protocol.Kline.HasPrice()` 对无价占位返回 `false`，对原生零价返回 `true`。无价占位的 `RiseRate()` 返回 `(0, false)`，`RisePrice()` 返回 0。`Klines.Merge` 计算四价时跳过无价占位。该标记仅在内存中保留，请先合并再序列化。
 
@@ -422,9 +384,11 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 
 标准实时和历史分笔的报文都只提供日内分钟数。`Standard` 和 `StandardResponse()` 保留同一份原始记录，`protocol.Trade.Time` 为 `HH:MM` 字符串，不补日期、秒或时区。统一接口的 `tdx.Trade.Time` 为 `HH:MM:SS`，标准分笔秒补 `00`。例如同一笔成交的原始时间为 `09:30`，统一时间为 `09:30:00`。历史交易日从 `tdx.Trade.Date` 读取，实时记录的 `Date` 为空。
 
-`protocol.Trades.Klines(date)` 每次只合成一个交易日，`date` 使用 `YYYYMMDD`。同一分钟内的开收盘取决于分笔输入顺序。只计入 09:25 至 11:30 和 13:00 至 15:00 的分笔，没有对应时段的记录时返回空切片。成交额沿用股票每手 100 股的口径。无效日期、空记录指针或格式错误的时间会返回错误。合成结果沿用标准 `protocol.Kline.Time` 的固定东八区约定。用 `GetKlineMinuteUntil` 拆分竞价时，日期仍来自原生分钟线。
+`protocol.Trades.Klines(date)` 每次只合成一个交易日，`date` 使用 `YYYYMMDD`。同一分钟内的开收盘取决于分笔输入顺序。只计入 09:25 至 11:30 和 13:00 至 15:00 的分笔，没有对应时段的记录时返回空切片。成交额沿用股票每手 100 股的口径。无效日期、空记录指针或格式错误的时间会返回错误。合成结果沿用标准 `protocol.Kline.Time` 的固定东八区约定。
 
 `protocol.Trades.CheckedMinutes(date, dailyVolume, rules)` 用分笔倍率将盘中成交量换成业务量，与日线业务量核对。逐笔成交额按成交价乘业务量计算，每分钟合计后按分钟倍率换回原始数量。无法整除或溢出时报错。15:05 至 15:30 的盘后记录只参与差异诊断，其他时段外记录会导致校验失败。
+
+补线前，先用 `resp.StandardDayTrades(date)` 检查历史响应和每条分笔的交易日，再调用 `trades.CheckedMinutes(date, dailyVolume, rules)`。使用同一证券同一天的日线业务量和品种规则。合成结果已单列 09:30 竞价，与原生分钟合并时避免重复计算首分钟的竞价成交。
 
 以下示例按交易日顺序合成沪深股票的分钟线。传入的 `dates` 应来自已确认的交易日历。
 
@@ -436,11 +400,11 @@ func stockMinutes(c tdx.StClient, code string, dates []string) (protocol.Klines,
         if err != nil {
             return nil, err
         }
-        raw, err := resp.StandardResponse()
+        trades, err := resp.StandardDayTrades(date)
         if err != nil {
             return nil, err
         }
-        day, err := raw.List.Klines(date)
+        day, err := trades.Klines(date)
         if err != nil {
             return nil, err
         }
@@ -537,7 +501,7 @@ func RegisterExample() error {
 - `Info() protocol.MarketSpec` 声明单个对象的 `Route`。同一简称下的对象共用 `Prefix`、`Name`、`TimeZone`、`CloseTime` 和 `Version`。同一协议编号的 `RouteInfo` 必须完全一致。注册表复制这些资料，`MarketID.Info()` 返回汇总的 `MarketInfo`。
 - `Resolve` 校验和规范化代码，选择协议编号。同一路由共用首个对象的 `Resolve`，须覆盖该路由的所有品类。输入简称时从首条路由开始，可以选择同一简称下的其他路由。显式指定路由或品类时 `MarketCode.Explicit()` 为真，必须保留指定编号。可用 `InstrumentSnapshot.Resolve` 按候选市场查询。加载快照或报价探测成功后，SDK 用原始输入再次调用 `Resolve`，并校验指定的路由和品类。候选顺序不决定归属。
 - `Match(code string) bool` 接收规范化后的代码主体。目标路由按注册顺序选取第一个匹配对象，再校验输入的品类键。独占路由且已由 `Resolve` 完成校验时可直接返回 `true`。
-- 注册时 `Rules` 收到的 `Instrument` 只填写 `Exchange`，`Code` 为空。查询时会传入实际代码。两次返回的品类 `Security` 和竞价能力 `SupportsAuction(route.Session)` 必须一致，否则 `instrument.Rules()` 返回 `ok=false`。该方法还会按路由填入 `Protocol`，并合并生效的分钟步骤。
+- 注册时 `Rules` 收到的 `Instrument` 只填写 `Exchange`，`Code` 为空。查询时会传入实际代码。两次返回的品类 `Security` 和竞价能力 `SupportsAuction(route.Session)` 必须一致，否则 `instrument.Rules()` 返回 `ok=false`。该方法还会按路由填入 `Protocol`。
 - 手工构造只含 `Exchange` 的 `Instrument` 时，单品类路由可直接读取默认规则，多品类路由需要代码才能确定品类。`ExTradeCache.Nature` 留空时，注册路由使用各品类共同声明的默认分笔方向编码。编码不一致时返回中性方向，可显式指定 `Nature`。只有未注册的协议编号才使用原始协议的默认方向编码。
 
 `Resolve`、`Match` 和 `Rules` 必须支持并发调用。改变代码归属或历史行情口径时更新同组的 `MarketSpec.Version`。
@@ -552,7 +516,7 @@ func RegisterExample() error {
 
 | `InstrumentRules` 字段 | 作用 |
 |---|---|
-| `AuctionMinute` | 允许在符合条件的标准行情路由使用[内置分钟步骤](#分钟中间件)，启用步骤须另行配置 |
+| `AuctionMinute` | 允许在符合条件的标准行情路由[拆分竞价](#竞价拆分) |
 | `Finance` | 标准协议允许解码财务报文。用 `SupportsFinance()` 查询，实际覆盖取决于行情源 |
 | `MinuteClockWrap` | 扩展行情统一 `Time` 在同一日期内仍可能跨午夜。用 `MinuteClockWraps()` 查询 |
 | `Day9VolumeScale` | 标准类型 9 的量纲与当前日线不同才填写。零值使用 `Day.VolumeScale` |
@@ -630,7 +594,7 @@ if err != nil { return err }
 fmt.Println(ks.VWAP())
 ```
 
-一分钟结果经 `Klines()` 转换时，时间、四价、成交量和成交额都取自 `List` 的业务字段。首根保留原前收，此后沿用最近一根有价格的业务收盘价。无价占位不改变下一根的前收。成交额缺失会报错，明确的零金额有效。自定义中间件不改写 `StandardResponse()` 中的协议字段。
+一分钟结果经 `Klines()` 转换时，时间、四价、成交量和成交额都取自 `List` 的业务字段。首根保留原前收，此后沿用最近一根有价格的业务收盘价。无价占位不改变下一根的前收。成交额缺失会报错，明确的零金额有效。调整业务字段时保留 `Standard`，即可用 `StandardResponse()` 读取原始协议记录。
 
 `Klines()` 仅接受标准行情，复制记录后将统一 `Kline.Volume` 除以 100，任一记录的数量不能整除时就报错。转换不受旧响应的 uint16 条数限制，修改副本不影响原始记录。可转债一手只有 10 张，例如 89,031 手的日线返回 890,310 张，无法无损转换成整数百张，整次 `Klines()` 会返回错误。此时应保留 `List`，不能将 `Standard.Volume` 直接传给按百单位计算的指标。
 

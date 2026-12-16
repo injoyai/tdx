@@ -4,14 +4,8 @@ import "slices"
 
 // Middleware 表示通过 ID.Use 注册的市场中间件。
 type Middleware interface {
-	marketMiddleware()
+	register(ID) error
 }
-
-func (minuteBuiltin) marketMiddleware()        {}
-func (MinuteFunc) marketMiddleware()           {}
-func (assignmentMiddleware) marketMiddleware() {}
-func (codeMiddleware) marketMiddleware()       {}
-func (codeFormat) marketMiddleware()           {}
 
 // 证券代码简写
 
@@ -55,24 +49,3 @@ func WithInstruments(items []Instrument) Middleware {
 		return m.importAssignments(items)
 	})
 }
-
-// 分钟处理
-
-// MinuteMiddleware 按市场声明的顺序处理分钟。通过 MinuteFunc 接入自定义函数。
-type MinuteMiddleware interface {
-	Middleware
-	apply(*MinuteContext, *minuteActions) error
-}
-
-// MinuteFunc 可修正日内时间和业务量价，补线核验后只能修改价格和金额。
-type MinuteFunc func(*MinuteContext) error
-
-// 内置步骤按名称检查品种支持情况并去重。
-type minuteBuiltin string
-
-const (
-	SplitAuction  minuteBuiltin = "SplitAuction"
-	TradeFallback minuteBuiltin = "TradeFallback"
-)
-
-type MinuteMiddlewares []MinuteMiddleware

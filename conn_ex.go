@@ -389,7 +389,11 @@ func (c *ExConn) GetQuoteList(market, category uint8, start, count uint16) ([]pr
 	if err := checkQuoteList(market, category); err != nil {
 		return nil, err
 	}
-	return c.getQuoteList(market, category, start, count)
+	r, err := c.SendFrame(protocol.MEx.FrameQuoteList(market, start, count), protocol.ExQuoteListCache{Category: category})
+	if err != nil {
+		return nil, err
+	}
+	return r.([]protocol.QuoteListItem), nil
 }
 
 // GetKlineRange 使用扩展区间协议，续查响应首尾覆盖的日期边界。
@@ -603,15 +607,6 @@ func (c *ExConn) getExtendedQuote(market uint8, code string) (*protocol.ExQuote,
 	return r.(*protocol.ExQuote), nil
 }
 
-// getQuoteList 使用公开入口已校验的市场和报价类别。
-func (c *ExConn) getQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameQuoteList(market, start, count), protocol.ExQuoteListCache{Category: category})
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.QuoteListItem), nil
-}
-
 type exBarsPageCache protocol.ExBarsCache
 
 type exBarsPage struct {
@@ -687,11 +682,8 @@ func (*ExConn) decode(f *protocol.Response, val any) (resp any, err error) {
 	case protocol.TypeExHistMinute:
 		resp, err = protocol.MEx.DecodeHistMinute(f.Data)
 
-	case protocol.TypeExTrade:
+	case protocol.TypeExTrade, protocol.TypeExHistTrade:
 		resp, err = protocol.MEx.DecodeTrade(f.Data, val.(protocol.ExTradeCache))
-
-	case protocol.TypeExHistTrade:
-		resp, err = protocol.MEx.DecodeHistTrade(f.Data, val.(protocol.ExTradeCache))
 
 	case protocol.TypeExBarsRange:
 		resp, err = protocol.MEx.DecodeBarsRange(f.Data)
@@ -720,16 +712,13 @@ func DialEx(addr string, op ...client.Option) (*ExConn, error) {
 
 // DialExWith 通过自定义拨号函数建立扩展行情连接，供离线模拟报文使用。
 func DialExWith(dial ios.DialFunc, op ...client.Option) (*ExConn, error) {
-	return dialEx(context.Background(), dial, op...)
+	ctx := context.Background()
+	return dialExContexts(ctx, ctx, dial, op...)
 }
 
 // DialExHosts 遍历扩展行情服务器，裸 IP 默认使用端口 7727。
 func DialExHosts(hosts []string, op ...client.Option) (*ExConn, error) {
 	return DialExWith(NewRangeDial(hostAddrs(hosts, ExHosts, ExPort)), op...)
-}
-
-func dialEx(ctx context.Context, dial ios.DialFunc, op ...client.Option) (*ExConn, error) {
-	return dialExContexts(ctx, ctx, dial, op...)
 }
 
 func dialExContexts(lifecycle, initial context.Context, dial ios.DialFunc, op ...client.Option) (*ExConn, error) {

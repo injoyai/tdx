@@ -148,7 +148,6 @@ type registeredRoute struct {
 	owner       *marketGroup
 	objects     []registeredMarket
 	tradeNature TradeNature
-	minutes     map[SecurityKind]minuteRegistration
 	indexCodes  []CodeEntry
 }
 
@@ -185,32 +184,15 @@ func registerMarket(objects ...Market) {
 	}
 }
 
-// Use 注册市场中间件。不传参数时保留现有配置。
-// 分钟中间件可按顺序批量追加，建议在启动时注册，进程内所有客户端共享。
-// 其他中间件每次只能注册一个。
-func (m ID) Use(steps ...Middleware) error {
-	if len(steps) == 1 {
-		switch step := steps[0].(type) {
-		case codeFormat:
-			return step.register(m)
-		case codeMiddleware:
-			return step.register(m)
-		case assignmentMiddleware:
-			return step.register(m)
-		}
+// Use 注册一个市场中间件。
+func (m ID) Use(step Middleware) error {
+	// 值接收者的指针也满足接口，只接受 SDK 定义的中间件值。
+	switch step.(type) {
+	case codeFormat, codeMiddleware, assignmentMiddleware:
+		return step.register(m)
+	default:
+		return fmt.Errorf("无效的市场中间件 %T", step)
 	}
-	minutes := make(MinuteMiddlewares, len(steps))
-	for j, step := range steps {
-		if step == nil {
-			return fmt.Errorf("第 %d 个市场中间件为空", j+1)
-		}
-		minute, ok := step.(MinuteMiddleware)
-		if !ok {
-			return fmt.Errorf("非分钟中间件需要单独调用 Use")
-		}
-		minutes[j] = minute
-	}
-	return m.appendMinutes(minutes)
 }
 
 // Register 原子注册同一简称下的全部品类。共用协议编号的对象必须声明相同路由。
@@ -264,9 +246,6 @@ func collectMarkets(objects []Market) (MarketInfo, map[Exchange]registeredRoute,
 			if existing.kind == kind {
 				return info, nil, fmt.Errorf("协议市场 %d 重复定义品类 %s", ex, kind)
 			}
-		}
-		if err := rules.validateMinutes(route.Session); err != nil {
-			return info, nil, fmt.Errorf("市场 %s/%s: %w", info.Prefix, kind, err)
 		}
 		// 原始分笔可能只有协议编号，只有所有品类的默认方向编码一致时才能解读。
 		if !known {

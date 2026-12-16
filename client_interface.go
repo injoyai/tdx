@@ -88,10 +88,8 @@ type CommonClient interface {
 	GetKlineMinute(code string, start, count uint16) (*KlineResp, error)
 	// GetKlineMinuteAll 分页读取全部可用一分钟 K 线，排序同 GetKlineUntil，不拆分集合竞价。
 	GetKlineMinuteAll(code string) (*KlineResp, error)
-	// GetKlineMinuteUntil 按交易日执行品种声明的分钟中间件，跳过分笔补线。
-	// stop 不能为空，检查中间件处理前的原生分钟。启用拆分时，命中首分钟仍保留拆出的两条记录。
-	// 分笔无法与原生首分钟的价、量、额核对时，保留原 09:31 并返回零量额的 09:30 占位。
-	// 如需保留原生首分钟，使用 GetKlineUntil(protocol.TypeKlineMinute, code, stop)。
+	// GetKlineMinuteUntil 分页读取一分钟 K 线，停止条件同 GetKlineUntil。
+	// 返回原生分钟，不加载分笔。需要拆分集合竞价时显式调用 SplitAuction。
 	GetKlineMinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineMonth 获取月 K 线的一页数据，分页参数同 GetKline。
 	GetKlineMonth(code string, start, count uint16) (*KlineResp, error)

@@ -88,14 +88,9 @@ func (i Instrument) Rules() (InstrumentRules, bool) {
 	}
 	rules.Protocol = route.Protocol
 	rules.clock = route.owner.clock
-	auction := rules.SupportsAuction(route.Session)
-	if found && auction != object.auction {
+	if found && rules.SupportsAuction(route.Session) != object.auction {
 		return InstrumentRules{}, false
 	}
-	if len(rules.MinuteMiddlewares) != 0 && rules.validateMinutes(route.Session) != nil {
-		return InstrumentRules{}, false
-	}
-	route.applyMinutes(&rules, auction)
 	return rules, true
 }
 

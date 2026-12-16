@@ -12,24 +12,28 @@ type callAuction struct{}
 Frame
 0c00000000011e001e006a05000030303030303100000000030000000000000000000000f4010000
 */
-func (callAuction) Frame(code string) (*Frame, error) {
+func (m callAuction) Frame(code string) (*Frame, error) {
 	exchange, number, err := DecodeCode(code)
 	if err != nil {
 		return nil, err
 	}
+	return m.FrameInstrument(Instrument{Exchange: exchange, Code: number}), nil
+}
 
-	codeBs := []byte(number)
-	codeBs = append(codeBs, []byte{
+// FrameInstrument 使用已解析的标准证券构造集合竞价请求。
+func (callAuction) FrameInstrument(i Instrument) *Frame {
+	data := append([]byte{i.Exchange.Uint8(), 0x00}, i.Code...)
+	data = append(data,
 		0x00, 0x00, 0x00, 0x00,
 		0x03, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00,
-		0xf4, 0x01, 0x00, 0x00}...)
+		0xf4, 0x01, 0x00, 0x00)
 	return &Frame{
 		Control: Control01,
 		Type:    TypeCallAuction,
-		Data:    append([]byte{exchange.Uint8(), 0x0}, codeBs...),
-	}, nil
+		Data:    data,
+	}
 }
 
 /*

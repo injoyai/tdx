@@ -140,8 +140,9 @@ func TestZZQStandardMarket(t *testing.T) {
 	if !ok || rules.Protocol != protocol.ProtocolStandard || rules.Security != protocol.SecurityStock {
 		t.Fatal("zzq 规则声明", rules, ok)
 	}
-	if !rules.MinuteMiddlewares.Has(protocol.SplitAuction) || rules.MinuteMiddlewares.Has(protocol.TradeFallback) {
-		t.Fatal("拆竞价与分笔补线必须分别声明", rules)
+	route, ok := i.Exchange.Route()
+	if !ok || !rules.SupportsAuction(route.Session) || rules.Trade.Supported {
+		t.Fatal("竞价拆分能力与分笔查询能力应独立声明", rules)
 	}
 	if !rules.Quote.Supported {
 		t.Fatal("报价能力应在部分能力接入时保持可用")

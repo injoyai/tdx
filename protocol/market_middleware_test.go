@@ -7,6 +7,8 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
+var _ func(protocol.MarketID, protocol.MarketMiddleware) error = protocol.MarketID.Use
+
 func TestCodeFormatMiddleware(t *testing.T) {
 	format := protocol.CompactCode
 	if protocol.MarketSH.Use(&format) == nil {
@@ -18,9 +20,8 @@ func TestCodeFormatMiddleware(t *testing.T) {
 		}
 	}
 	const stock protocol.MarketID = "sh/stock"
-	if stock.Use(protocol.CompactCode) == nil || protocol.MarketSH.Use(protocol.BareStock) == nil ||
-		protocol.MarketSH.Use(protocol.CompactCode, protocol.SplitAuction) == nil {
-		t.Fatal("accepted a format at the wrong scope or in a mixed batch")
+	if stock.Use(protocol.CompactCode) == nil || protocol.MarketSH.Use(protocol.BareStock) == nil {
+		t.Fatal("accepted a format at the wrong scope")
 	}
 
 	// 并发重复注册默认规则后，同一股票仍应唯一匹配原市场。
@@ -73,9 +74,6 @@ func TestMarketAssignmentMiddleware(t *testing.T) {
 		if id.Use(protocol.WithStore(store)) == nil || id.Use(protocol.WithInstruments(items)) == nil {
 			t.Fatalf("%s accepted assignment middleware", id)
 		}
-	}
-	if protocol.MarketHK.Use(protocol.WithStore(store), protocol.MinuteFunc(func(*protocol.MinuteContext) error { return nil })) == nil {
-		t.Fatal("mixed batch must be rejected before storage I/O")
 	}
 	if store.loads != 0 || store.saves != 0 {
 		t.Fatal("unsupported routes accessed storage")

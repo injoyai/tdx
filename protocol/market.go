@@ -16,11 +16,6 @@ type (
 	MarketDef        = market.Definition
 	InstrumentRules  = market.InstrumentRules
 	MarketMiddleware = market.Middleware
-	MinuteMiddleware = market.MinuteMiddleware
-	MinuteFunc       = market.MinuteFunc
-	MinuteContext    = market.MinuteContext
-	MinuteBar        = market.MinuteBar
-	MinuteTrade      = market.AuctionTrade
 	KlineRule        = market.KlineRule
 	KlineMode        = market.KlineMode
 	TickRule         = market.TickRule
@@ -43,8 +38,6 @@ var DomesticSession = market.DomesticSession
 const (
 	CompactCode              = market.CompactCode
 	BareStock                = market.BareStock
-	SplitAuction             = market.SplitAuction
-	TradeFallback            = market.TradeFallback
 	TradeNeutral             = market.TradeNeutral
 	TradeHK                  = market.TradeHK
 	TradeFutures             = market.TradeFutures

@@ -165,8 +165,6 @@ type InstrumentRules struct {
 	Kind                                  string // standard K-line decoder
 	Day, Minute                           KlineInfo
 	LongVolumeScale                       int64
-	MinuteMiddlewares                     MinuteMiddlewares `json:"-"`
-	MinuteRevision                        uint64            `json:"-"` // 路由内的运行时配置版本，仅用于检测并发修改
 	fixLunch                              bool
 	clock                                 *marketClock
 	MinuteClockWrap                       bool  // 同一源日期内允许分钟钟面跨午夜。

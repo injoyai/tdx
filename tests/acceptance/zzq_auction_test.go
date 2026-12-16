@@ -44,10 +44,18 @@ func TestZZQAuctionAmount(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.Count != 3 {
-				t.Fatalf("拆分后数量 = %d, want 3", r.Count)
+			if r.Count != 2 || r.List[0].Time != "2026-11-20 09:31" {
+				t.Fatalf("查询应返回两根原生分钟线: %+v", r)
 			}
-			bar, rest, plain := r.List[0], r.List[1], r.List[2]
+			trades, err := c.GetHistoryTradeDay("20261120", "zzq.123456")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bar, rest, err := tdx.SplitAuction(r.Instrument, r.List[0], trades.List)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain := r.List[1]
 			if bar.Time != "2026-11-20 09:30" || bar.Volume != tc.barVolume {
 				t.Fatalf("竞价记录 = %+v", bar)
 			}
@@ -75,7 +83,7 @@ func TestZZQAuctionAmount(t *testing.T) {
 	}
 }
 
-// startAuctionClient 只应答 241 拆分需要的报文：三根分钟线与一条 09:25 竞价分笔。
+// startAuctionClient 只应答 241 拆分需要的报文：两根分钟线、对应日线与一条 09:25 竞价分笔。
 func startAuctionClient(t *testing.T, quantity, amount float32) *tdx.StConn {
 	t.Helper()
 	server, clientConn := net.Pipe()

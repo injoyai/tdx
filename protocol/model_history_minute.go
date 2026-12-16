@@ -2,9 +2,9 @@ package protocol
 
 import (
 	"errors"
+	"io"
 
 	"github.com/injoyai/conv"
-	"io"
 )
 
 type historyMinute struct{}
@@ -15,19 +15,24 @@ type MinuteCache struct {
 	Session TradingSession
 }
 
-func (historyMinute) Frame(date, code string) (*Frame, error) {
+func (m historyMinute) Frame(date, code string) (*Frame, error) {
 	exchange, number, err := DecodeCode(code)
 	if err != nil {
 		return nil, err
 	}
-	dataBs := Bytes(conv.Uint32(date))
-	dataBs = append(dataBs, exchange.Uint8())
-	dataBs = append(dataBs, []byte(number)...)
+	return m.FrameInstrument(date, Instrument{Exchange: exchange, Code: number}), nil
+}
+
+// FrameInstrument 使用已解析的标准证券和 YYYYMMDD 日期构造历史分时请求。
+func (historyMinute) FrameInstrument(date string, i Instrument) *Frame {
+	data := Bytes(conv.Uint32(date))
+	data = append(data, i.Exchange.Uint8())
+	data = append(data, i.Code...)
 	return &Frame{
 		Control: Control01,
 		Type:    TypeHistoryMinute,
-		Data:    dataBs,
-	}, nil
+		Data:    data,
+	}
 }
 
 func (historyMinute) Decode(bs []byte, cache ...MinuteCache) (*MinuteResp, error) {

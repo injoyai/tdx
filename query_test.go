@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/injoyai/tdx/v2/protocol"
+	"github.com/injoyai/tdx/v2/protocol/market"
 )
 
 func TestHistoryTradeRequiresDailyKline(t *testing.T) {
@@ -386,10 +387,37 @@ func TestStandardMinuteLunchAcrossPages(t *testing.T) {
 	}
 }
 
-func TestMinuteVolumeKeepsRemainder(t *testing.T) {
-	if !enableTestAuction(t) {
-		return
+func TestMinuteKlinesUseBusinessFields(t *testing.T) {
+	c := respondingTestClient(t, false, func(_, _ []byte) []byte {
+		return completionStandardBars([]uint32{20261009, 20261009}, []uint16{571, 573}, false)
+	})
+	r, err := c.GetKlineMinuteUntil("sh.600000", func(k Kline) bool { return k.Time == "2026-10-09 09:31" })
+	if err != nil || r.Count != 2 {
+		t.Fatal(r, err)
 	}
+	amount := 2200.0
+	r.List[0] = Kline{Time: "2026-10-09 09:32", Open: 11, High: 12, Low: 10, Close: 11, Volume: 200, Amount: &amount, Standard: r.List[0].Standard}
+	ks, err := r.Klines()
+	if err != nil || len(ks) != 2 {
+		t.Fatal(ks, err)
+	}
+	first := ks[0]
+	if first.Time.Format(protocol.TimeLayout) != "2026-10-09 09:32" || first.Open != 11 || first.High != 12 ||
+		first.Low != 10 || first.Close != 11 || first.Volume != 2 || first.Amount != 2200 || ks[:1].VWAP() != 11 || ks[1].Last != 11 {
+		t.Fatal(ks)
+	}
+	raw, err := r.StandardResponse()
+	if err != nil || raw.List[0].Time.Format(protocol.TimeLayout) != "2026-10-09 09:31" ||
+		raw.List[0].Close != 10 || raw.List[0].Amount != 1000 || raw.List[1].Last != 10 {
+		t.Fatal(raw, err)
+	}
+	r.List[0].Amount = nil
+	if got, err := r.Klines(); err == nil || got != nil {
+		t.Fatal("missing business amount accepted", got, err)
+	}
+}
+
+func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -406,11 +434,11 @@ func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 	if err != nil || len(normal.List) != 1 {
 		t.Fatal("normal minute", normal, err)
 	}
-	split, err := c.GetKlineMinuteUntil("sz.000001", func(Kline) bool { return false })
-	if err != nil || len(split.List) != 1 {
-		t.Fatal("241 minute", split, err)
+	minute, err := c.GetKlineMinuteUntil("sz.000001", func(Kline) bool { return false })
+	if err != nil || len(minute.List) != 1 {
+		t.Fatal("minute shortcut", minute, err)
 	}
-	for _, r := range []*KlineResp{normal, split} {
+	for _, r := range []*KlineResp{normal, minute} {
 		k := r.List[0]
 		if k.Time != "2026-10-09 09:32" || k.Volume != 150 || k.Amount == nil || *k.Amount != 1500 {
 			t.Fatalf("minute volume truncated: %s %d %v", k.Time, k.Volume, k.Amount)
@@ -418,10 +446,25 @@ func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 	}
 }
 
-func TestMinute241AuctionConservesVolume(t *testing.T) {
-	if !enableTestAuction(t) {
-		return
+func splitFirstMinute(t *testing.T, c CommonClient, r *KlineResp, err error) *KlineResp {
+	t.Helper()
+	if err != nil || r.Count != 1 || len(r.List) != 1 {
+		t.Fatal("expected one native minute", r, err)
 	}
+	first := r.List[0]
+	date, _, _ := strings.Cut(first.Time, " ")
+	trades, err := c.GetHistoryTradeDay(strings.ReplaceAll(date, "-", ""), r.Instrument.QueryCode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	auction, rest, err := SplitAuction(r.Instrument, first, trades.List)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &KlineResp{Instrument: r.Instrument, Category: r.Category, Count: 2, List: []Kline{auction, rest}}
+}
+
+func TestMinute241AuctionConservesVolume(t *testing.T) {
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -448,9 +491,7 @@ func TestMinute241AuctionConservesVolume(t *testing.T) {
 	if !slices.Equal(seen, []string{first}) {
 		t.Fatal("stop must see only the native minute", seen)
 	}
-	if err != nil || r.Count != 2 {
-		t.Fatal("auction split", r, err)
-	}
+	r = splitFirstMinute(t, c, r, err)
 	if r.List[0].Time != "2026-10-09 09:30" || r.List[0].Volume != 100 || r.List[0].Amount == nil || *r.List[0].Amount != 1000 {
 		t.Fatal("auction volume changed", r.List[0])
 	}
@@ -465,9 +506,6 @@ func TestMinute241AuctionConservesVolume(t *testing.T) {
 // TestMinute241WithoutAuction 固定无竞价成交时仍生成 09:30 记录，
 // 且拆分不修改 stop 回调已保存的首分钟记录。
 func TestMinute241WithoutAuction(t *testing.T) {
-	if !enableTestAuction(t) {
-		return
-	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -488,9 +526,7 @@ func TestMinute241WithoutAuction(t *testing.T) {
 		}
 		return false
 	})
-	if err != nil || r.Count != 2 {
-		t.Fatal("no auction split", r, err)
-	}
+	r = splitFirstMinute(t, c, r, err)
 	bar, rest := r.List[0], r.List[1]
 	if bar.Time != "2026-10-09 09:30" || bar.Volume != 0 || bar.Amount == nil || *bar.Amount != 0 {
 		t.Fatal("empty auction bar changed", bar)
@@ -511,9 +547,6 @@ func TestMinute241WithoutAuction(t *testing.T) {
 }
 
 func TestMinute241PreservesNativeBarWhenAuctionExceedsVolume(t *testing.T) {
-	if !enableTestAuction(t) {
-		return
-	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -534,9 +567,7 @@ func TestMinute241PreservesNativeBarWhenAuctionExceedsVolume(t *testing.T) {
 		}
 		return false
 	})
-	if err != nil || r.Count != 2 {
-		t.Fatal("auction exceeds split", r, err)
-	}
+	r = splitFirstMinute(t, c, r, err)
 	bar, rest := r.List[0], r.List[1]
 	if bar.Volume != 0 || bar.Amount == nil || *bar.Amount != 0 {
 		t.Fatal("竞价与首分钟不符时不能拆出额外量额", bar)
@@ -555,16 +586,11 @@ func splitTestAuction(t *testing.T, v Kline, trades []Trade) (Kline, Kline) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules, ok := i.Rules()
-	if !ok {
-		t.Fatal("missing auction rules")
+	auction, rest, err := SplitAuction(i, v, trades)
+	if err != nil {
+		t.Fatal(err)
 	}
-	rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction}
-	rule, err := rules.Auction(i.Exchange)
-	if err != nil || rule == nil {
-		t.Fatal(rule, err)
-	}
-	return splitAuction(rule, rules.Minute.VolumeScale, rule.Start(v.Time), v, trades)
+	return auction, rest
 }
 
 func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
@@ -577,32 +603,25 @@ func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
 	} {
 		rules := protocol.StockRules()
 		rules.Minute.VolumeScale, rules.Trade.VolumeScale = tc.minuteScale, tc.tradeScale
-		rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction}
 		price, amount := 10.0, 2000.0
 		first := Kline{
 			Time: "2026-11-20 09:31", Open: price, High: price, Low: price, Close: price,
 			Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 200 / tc.minuteScale},
 		}
-		day := MinuteDay{
-			Instrument: protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600000"},
-			Rules:      &rules,
-			Date:       "2026-11-20",
-			First:      &first,
-			Bars:       []protocol.MinuteBar{minuteBar(first)},
-			LoadTrades: func() (*TradeResp, error) {
-				return &TradeResp{Date: "20261120", List: []Trade{{
-					Date: "20261120", Time: "09:25:00", Price: &price, Volume: tc.auction,
-					Standard: &protocol.Trade{Volume: int(tc.auction / tc.tradeScale)},
-				}}}, nil
-			},
-		}
-		if err := day.Run(nil); err != nil {
+		i := protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600000"}
+		rule, err := market.NewAuctionRule(i.Exchange, rules)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if day.auction == nil || day.auction.Volume != tc.auction || day.First.Volume != 200-tc.auction {
-			t.Fatal("unexpected auction split", day.auction, day.First)
+		trades := []Trade{{
+			Date: "20261120", Time: "09:25:00", Price: &price, Volume: tc.auction,
+			Standard: &protocol.Trade{Volume: int(tc.auction / tc.tradeScale)},
+		}}
+		auction, rest := splitAuction(rule, rules.Minute.VolumeScale, rule.Start(first.Time), first, trades)
+		if auction.Volume != tc.auction || rest.Volume != 200-tc.auction {
+			t.Fatal("unexpected auction split", auction, rest)
 		}
-		resp := KlineResp{Instrument: day.Instrument, List: []Kline{*day.auction, *day.First}}
+		resp := KlineResp{Instrument: i, List: []Kline{auction, rest}}
 		raw, err := resp.StandardResponse()
 		if err != nil {
 			t.Fatal(err)
@@ -617,13 +636,6 @@ func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
 func TestMinute241CorrectedVolumeExceedsRaw(t *testing.T) {
 	rules := protocol.StockRules()
 	rules.Minute.VolumeScale, rules.Trade.VolumeScale = 10, 100
-	rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
-		protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
-			day.Bars[0].Volume, *day.Bars[0].Amount = 100, 1000
-			return nil
-		}),
-		protocol.SplitAuction,
-	}
 	price, amount := 10.0, 500.0
 	raw := protocol.Kline{Last: 9, Open: price, High: price, Low: price, Close: price, Volume: 5, Amount: amount,
 		Time: time.Date(2026, 11, 20, 9, 31, 0, 0, protocol.Location())}
@@ -632,30 +644,27 @@ func TestMinute241CorrectedVolumeExceedsRaw(t *testing.T) {
 		Standard: &raw,
 	}
 	saved := raw
-	day := MinuteDay{
-		Instrument: protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600000"}, Rules: &rules,
-		Date: "2026-11-20", First: &first, Bars: []protocol.MinuteBar{minuteBar(first)},
-		LoadTrades: func() (*TradeResp, error) {
-			return &TradeResp{Date: "20261120", List: []Trade{{
-				Date: "20261120", Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 1},
-			}}}, nil
-		},
-	}
-	if err := day.Run(nil); err != nil {
+	i := protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600000"}
+	rule, err := market.NewAuctionRule(i.Exchange, rules)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if day.auction == nil || day.auction.Volume != 0 || *day.auction.Amount != 0 || day.auction.Standard.Volume != 0 ||
-		day.First.Volume != 100 || *day.First.Amount != 1000 || *day.First.Standard != saved || raw != saved || amount != 500 {
-		t.Fatalf("原始量不足时应保留修正后的业务量价与原始协议记录: %+v %+v", day.auction, day.First)
+	corrected := 1000.0
+	first.Volume, first.Amount = 100, &corrected
+	trades := []Trade{{Date: "20261120", Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 1}}}
+	auction, rest := splitAuction(rule, rules.Minute.VolumeScale, rule.Start(first.Time), first, trades)
+	if auction.Volume != 0 || *auction.Amount != 0 || auction.Standard.Volume != 0 ||
+		rest.Volume != 100 || *rest.Amount != 1000 || *rest.Standard != saved || raw != saved || amount != 500 {
+		t.Fatalf("原始量不足时应保留修正后的业务量价与原始协议记录: %+v %+v", auction, rest)
 	}
-	r := KlineResp{Instrument: day.Instrument, Category: protocol.TypeKlineMinute, List: []Kline{*day.auction, *day.First}}
+	r := KlineResp{Instrument: i, Category: protocol.TypeKlineMinute, List: []Kline{auction, rest}}
 	ks, err := r.Klines()
 	if err != nil || ks[1].Last != 9 || ks.Merge(2)[0].Open != 10 {
 		t.Fatalf("空竞价不应覆盖前收或开盘价: %v %v", ks, err)
 	}
 	r.List[0].Open, r.List[0].High, r.List[0].Low, r.List[0].Close = 8, 8, 8, 8
 	ks, err = r.Klines()
-	if err != nil || ks[1].Last != 8 || ks.Merge(2)[0].Open != 8 || day.auction.Standard.Close != 0 {
+	if err != nil || ks[1].Last != 8 || ks.Merge(2)[0].Open != 8 || auction.Standard.Close != 0 {
 		t.Fatalf("业务价格修正应参与合并，原始占位保持不变: %v %v", ks, err)
 	}
 }
@@ -776,9 +785,6 @@ func TestMinute241RoundsExactAmountAtFloat32Midpoint(t *testing.T) {
 
 func checkMinute241Midpoint(t *testing.T, wireAmount float32, auctionShares, continuousShares int64, open, auctionAmount float64) {
 	t.Helper()
-	if !enableTestAuction(t) {
-		return
-	}
 	client := respondingTestClient(t, false, func(header, body []byte) []byte {
 		if binary.LittleEndian.Uint16(header[10:]) != protocol.TypeKline {
 			return []byte{2, 0, 0, 0, 0, 0, 0x35, 2, 0xad, 0x0f, 0xa1, 6, 0, 0, 0x3a, 2, 17, 0x86, 0xfa, 1, 0, 0}
@@ -794,9 +800,7 @@ func checkMinute241Midpoint(t *testing.T, wireAmount float32, auctionShares, con
 		return append(prices, native[len(native)-8:]...)
 	})
 	resp, err := client.GetKlineMinuteUntil("sz.000001", func(Kline) bool { return false })
-	if err != nil || resp.Count != 2 {
-		t.Fatal(resp, err)
-	}
+	resp = splitFirstMinute(t, client, resp, err)
 	auction, rest := resp.List[0], resp.List[1]
 	t.Logf("%s: %d 股 / %.6f 元；%s: 开盘 %.2f，%d 股 / %.6f 元", auction.Time, auction.Volume, *auction.Amount, rest.Time, rest.Open, rest.Volume, *rest.Amount)
 	if auction.Volume != auctionShares || rest.Volume != continuousShares || rest.Open != open ||
@@ -2007,9 +2011,6 @@ func TestHistoryTradeDayPageFailure(t *testing.T) {
 }
 
 func TestUnifiedAuctionMinute(t *testing.T) {
-	if !enableTestAuction(t) {
-		return
-	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -2023,7 +2024,8 @@ func TestUnifiedAuctionMinute(t *testing.T) {
 		return []byte{1, 0, 0, 0, 0, 0, 0x35, 2, 0xa8, 0x0f, 1, 0, 0} // 历史9:25成交1手、10元。
 	})
 	r, err := c.GetKlineMinuteUntil("sz.000001", func(Kline) bool { return false })
-	if err != nil || r.Count != 2 || r.List[0].Time != "2026-10-09 09:30" || r.List[0].Volume != 100 || r.List[1].Volume != 0 || r.List[1].Standard.Last != 10 {
+	r = splitFirstMinute(t, c, r, err)
+	if r.List[0].Time != "2026-10-09 09:30" || r.List[0].Volume != 100 || r.List[1].Volume != 0 || r.List[1].Standard.Last != 10 {
 		t.Fatal("auction split changed", r, err)
 	}
 	if r.List[0].Standard.Amount != 1000 || *r.List[0].Amount != 1000 {

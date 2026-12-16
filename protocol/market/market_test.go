@@ -126,26 +126,63 @@ func TestManualProductRules(t *testing.T) {
 	}
 }
 
+type auctionMarket struct {
+	allCodes
+	domestic
+	rules InstrumentRules
+}
+
+func (auctionMarket) Info() MarketSpec {
+	return MarketSpec{Prefix: "dayonly", Route: RouteInfo{
+		ID: "dayonly", Exchange: 223, Protocol: ProtocolStandard, Session: DomesticSession,
+	}}
+}
+
+func (m auctionMarket) Rules(Instrument) (InstrumentRules, error) { return m.rules, nil }
+
+func TestAuctionRegistrationChecksMinuteSupport(t *testing.T) {
+	const id ID = "dayonly"
+	if _, ok := id.Exchange(); !ok {
+		m := auctionMarket{rules: StockRules()}
+		m.rules.KlinePeriods = 1 << TypeKlineDay
+		if err := Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	i, err := ParseInstrument("dayonly/stock.123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 复用六位代码语法和股票规则的应用市场不能参与内置简写。
+	if id.Use(CompactCode) == nil || ID("dayonly/stock").Use(BareStock) == nil {
+		t.Fatal("应用市场意外启用了代码简写")
+	}
+	if _, err := ParseInstrument("dayonly123456"); err == nil {
+		t.Fatal("应用市场接受了直拼代码")
+	}
+	if stock, err := ParseInstrument("600000"); err != nil || stock.Exchange != ExchangeSH {
+		t.Fatal("应用市场改变了裸码归属", stock, err)
+	}
+	if rules, ok := i.Rules(); !ok || rules.SupportsAuction(DomesticSession) {
+		t.Fatal("inconsistent registered auction capability", rules)
+	}
+}
+
 func TestAuctionNeedsEligibleMinuteRules(t *testing.T) {
 	stock := StockRules()
-	if !stock.SupportsAuction(DomesticSession) || stock.MinuteMiddlewares.Has(SplitAuction) {
-		t.Fatal("auction eligibility must be independent of enabled middleware")
-	}
 	dayOnly := stock
 	dayOnly.KlinePeriods = 1 << TypeKlineDay
 	disabled := stock
 	disabled.AuctionMinute = false
 	for _, r := range []InstrumentRules{dayOnly, disabled, BondRules()} {
-		r.MinuteMiddlewares = MinuteMiddlewares{SplitAuction}
-		if r.SupportsAuction(DomesticSession) || r.validateMinutes(DomesticSession) == nil {
+		if r.SupportsAuction(DomesticSession) {
 			t.Fatalf("ineligible %s accepted auction", r.Security)
 		}
-		if a, err := r.Auction(ExchangeSH); err == nil || a != nil {
+		if a, err := NewAuctionRule(ExchangeSH, r); err == nil || a != nil {
 			t.Fatalf("ineligible %s split auction: %+v, %v", r.Security, a, err)
 		}
 	}
-	stock.MinuteMiddlewares = MinuteMiddlewares{SplitAuction}
-	if a, err := stock.Auction(ExchangeSH); err != nil || a == nil {
+	if a, err := NewAuctionRule(ExchangeSH, stock); err != nil || a == nil {
 		t.Fatal(a, err)
 	}
 }

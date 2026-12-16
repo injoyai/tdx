@@ -454,11 +454,6 @@ func (exHq) FrameTrade(market uint8, code string, start, count uint16) *Frame {
 	return exFrame(TypeExTrade, Control01, data)
 }
 
-// DecodeTrade 解析当日分笔(头部 16 字节)。
-func (exHq) DecodeTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
-	return decodeExTrade(bs, c)
-}
-
 // FrameHistTrade 历史分笔请求。
 func (exHq) FrameHistTrade(market uint8, code string, date uint32, start, count uint16) *Frame {
 	data := make([]byte, 20)
@@ -470,12 +465,8 @@ func (exHq) FrameHistTrade(market uint8, code string, date uint32, start, count 
 	return exFrame(TypeExHistTrade, Control01, data)
 }
 
-// DecodeHistTrade 解析历史分笔(头部 16 字节,与当日同构)。
-func (exHq) DecodeHistTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
-	return decodeExTrade(bs, c)
-}
-
-func decodeExTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
+// DecodeTrade 解析当日和历史分笔，两种响应共用 16 字节头部和相同的记录格式。
+func (exHq) DecodeTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
 	if len(bs) < 16 {
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -509,6 +500,11 @@ func decodeExTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
 		})
 	}
 	return out, nil
+}
+
+// DecodeHistTrade 按当日分笔的报文格式解析历史分笔。
+func (m exHq) DecodeHistTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
+	return m.DecodeTrade(bs, c)
 }
 
 // ---- 历史K线区间 ----

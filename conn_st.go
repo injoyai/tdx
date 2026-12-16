@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/injoyai/ios/v2"
@@ -214,18 +215,17 @@ func (c *StConn) GetCount(ex protocol.Exchange) (int, error) {
 }
 
 func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.InstrumentRules) (*MinuteResp, error) {
-	var err error
-	rule := info.TimeShare
-	out := &MinuteResp{Instrument: i, Date: date}
-	var r *protocol.MinuteResp
-	if date == "" {
-		r, err = c.getStandardMinute(i)
-	} else {
-		r, err = c.getStandardHistoryMinute(date, i)
+	requestDate := date
+	if requestDate == "" {
+		// 实时分时报文尚无法正确解析，改查当天的历史分时，返回的 Date 仍留空。
+		requestDate = time.Now().In(protocol.Location()).Format("20060102")
 	}
+	r, err := c.getStandardHistoryMinute(requestDate, i)
 	if err != nil {
 		return nil, err
 	}
+	rule := info.TimeShare
+	out := &MinuteResp{Instrument: i, Date: date}
 	for j := range r.List {
 		k := &r.List[j]
 		volume, amount, err := tickVolumeAmount(int64(k.Number), rule)
@@ -413,31 +413,34 @@ func (c *StConn) getStandardCodeAll(exchange protocol.Exchange) (*protocol.CodeR
 	}
 }
 
-// GetStockCodeAll 获取所有股票代码,带前缀例sz.000001
+// GetStockCodeAll 按股票品类筛选沪深北名录，返回带市场前缀的代码。
 func (c *StConn) GetStockCodeAll() ([]string, error) {
-	return c.codeList(protocol.IsStock, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
+	return c.codeList([]protocol.SecurityKind{protocol.SecurityStock}, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
 }
 
 // GetETFCodeAll 按基金品类筛选沪深名录，返回带市场前缀的代码。
 func (c *StConn) GetETFCodeAll() ([]string, error) {
-	return c.codeList(protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
+	return c.codeList([]protocol.SecurityKind{protocol.SecurityFund}, protocol.ExchangeSH, protocol.ExchangeSZ)
 }
 
-// GetIndexCodeAll 从沪深北代码列表筛选指数，返回带市场前缀的代码。
+// GetIndexCodeAll 从沪深北名录筛选指数和板块指数，返回带市场前缀的代码。
 func (c *StConn) GetIndexCodeAll() ([]string, error) {
-	return c.codeList(protocol.IsIndex, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
+	return c.codeList([]protocol.SecurityKind{protocol.SecurityIndex, protocol.SecurityBlock}, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
 }
 
-func (c *StConn) codeList(match func(string) bool, exchanges ...protocol.Exchange) ([]string, error) {
+func (c *StConn) codeList(kinds []protocol.SecurityKind, exchanges ...protocol.Exchange) ([]string, error) {
 	var ls []string
 	for _, ex := range exchanges {
 		resp, err := c.getStandardCodeAll(ex)
 		if err != nil {
 			return nil, err
 		}
+		route, _ := ex.Route()
 		for _, v := range resp.List {
-			if code := (protocol.Instrument{Exchange: ex, Code: v.Code}).String(); match(code) {
-				ls = append(ls, code)
+			// 名录只保证代码字段的字节数，仍需按所属市场校验代码主体。
+			i, err := route.ID.ParseInstrument(v.Code)
+			if err == nil && slices.Contains(kinds, i.Kind()) {
+				ls = append(ls, i.String())
 			}
 		}
 	}
@@ -495,12 +498,11 @@ func (c *StConn) GetCallAuction(code string) (*protocol.CallAuctionResp, error) 
 	if err != nil {
 		return nil, err
 	}
-	code = i.QueryCode()
-	f, err := protocol.MCallAuction.Frame(code)
-	if err != nil {
-		return nil, err
-	}
-	result, err := c.SendFrame(f)
+	return c.callAuction(i)
+}
+
+func (c *StConn) callAuction(i protocol.Instrument) (*protocol.CallAuctionResp, error) {
+	result, err := c.SendFrame(protocol.MCallAuction.FrameInstrument(i))
 	if err != nil {
 		return nil, err
 	}
@@ -512,12 +514,11 @@ func (c *StConn) GetGbbq(code string) (*protocol.GbbqResp, error) {
 	if err != nil {
 		return nil, err
 	}
-	code = i.QueryCode()
-	f, err := protocol.MGbbq.Frame(code)
-	if err != nil {
-		return nil, err
-	}
-	result, err := c.SendFrame(f, i)
+	return c.gbbq(i)
+}
+
+func (c *StConn) gbbq(i protocol.Instrument) (*protocol.GbbqResp, error) {
+	result, err := c.SendFrame(protocol.MGbbq.FrameInstrument(i), i)
 	if err != nil {
 		return nil, err
 	}
@@ -530,6 +531,10 @@ func (c *StConn) GetCompanyCategory(code string) ([]protocol.CompanyCategory, er
 	if err != nil {
 		return nil, err
 	}
+	return c.companyCategory(i)
+}
+
+func (c *StConn) companyCategory(i protocol.Instrument) ([]protocol.CompanyCategory, error) {
 	r, err := c.SendFrame(protocol.MCompanyCat.Frame(i.Exchange.Uint8(), i.Code))
 	if err != nil {
 		return nil, err
@@ -543,6 +548,10 @@ func (c *StConn) GetCompanyContent(code, filename string, start, length uint32) 
 	if err != nil {
 		return "", err
 	}
+	return c.companyContent(i, filename, start, length)
+}
+
+func (c *StConn) companyContent(i protocol.Instrument, filename string, start, length uint32) (string, error) {
 	r, err := c.SendFrame(protocol.MCompanyContent.Frame(i.Exchange.Uint8(), i.Code, filename, start, length))
 	if err != nil {
 		return "", err
@@ -556,6 +565,10 @@ func (c *StConn) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	return c.financeInfo(i)
+}
+
+func (c *StConn) financeInfo(i protocol.Instrument) (*protocol.FinanceInfo, error) {
 	f := protocol.MFinance.Frame(i.Exchange.Uint8(), i.Code)
 	result, err := c.SendFrame(f)
 	if err != nil {
@@ -779,18 +792,9 @@ func (c *StConn) GetTdxHy() ([]*protocol.TdxHy, error) {
 	return protocol.ParseTdxHy(buf), nil
 }
 
-// getStandardMinute 获取标准分时数据,todo 解析好像不对,先用历史数据
-func (c *StConn) getStandardMinute(i protocol.Instrument) (*protocol.MinuteResp, error) {
-	// 实时分时解析存疑，移植后暂统一走历史分时（去除原 unreachable 实现以过 vet）。
-	return c.getStandardHistoryMinute(time.Now().In(protocol.Location()).Format("20060102"), i)
-}
-
 // getStandardHistoryMinute 获取标准历史分时数据
 func (c *StConn) getStandardHistoryMinute(date string, i protocol.Instrument) (*protocol.MinuteResp, error) {
-	f, err := protocol.MHistoryMinute.Frame(date, i.QueryCode())
-	if err != nil {
-		return nil, err
-	}
+	f := protocol.MHistoryMinute.FrameInstrument(date, i)
 	route, _ := i.Exchange.Route()
 	cache := protocol.MinuteCache{Session: route.Session}
 	result, err := c.SendFrame(f, cache)
@@ -919,10 +923,7 @@ func DialHostsRange(hosts []string, op ...client.Option) (cli *StConn, err error
 
 // DialWith 与服务器建立连接
 func DialWith(dial ios.DialFunc, op ...client.Option) (*StConn, error) {
-	return dialSt(context.Background(), dial, op...)
-}
-
-func dialSt(ctx context.Context, dial ios.DialFunc, op ...client.Option) (*StConn, error) {
+	ctx := context.Background()
 	return dialStContexts(ctx, ctx, dial, op...)
 }
 

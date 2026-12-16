@@ -211,9 +211,9 @@ func TestDialContextCancelsHandshake(t *testing.T) {
 			go func() {
 				var err error
 				if ex {
-					_, err = dialEx(ctx, dial, WithRedial(false), WithDebug(false))
+					_, err = dialExContexts(ctx, ctx, dial, WithRedial(false), WithDebug(false))
 				} else {
-					_, err = dialSt(ctx, dial, WithRedial(false), WithDebug(false))
+					_, err = dialStContexts(ctx, ctx, dial, WithRedial(false), WithDebug(false))
 				}
 				finished <- err
 			}()

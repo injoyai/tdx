@@ -13,20 +13,14 @@ type AuctionRule struct {
 	open, first string
 }
 
-// Auction 返回品种的竞价拆分规则。未启用拆分时保留原生分钟。
-func (i Instrument) Auction() (*AuctionRule, error) {
-	rules, ok := i.Rules()
-	if !ok {
-		return nil, fmt.Errorf("市场 %d 缺少品种规则", i.Exchange)
-	}
-	return rules.Auction(i.Exchange)
+// SupportsAuction 只判断品种和交易时段是否支持竞价拆分。
+func (m InstrumentRules) SupportsAuction(session TradingSession) bool {
+	return m.AuctionMinute && m.Protocol == ProtocolStandard && session.AuctionMinute() &&
+		m.Kline(TypeKlineMinute, KlinePage).Supported
 }
 
-// Auction 使用本次查询已读取的品种规则判断是否拆分竞价。
-func (rules InstrumentRules) Auction(exchange Exchange) (*AuctionRule, error) {
-	if !rules.MinuteMiddlewares.Has(SplitAuction) {
-		return nil, nil
-	}
+// NewAuctionRule 根据品种能力和交易时段构造规则，供显式拆分使用。
+func NewAuctionRule(exchange Exchange, rules InstrumentRules) (*AuctionRule, error) {
 	route, _ := exchange.Route()
 	if !rules.SupportsAuction(route.Session) {
 		return nil, fmt.Errorf("市场 %d 的分钟线或交易时段不支持竞价拆分", exchange)
@@ -54,6 +48,7 @@ type AuctionBar struct {
 	Open, High, Low, Close float64
 	Volume                 int64
 	Amount                 *float64
+	Order                  int // 成交单数，来源未提供时为 0
 }
 
 // AuctionTrade 为拆分首分钟所需的统一分笔字段。
@@ -62,6 +57,7 @@ type AuctionTrade struct {
 	Price  *float64
 	Volume int64
 	Amount *float64
+	Order  int // 成交单数，来源未提供时为 0
 }
 
 var auctionStartTime = fmt.Sprintf("%02d:%02d:00", domesticAuctionStart/60, domesticAuctionStart%60)
@@ -96,7 +92,7 @@ func (a *AuctionRule) Split(v AuctionBar, trades iter.Seq[AuctionTrade]) (Auctio
 			if trade.Time >= open || !equal(v.Open, price) {
 				return empty, v
 			}
-			auction = AuctionBar{Open: price, High: price, Low: price, Close: price, Volume: trade.Volume}
+			auction = AuctionBar{Open: price, High: price, Low: price, Close: price, Volume: trade.Volume, Order: trade.Order}
 			auctionTotal = turnover
 			flat = equal(v.High, price) && equal(v.Low, price) && equal(v.Close, price)
 			continue
@@ -151,6 +147,7 @@ func (a *AuctionRule) Split(v AuctionBar, trades iter.Seq[AuctionTrade]) (Auctio
 		continuous.Amount = &rest
 	}
 	auction.Amount = &amount
+	continuous.Order = max(0, v.Order-auction.Order)
 	return auction, continuous
 }
 

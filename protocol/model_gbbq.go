@@ -37,20 +37,21 @@ XDXR_CATEGORY_MAPPING = {
 
 type gbbq struct{}
 
-func (gbbq) Frame(code string) (*Frame, error) {
+func (m gbbq) Frame(code string) (*Frame, error) {
 	exchange, number, err := DecodeCode(code)
 	if err != nil {
 		return nil, err
 	}
+	return m.FrameInstrument(Instrument{Exchange: exchange, Code: number}), nil
+}
 
-	data := []byte{0x01, 0x00}
-	data = append(data, exchange.Uint8())
-	data = append(data, number...)
+// FrameInstrument 使用已解析的标准证券构造股本变迁请求。
+func (gbbq) FrameInstrument(i Instrument) *Frame {
 	return &Frame{
 		Control: Control01,
 		Type:    TypeGbbq,
-		Data:    data,
-	}, nil
+		Data:    append([]byte{0x01, 0x00, i.Exchange.Uint8()}, i.Code...),
+	}
 }
 
 func (gbbq) Decode(bs []byte) (*GbbqResp, error) {

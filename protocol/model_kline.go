@@ -141,20 +141,16 @@ Start: a401
 Count: a401
 Append: 00000000000000000000
 */
-func (kline) Frame(category uint8, code string, start, count uint16) (*Frame, error) {
+func (m kline) Frame(category uint8, code string, start, count uint16) (*Frame, error) {
 	exchange, body, err := DecodeCode(code)
 	if err != nil {
 		return nil, err
 	}
-	return klineFrame(category, exchange, body, start, count)
+	return m.FrameCode(category, exchange, body, start, count)
 }
 
 // FrameCode 使用已解析的协议市场编号和代码主体构造请求帧，不再解析代码字符串。
 func (kline) FrameCode(category uint8, exchange Exchange, code string, start, count uint16) (*Frame, error) {
-	return klineFrame(category, exchange, code, start, count)
-}
-
-func klineFrame(category uint8, exchange Exchange, code string, start, count uint16) (*Frame, error) {
 	if count > 800 {
 		return nil, errors.New("单次数量不能超过800")
 	}

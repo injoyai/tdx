@@ -49,7 +49,7 @@ SDK 查询中的市场键不区分大小写，规范查询输出使用小写市�
 ## 行情查询边界
 
 - 普通和区间扩展 K 线在无成交额时统一返回 `Amount=nil` 和 `Extended.Amount=0`。判断成交额是否可用请检查 `Amount`，读取持仓使用 `Extended.Position`。
-- 开启竞价拆分时，09:25 之前的分笔不再影响竞价和首分钟的 `Standard.Order`。
+- 拆分集合竞价时，09:25 之前的分笔不再影响竞价和首分钟的 `Standard.Order`。市场层的 `market.AuctionTrade`和 `market.AuctionBar` 新增 `Order` 字段，表示成交单数，缺失时为 0。按位置初始化这些结构体的代码需改用字段名。
 - 自定义市场的分时和分笔启用价格时，`PriceDivisor` 必须为有限正数。无可用价格时声明 `Fields.Price=false`，价格换算溢出时查询返回错误。
 - 沪深北历史分时超过 240 条时报错。扩展分时允许跨午夜，首条分钟编号必须小于 1440，后续编号必须小于首条编号加 1440。独立的 09:30 集合竞价分钟不计入历史分时。
 - 扩展分笔按具体品种的 `Trade.Nature` 解码。`protocol.ExTradeCache` 新增可选的 `Nature`，按位置初始化的调用方请改用具名字段，如 `protocol.ExTradeCache{Market: 31}`。只传市场号时按市场默认编码解析。
@@ -64,7 +64,7 @@ SDK 查询中的市场键不区分大小写，规范查询输出使用小写市�
 - `ApplyQFQ` 和 `ApplyHFQ` 按上一交易日的因子转换非零昨收，零值继续表示缺失。因子集不含更早交易日时仍按首日因子转换。计算区间起点的除权日收益时，请在生成因子时包含前一交易日，复权后再裁剪输出。
 - 北交所代码报表为空、仅有注释或存在损坏行时，`GetCodeAll(protocol.ExchangeBJ)` 返回错误。
 - 已移除 `protocol.FixKlineTime` 和 `TradingSession.LunchTimeFix()`。直接构造 `protocol.KlineCache` 时请移除 `Session` 字段。沪深北日内 K 线使用 `All`、`Until` 或标准区间查询即可自动校正午休时间，删除合页后手动修正的调用。单页和 `stop` 仍使用报文时间。
-- 自定义分钟处理后，指标和本地文件请用 `KlineResp.Klines()`。它使用处理后的一分钟时间、四价和量额，金额缺失时返回错误。读取原始记录请用 `StandardResponse()`。
+- 自定义分钟处理后，先将业务字段写回 `List` 并同步 `Count`，再为指标和本地文件调用 `KlineResp.Klines()`。它使用处理后的一分钟时间、四价和量额，金额缺失时返回错误。读取原始记录请用 `StandardResponse()`。
 - 自行合页时，先按报文时间排序去重，通过 `instrument.Rules()` 取得规则。若 `fix := rules.KlineTimeFix(category)` 非 nil，将相邻三根标准协议时间传给 `fix(prev, current, next)`，用返回值更新中间一根时间。已有 11:30 或上下文不足时保留 13:00。
 - 将 `bars := ks.Merge241(n)` 改为 `bars, err := ks.Merge241(n)`，检查错误后再使用结果。周期为正时，空记录、同一天内重复的分钟、标准 241 个时刻以外的分钟都会返回错误和空结果（`nil`）。例如原生 K 线的 13:00 无法直接归入 11:30 或 13:01，请先核实来源。
 
@@ -157,7 +157,7 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 扩展历史分笔的 `Trade.Date` 保留请求日期，`Trade.Time` 按市场声明换算为当地时分秒。实时分笔缺少日期，保留源时分。分钟编号应在 0–1439，越界时整次查询返回错误。分笔秒数按 `Trade.Nature` 解码，除 `TradeFutures` 外均补 `00`。读取原始成交标记请用 `Extended.Nature`。
 
-美股分钟中间件的 `day.Trades()` 现在与 `day.Bars` 一样使用纽约当地时间。查询时按纽约日期选择实时或历史分笔。若自定义中间件曾自行换算实时分笔，请移除该换算。
+处理美股实时分笔时，由调用方确认纽约交易日。已知交易日后，可用 `rules.TradeTime(day, hour, minute, second)` 换算源时分秒。历史分笔已经换算为当地时间。
 
 ## 成交量统一为最小单位
 
@@ -175,15 +175,11 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 | 旧调用 | 新调用 |
 | --- | --- |
-| `id.UseMinute(steps...)` | `id.Use(steps...)`，展开的切片改用 `[]protocol.MarketMiddleware` |
-| `id.SetMinuteMiddlewares(steps...)` | 在启动时选好需要的步骤，使用 `id.Use(steps...)` 注册一次 |
-| `id.SetMinuteMiddlewares()`、`id.ResetMinuteMiddlewares()` | 删除清空、重置调用。只给需要的市场或品种注册步骤，缩小范围时修改配置后重启 |
+| `id.UseMinute`、`id.SetMinuteMiddlewares`、`id.ResetMinuteMiddlewares` | 移除分钟注册和重置调用，按需[拆分竞价](unified-client.md#竞价拆分)或[合成分钟](unified-client.md#标准分笔时间与分钟合成) |
 | `protocol.LoadInstrumentMarkets(dir)` | `protocol.MarketHK.Use(protocol.FileStore(dir))` |
 | `protocol.ImportInstruments(items)` | `protocol.MarketHK.Use(protocol.WithInstruments(items))` |
 
-[市场中间件](unified-client.md#市场中间件)的每次调用都要检查错误。分钟步骤只能追加，`Use()` 不会清空配置。原先先给整个市场注册、再对某些品种清空的用法，改成仅给目标品种注册。例如只给沪市股票补线时，使用 `protocol.MarketID("sh/stock").Use(protocol.TradeFallback)`。不支持的内置步骤会使整批注册失败。
-
-存储和名录分开注册，先加载存储，再按需导入。SDK 不再遍历所有注册市场调用 `Import`，自定义市场的导入逻辑由应用自行调用。
+[`MarketID.Use`](unified-client.md#市场中间件) 改为单参数 `Use(step protocol.MarketMiddleware) error`。原有单参数调用不变。删除空调用 `id.Use()`，如需检查市场键是否存在，使用 `id.Exchange()` 的第二个返回值。多个参数或切片展开调用改为逐个注册并分别检查错误。先加载存储，再按需导入名录。SDK 不再遍历所有注册市场调用 `Import`，自定义市场的导入逻辑由应用自行调用。
 
 SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `DecodeCode` 在缺少协议编号时返回需要品种快照的错误。在线确认和名录导入的归属由港股股票和基金共享，`protocol.ResolveInstrument(code, nil)` 可直接复用。没有归属时，离线调用可传入品种快照或使用 `hk/stock.00700`、`hk/fund.02800`。默认仅使用内存。
 
@@ -194,9 +190,7 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 
 扩展一分钟的 `rules.Kline(category, protocol.KlineRange).Category` 现在返回区间报文实际使用的 7。扩展一分钟分页的报文编号仍为 8，两种查询都返回业务周期 7。自定义扩展市场用 `RangePeriods = 1 << protocol.TypeKlineMinute` 声明区间能力，原有的一分钟别名 8 也可识别，零值仍表示禁用。
 
-将旧的 `InstrumentRules.SplitAuction` 和 `TradeFallback` 布尔字段改为有序列表 `rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction, protocol.TradeFallback}`。用 `rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 判断是否启用。自定义函数通过 [`protocol.MinuteFunc`](unified-client.md#分钟中间件) 接入。`InstrumentRules` 含切片，不能用 `==` 比较或作为 map 键。中间件不参与 JSON 序列化。
-
-注册和执行内置分钟步骤统一检查 `rules.SupportsAuction(route.Session)`。两项都需要标准协议、`protocol.DomesticSession`、一分钟分页支持和 `AuctionMinute=true`。`StockRules()` 和 `FundRules()` 已声明该能力。直接在 `Rules` 中声明不支持的步骤会导致注册失败。通过 `Use` 按路由启用时，仅对支持该能力的品类生效。
+分钟中间件已移除。自定义市场删除 `InstrumentRules.MinuteMiddlewares` 和 `MinuteRevision` 的使用，调用方移除 `MarketID.MinuteIdentity()`。原先通过 `instrument.Auction()` 或 `rules.Auction(exchange)` 读取启用状态的代码，改用 `rules.SupportsAuction(route.Session)` 判断能力，由调用方决定是否拆分。
 
 沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。A 股、B 股、指数、基金、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取。期货市场键使用各自交易所简称。
 
@@ -265,6 +259,8 @@ return pool.DoContext(ctx, func(c tdx.StClient) error {
 财务和 F10 的 Go 调用将原 `(exchange, code)` 合并为证券代码字符串，例如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。实现 `Client` 的调用方也需同步更新这三个方法的签名。
 
 已移除 `GetGbbqAll()` 和公开常量 `tdx.DefaultRetry`。原先按股票代码读取 `all[code]` 的调用方，改为逐只调用 `resp, err := c.GetGbbq(code)`，成功后读取 `resp.List`。需要沪深北全部股票时先调用 `c.GetStockCodeAll()`。旧方法对每只股票最多尝试三次，任一只最终失败就丢弃整批结果。现在由调用方决定重试次数和失败处理方式，可逐只保存成功结果。
+
+已有的 `Frame` 调用无需修改。持有已校验的标准证券时，可直接使用 `protocol.MCallAuction.FrameInstrument(i)`、`protocol.MGbbq.FrameInstrument(i)` 或 `protocol.MHistoryMinute.FrameInstrument(date, i)`，均返回 `*protocol.Frame`。
 
 ## 跨市场统一查询
 
@@ -348,9 +344,11 @@ _ = vwap
 
 `GetKlineRange(code,startDate,endDate)` 固定查询一分钟线，日期使用 YYYYMMDD，包含两端日期。扩展保留原区间协议的固定请求周期 7（与普通扩展一分钟查询的周期映射不同），持仓和结算价分别在 `Extended.Position` 和 `Extended.Price`，金额未确认时保持未知，成交量转换为股/张，无法确认单位时报错；标准通过分页筛选日期区间，超出可读取分页范围时报错。未接入的协议市场仍须使用 `SendFrame`。
 
-`GetKlineMinuteUntil(code, stop)` 默认返回原生分钟，所有内置市场的分钟中间件初始为空。需要拆竞价时先调用 `protocol.MarketSH.Use(protocol.SplitAuction)` 并检查错误，深圳、北京分别注册。参见[运行时配置](unified-client.md#分钟中间件)。如需始终跳过分钟中间件，使用 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。单页、全量和区间查询行为不变。
+`GetKlineMinuteUntil(code, stop)` 与 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)` 行为一致。命中 09:31 时保留原生首分钟，不加载分笔或插入 09:30。单页、全量和区间查询行为不变。
 
-`Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北 A 股和沪深基金遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
+- 移除 `GetKlineMinute241Until` 和 `Use(protocol.SplitAuction)` 的调用。获取原生首分钟和同一证券当日分笔后，调用 [`tdx.SplitAuction`](unified-client.md#竞价拆分)。
+- 移除 `protocol.TradeFallback`。用 `resp.StandardDayTrades(date)` 核对交易日，再用 [`trades.CheckedMinutes(date, dailyVolume, rules)`](unified-client.md#标准分笔时间与分钟合成) 按日线业务量校验并合成。合成结果使用标准协议单位，调用方负责合并缺失的分钟。
+- `tdx.MinuteDay`、`protocol.MinuteMiddleware`、`protocol.MinuteFunc`、`protocol.MinuteContext`、`protocol.MinuteBar` 和 `protocol.MinuteTrade` 已移除。自定义处理直接按交易日操作 `tdx.Kline` 和 `tdx.Trade`，同一天的分笔可直接复用。
 
 声明 `MinuteClockWrap` 的市场，日内 K 线在 `GetKlineAll`、`GetKlineUntil` 和 `GetKlineRange` 中保留同一源日期内的报文顺序。回调由新到旧检查，命中后保留该记录和后续记录。对应的分周期方法遵循相同规则。其他市场及日线以上周期按 `Time` 升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
 

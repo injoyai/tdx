@@ -98,7 +98,7 @@ func TestCodeListsAndReports(t *testing.T) {
 			}
 			ex := binary.LittleEndian.Uint16(b)
 			exchanges <- ex
-			codes := []string{"600000", "510300", "000001", "880001", "900901", "551000", "999997", "999998"}
+			codes := []string{"600000", "510300", "000001", "880001", "900901", "551000", "999997", "999998", "60000X"}
 			if ex == 0 {
 				codes = []string{"000001", "159001", "399001", "200012", "201872", "180101", "181001"}
 			}
@@ -322,9 +322,6 @@ func TestBjIndexCodeMiddleware(t *testing.T) {
 		if err := m.Use(step); err == nil {
 			t.Fatalf("%s accepted index supplements", m)
 		}
-	}
-	if err := indexes.Use(step, protocol.SplitAuction); err == nil {
-		t.Fatal("accepted mixed middleware")
 	}
 	if err := indexes.Use(step); err != nil {
 		t.Fatal(err)

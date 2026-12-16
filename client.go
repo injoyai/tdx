@@ -188,19 +188,15 @@ func (c *MarketClient) connection(ex protocol.Exchange) (protocolClient, error) 
 	if !ok {
 		return nil, fmt.Errorf("行情市场 %d 尚未接入统一 Client", ex)
 	}
-	return c.connectionForProtocol(info.Protocol)
-}
-
-func (c *MarketClient) connectionForProtocol(kind protocol.MarketProtocol) (protocolClient, error) {
 	var link protocolClient
 	var err error
-	switch kind {
+	switch info.Protocol {
 	case protocol.ProtocolStandard:
 		link, err = c.standardConn()
 	case protocol.ProtocolExtended:
 		link, err = c.extendedConn()
 	default:
-		return nil, fmt.Errorf("不支持的行情协议 %q", kind)
+		return nil, fmt.Errorf("不支持的行情协议 %q", info.Protocol)
 	}
 	if err != nil {
 		return nil, err
@@ -434,7 +430,7 @@ func (c *MarketClient) GetQuoteList(market, category uint8, start, count uint16)
 	if err != nil {
 		return nil, err
 	}
-	return link.getQuoteList(market, category, start, count)
+	return link.GetQuoteList(market, category, start, count)
 }
 
 // GetCode 的 start 是指定市场内的偏移；标准协议每次最多返回 1000 项。
@@ -546,37 +542,37 @@ func (c *MarketClient) GetBlockFileRaw(file string) ([]byte, error) {
 	return link.GetBlockFileRaw(file)
 }
 
-func (c *MarketClient) GetCallAuction(code string) (*protocol.CallAuctionResp, error) {
-	if _, err := standardInstrument(code); err != nil {
-		return nil, err
+func (c *MarketClient) standardFor(code string) (*StConn, protocol.Instrument, error) {
+	i, err := standardInstrument(code)
+	if err != nil {
+		return nil, i, err
 	}
 	link, err := c.standardConn()
+	return link, i, err
+}
+
+func (c *MarketClient) GetCallAuction(code string) (*protocol.CallAuctionResp, error) {
+	link, i, err := c.standardFor(code)
 	if err != nil {
 		return nil, err
 	}
-	return link.GetCallAuction(code)
+	return link.callAuction(i)
 }
 
 func (c *MarketClient) GetCompanyCategory(code string) ([]protocol.CompanyCategory, error) {
-	if _, err := standardInstrument(code); err != nil {
-		return nil, err
-	}
-	link, err := c.standardConn()
+	link, i, err := c.standardFor(code)
 	if err != nil {
 		return nil, err
 	}
-	return link.GetCompanyCategory(code)
+	return link.companyCategory(i)
 }
 
 func (c *MarketClient) GetCompanyContent(code, filename string, start, length uint32) (string, error) {
-	if _, err := standardInstrument(code); err != nil {
-		return "", err
-	}
-	link, err := c.standardConn()
+	link, i, err := c.standardFor(code)
 	if err != nil {
 		return "", err
 	}
-	return link.GetCompanyContent(code, filename, start, length)
+	return link.companyContent(i, filename, start, length)
 }
 
 func (c *MarketClient) GetETFCodeAll() ([]string, error) {
@@ -584,25 +580,23 @@ func (c *MarketClient) GetETFCodeAll() ([]string, error) {
 }
 
 func (c *MarketClient) GetFinanceInfo(code string) (*protocol.FinanceInfo, error) {
-	if _, err := protocol.MFinance.ParseInstrument(code); err != nil {
+	i, err := protocol.MFinance.ParseInstrument(code)
+	if err != nil {
 		return nil, err
 	}
 	link, err := c.standardConn()
 	if err != nil {
 		return nil, err
 	}
-	return link.GetFinanceInfo(code)
+	return link.financeInfo(i)
 }
 
 func (c *MarketClient) GetGbbq(code string) (*protocol.GbbqResp, error) {
-	if _, err := standardInstrument(code); err != nil {
-		return nil, err
-	}
-	link, err := c.standardConn()
+	link, i, err := c.standardFor(code)
 	if err != nil {
 		return nil, err
 	}
-	return link.GetGbbq(code)
+	return link.gbbq(i)
 }
 
 func (c *MarketClient) GetIndexCodeAll() ([]string, error) {
@@ -677,7 +671,7 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 		}
 		copy := *k.Standard
 		copy.Volume = protocol.FromShares(k.Volume)
-		// 只有一分钟查询执行分钟中间件，原始 Standard 保留给 StandardResponse。
+		// 一分钟线使用处理后的业务量价，原始 Standard 保留给 StandardResponse。
 		if r.Category == protocol.TypeKlineMinute || r.Category == protocol.TypeKlineMinute2 {
 			if k.Amount == nil {
 				return nil, fmt.Errorf("%s 缺少成交额，无法转换为标准 K 线", k.Time)
