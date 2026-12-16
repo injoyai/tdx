@@ -46,13 +46,23 @@ tdx/
 
 注册校验全部通过后，注册表同时发布路由和名称索引。[ParseExchange](../protocol/market/exchange.go) 按简称或名称直接查表。共享简称指向首条路由，例如 `hk` 返回港股主板，`港股指数` 返回指数路由。原始协议市场接入统一路由后，以注册的名称替换原名称。
 
-[QuoteProtocol](../protocol/instrument_snapshot.go) 和 Client 共用[证券路由解析](../internal/route/route.go)。已确定市场时直接使用解析出的证券。需要快照时先核对候选路由的协议，协议冲突时要求调用方显式指定市场。扩展连接按需探测归属。K 线和分笔在同一次分页查询中复用已确定的证券与规则。
+[QuoteProtocol](../protocol/instrument_snapshot.go) 和 Client 共用[证券路由解析](../internal/route/route.go)。已确定市场时直接使用解析出的证券。需要快照时先核对候选路由的协议，协议冲突时要求调用方显式指定市场。扩展连接按需探测归属。
+
+`cff`、`czc`、`dce`、`shf`、`gfe` 各自在市场文件中注册独立的 [future](../protocol/market/extended.go) 对象。合约代码必须同时含字母和数字，批量报价类别由各市场声明。[期货类指数](../protocol/market/qhz.go) 单独处理，允许 `qhz.IMCI` 这样的纯字母代码。
+
+### 查询规则复用
+
+同一次查询从校验、构帧到解码和单位换算，复用已确定的 `Instrument` 和对应规则。K 线和分笔翻页时沿用首次确定的证券与规则。[规则校验](../volume.go) 直接检查已启用字段的除数或倍率，避免用虚拟成交量试算。
+
+[统一报价](../client.go) 在建连前校验已知品种。需要探测归属的港股在[扩展连接](../conn_ex.go)确认证券后再读取并校验规则。同一条报价的精度校准和数量换算沿用已校验的 `QuoteRule`。规则只在本次请求内复用，标准连接可跨请求缓存证券名录中的小数位数。
 
 标准专用查询在公开入口解析一次证券代码。统一 Client 在建连前校验，直连时由 `StConn` 校验。集合竞价、股本变迁、F10 和财务查询共用各自的请求实现，直接传递 `Instrument`，避免转回字符串再解析。财务查询还要在入口校验品类是否支持。
 
 标准分笔用 `MTrade.FrameInstrument` 或 `MHistoryTrade.FrameInstrument` 直接封装已解析的证券。连接将本次查询的 `rules.Trade` 随请求传给 `protocol.DecodeTradePage`，各页使用相同的价格除数。直接调用底层 `Frame` 和 `Decode` 的代码仍可传入字符串代码和 `protocol.TradeCache{Code: code}`。
 
-`cff`、`czc`、`dce`、`shf`、`gfe` 各自在市场文件中注册独立的 [future](../protocol/market/extended.go) 对象。合约代码必须同时含字母和数字，批量报价类别由各市场声明。[期货类指数](../protocol/market/qhz.go) 单独处理，允许 `qhz.IMCI` 这样的纯字母代码。
+### 标准行情的当日分时
+
+标准行情的实时分时报文尚无法正确解析，因此 [StConn.minutePage](../conn_st.go) 调用 `MHistoryMinute.FrameInstrument` 请求分时数据。`GetMinute(code)` 用固定东八区的当天日期发包，返回的 `MinuteResp.Date` 仍为空。`GetHistoryMinute(date, code)` 按指定日期发包并原样返回该日期。扩展行情继续分别使用当日和历史分时报文。
 
 ### 默认规则与中间件
 
