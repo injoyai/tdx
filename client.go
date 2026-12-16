@@ -355,31 +355,43 @@ func (q *queries) connect() error {
 	return nil
 }
 
-// quoteRoute 在建连前校验已知品种，待确认的品种在探测后再校验。
-func quoteRoute(code string) (route.Result, error) {
-	r, err := route.Parse(code)
-	if err == nil && r.Pending == nil {
-		_, err = volumeScale(r.Instrument)
+type quoteRequest struct {
+	route.Result
+	rule  protocol.QuoteRule
+	index int // 混合报价按原输入位置回填
+}
+
+func quoteRule(i protocol.Instrument) (protocol.QuoteRule, error) {
+	info, ok := i.Rules()
+	if !ok {
+		return protocol.QuoteRule{}, fmt.Errorf("%s 的市场未定义行情规则", i)
 	}
-	return r, err
+	return info.Quote, checkQuoteRule(i, info.Quote)
+}
+
+// quoteRoute 在建连前校验已知品种，待确认的品种在探测后再校验。
+func quoteRoute(code string) (quoteRequest, error) {
+	r, err := route.Parse(code)
+	req := quoteRequest{Result: r}
+	if err == nil && r.Pending == nil {
+		req.rule, err = quoteRule(r.Instrument)
+	}
+	return req, err
 }
 
 // GetQuote 保持输入顺序（包括重复代码）；任一请求失败返回错误，不返回部分结果。
 func (c *MarketClient) GetQuote(codes ...string) ([]Quote, error) {
-	var standard []protocol.Instrument
-	var extended []route.Result
-	var stdIndexes, exIndexes []int
+	var standard, extended []quoteRequest
 	for j, code := range codes {
 		r, err := quoteRoute(code)
 		if err != nil {
 			return nil, err
 		}
+		r.index = j
 		if r.Protocol == protocol.ProtocolExtended {
 			extended = append(extended, r)
-			exIndexes = append(exIndexes, j)
 		} else {
-			standard = append(standard, r.Instrument)
-			stdIndexes = append(stdIndexes, j)
+			standard = append(standard, r)
 		}
 	}
 	// 2 字节通讯类型 + 10 字节固定请求体 + 每个标准品种 7 字节。
@@ -406,7 +418,7 @@ func (c *MarketClient) GetQuote(codes ...string) ([]Quote, error) {
 			return nil, err
 		}
 		for j, quote := range quotes {
-			out[exIndexes[j]] = quote
+			out[extended[j].index] = quote
 		}
 	}
 	if st != nil {
@@ -415,7 +427,7 @@ func (c *MarketClient) GetQuote(codes ...string) ([]Quote, error) {
 			return nil, err
 		}
 		for j, quote := range quotes {
-			out[stdIndexes[j]] = quote
+			out[standard[j].index] = quote
 		}
 	}
 	return out, nil

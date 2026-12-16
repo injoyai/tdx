@@ -79,6 +79,26 @@ func TestCheckedMinutesUnits(t *testing.T) {
 	}
 }
 
+func TestCheckedMinutesSession(t *testing.T) {
+	rules, _ := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
+	trades := Trades{
+		{Time: "15:00", Price: 11, Volume: 1},
+		{Time: "14:59", Price: 10, Volume: 1},
+		{Time: "15:30", Price: 12, Volume: 1},
+	}
+	ks, err := trades.CheckedMinutes("20251009", 200, rules)
+	if err != nil || len(ks) != 241 {
+		t.Fatal(len(ks), err)
+	}
+	if last := ks[240]; last.Open != 10 || last.Close != 11 || last.Volume != 2 {
+		t.Fatal(last)
+	}
+	trades[2].Time = "12:00"
+	if _, err := trades.CheckedMinutes("20251009", 200, rules); err == nil {
+		t.Fatal("午休分笔不能按盘后成交处理")
+	}
+}
+
 func TestCheckedMinutesRejectLoss(t *testing.T) {
 	rules, ok := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
 	if !ok {

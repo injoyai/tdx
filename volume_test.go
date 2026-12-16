@@ -103,11 +103,11 @@ func TestScaleVolumeBounds(t *testing.T) {
 
 func TestForeignIndexTickVolumeRejected(t *testing.T) {
 	for _, code := range []string{"hk.HSI", "hk.CES120"} {
-		i, _, err := instrumentInfo(code)
+		i, info, err := instrumentInfo(code)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := volumeScale(i); err == nil {
+		if err := checkQuoteRule(i, info.Quote); err == nil {
 			t.Fatal("unconfirmed tick unit accepted", code)
 		}
 	}
@@ -214,8 +214,8 @@ func TestDeclaredVolumeScales(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if scale, err := volumeScale(i); err != nil || scale != want {
-			t.Fatal(code, scale, err)
+		if err := checkQuoteRule(i, info.Quote); err != nil || !info.Quote.Fields.Volume || info.Quote.VolumeScale != want {
+			t.Fatal(code, info.Quote, err)
 		}
 		if scale, err := klineVolumeScale(i, info.Kline(info.Day.Category, protocol.KlinePage)); err != nil || scale != want {
 			t.Fatal(code, scale, err)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"sort"
 	"time"
 
@@ -224,14 +223,15 @@ func (ts Trades) kline(t time.Time, last float64, tradeScale int64) *Kline {
 	return k
 }
 
+func (t *Trade) minuteOfDay() (int, bool) {
+	at, err := time.Parse("15:04", t.Time)
+	return minutes(at), err == nil && len(t.Time) == len("15:04")
+}
+
 // Klines 将同一交易日的分笔合成沪深 241 根分钟线，date 为 YYYYMMDD。
 // 同分钟按输入顺序计算开收盘。只计入 09:25～11:30 和 13:00～15:00，无盘中记录时返回空切片。
 // 首笔有效成交前空分钟四价为零，之后沿用上根收盘。成交额按每手百股计算。
 func (ts Trades) Klines(date string) (Klines, error) {
-	return ts.klines(date, SharesPerLot)
-}
-
-func (ts Trades) klines(date string, tradeScale int64) (Klines, error) {
 	day, err := parseTradeDay(date)
 	if err != nil {
 		return nil, err
@@ -241,18 +241,20 @@ func (ts Trades) klines(date string, tradeScale int64) (Klines, error) {
 		if v == nil {
 			return nil, fmt.Errorf("第 %d 条分笔为空", i+1)
 		}
-		at, err := time.Parse("15:04", v.Time)
-		if err != nil || len(v.Time) != len("15:04") {
+		minute, ok := v.minuteOfDay()
+		if !ok {
 			return nil, fmt.Errorf("第 %d 条分笔时间无效 %q", i+1, v.Time)
 		}
-		end, ok := DomesticSession.TradeMinute(minutes(at))
-		if !ok {
-			continue
+		if end, ok := DomesticSession.TradeMinute(minute); ok {
+			groups[end] = append(groups[end], v)
 		}
-		groups[end] = append(groups[end], v)
 	}
+	return minuteKlines(day, groups, SharesPerLot), nil
+}
+
+func minuteKlines(day time.Time, groups map[int]Trades, tradeScale int64) Klines {
 	if len(groups) == 0 {
-		return Klines{}, nil
+		return Klines{}
 	}
 	out := make(Klines, 0, len(minutes241))
 	var last float64
@@ -261,7 +263,7 @@ func (ts Trades) klines(date string, tradeScale int64) (Klines, error) {
 		last = k.Close
 		out = append(out, k)
 	}
-	return out, nil
+	return out
 }
 
 type TradeCache struct {
@@ -278,20 +280,22 @@ func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules Instru
 	if len(trades) == 0 {
 		return nil, errors.New("历史分笔为空，保留缺口")
 	}
+	groups := make(map[int]Trades)
 	var allLots, sessionLots int64
 	for _, trade := range trades {
 		if trade == nil {
 			return nil, errors.New("历史分笔包含空记录")
 		}
-		inSession := (trade.Time >= "09:25" && trade.Time <= "11:30") || (trade.Time >= "13:00" && trade.Time <= "15:00")
-		afterClose := trade.Time >= "15:05" && trade.Time <= "15:30"
-		if !(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 ||
-			(!inSession && !afterClose) || int64(trade.Volume) > math.MaxInt64/scale-allLots {
+		minute, ok := trade.minuteOfDay()
+		end, inSession := DomesticSession.TradeMinute(minute)
+		if !ok || (!inSession && !DomesticSession.IsAfterHoursTrade(minute)) ||
+			!(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 || int64(trade.Volume) > math.MaxInt64/scale-allLots {
 			return nil, errors.New("历史分笔时间或量价无效")
 		}
 		allLots += int64(trade.Volume)
 		if inSession {
 			sessionLots += int64(trade.Volume)
+			groups[end] = append(groups[end], trade)
 		}
 	}
 	if sessionLots == 0 {
@@ -303,12 +307,15 @@ func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules Instru
 	if !rules.MatchesDayVolume(sessionVolume, dailyVolume) {
 		return nil, fmt.Errorf("盘中分笔成交量与日线不一致，盘中 %d，含盘后 %d，日线 %d", sessionVolume, totalVolume, dailyVolume)
 	}
-	ordered := slices.Clone(trades)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Time < ordered[j].Time })
-	ks, err := ordered.klines(date, scale)
+	day, err := parseTradeDay(date)
 	if err != nil {
 		return nil, err
 	}
+	// 分钟表已按时序排列，只需在同一根内按分笔时间稳定排序。
+	for _, group := range groups {
+		sort.SliceStable(group, func(i, j int) bool { return group[i].Time < group[j].Time })
+	}
+	ks := minuteKlines(day, groups, scale)
 	for _, k := range ks {
 		// 全日非负分笔总量已校验不会溢出。按分钟合计后再换算，允许同分钟零散成交合成整手。
 		volume := k.Volume * scale

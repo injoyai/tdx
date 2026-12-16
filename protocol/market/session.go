@@ -98,3 +98,9 @@ func (s TradingSession) TradeMinute(minute int) (int, bool) {
 	}
 	return min(minute+1, domesticClose), true
 }
+
+// IsAfterHoursTrade 判断从零点起的分钟数是否落在沪深北盘后成交时段。
+// 盘后量仅用于核对差异，不计入分钟线。
+func (s TradingSession) IsAfterHoursTrade(minute int) bool {
+	return s.AuctionMinute() && minute >= 15*60+5 && minute <= 15*60+30
+}

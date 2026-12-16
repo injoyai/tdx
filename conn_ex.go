@@ -79,7 +79,7 @@ func extendedKline(code string, raw *protocol.ExKline, info *protocol.Instrument
 
 // GetQuote 逐品种获取扩展五档报价，任一请求失败不返回部分结果。
 func (c *ExConn) GetQuote(codes ...string) ([]Quote, error) {
-	routes := make([]route.Result, len(codes))
+	routes := make([]quoteRequest, len(codes))
 	for j, code := range codes {
 		r, err := quoteRoute(code)
 		if err != nil {
@@ -93,7 +93,7 @@ func (c *ExConn) GetQuote(codes ...string) ([]Quote, error) {
 	return c.quotes(routes)
 }
 
-func (c *ExConn) quotes(routes []route.Result) ([]Quote, error) {
+func (c *ExConn) quotes(routes []quoteRequest) ([]Quote, error) {
 	quotes := make([]*protocol.ExQuote, len(routes))
 	for j, r := range routes {
 		if r.Pending == nil {
@@ -103,7 +103,8 @@ func (c *ExConn) quotes(routes []route.Result) ([]Quote, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := volumeScale(i); err != nil {
+		routes[j].rule, err = quoteRule(i)
+		if err != nil {
 			return nil, err
 		}
 		routes[j].Instrument, quotes[j] = i, quote
@@ -123,8 +124,7 @@ func (c *ExConn) quotes(routes []route.Result) ([]Quote, error) {
 		for n := 0; n < 5; n++ {
 			u.BidVolume[n], u.AskVolume[n] = int64(q.BidVol[n]), int64(q.AskVol[n])
 		}
-		info, _ := i.Rules()
-		if err := u.applyRule(info.Quote); err != nil {
+		if err := u.applyRule(r.rule); err != nil {
 			return nil, err
 		}
 		out[j] = u

@@ -79,42 +79,34 @@ func (c *StConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 
 // GetQuote 获取标准五档报价，保持输入顺序及重复代码。
 func (c *StConn) GetQuote(codes ...string) ([]Quote, error) {
-	instruments := make([]protocol.Instrument, len(codes))
+	requests := make([]quoteRequest, len(codes))
 	for j, code := range codes {
-		i, _, err := c.instrument(code)
+		i, info, err := c.instrument(code)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := volumeScale(i); err != nil {
+		if err := checkQuoteRule(i, info.Quote); err != nil {
 			return nil, err
 		}
-		instruments[j] = i
+		requests[j].Instrument, requests[j].rule = i, info.Quote
 	}
-	return c.quotes(instruments)
+	return c.quotes(requests)
 }
 
-func (c *StConn) quotes(instruments []protocol.Instrument) ([]Quote, error) {
-	if len(instruments) > (65535-12)/7 {
+func (c *StConn) quotes(requests []quoteRequest) ([]Quote, error) {
+	if len(requests) > (65535-12)/7 {
 		return nil, errors.New("标准报价请求超过协议 uint16 帧长上限")
 	}
-	out := make([]Quote, len(instruments))
-	if len(instruments) == 0 {
+	out := make([]Quote, len(requests))
+	if len(requests) == 0 {
 		return out, nil
 	}
-	infos := make([]protocol.InstrumentRules, len(instruments))
-	for j, i := range instruments {
-		info, ok := i.Rules()
-		if !ok {
-			return nil, fmt.Errorf("%s 的市场未定义行情规则", i)
-		}
-		infos[j] = info
-	}
-	quotes, err := c.standardQuotes(instruments, infos)
+	quotes, err := c.standardQuotes(requests)
 	if err != nil {
 		return nil, err
 	}
 	for j, q := range quotes {
-		i := instruments[j]
+		i := requests[j].Instrument
 		if q.Exchange != i.Exchange || q.Code != i.Code {
 			return nil, fmt.Errorf("标准行情响应品种与请求不一致: %s", i)
 		}
@@ -124,7 +116,7 @@ func (c *StConn) quotes(instruments []protocol.Instrument) ([]Quote, error) {
 			u.Bid[n], u.BidVolume[n] = q.BuyLevel[n].Price, int64(q.BuyLevel[n].Number)
 			u.Ask[n], u.AskVolume[n] = q.SellLevel[n].Price, int64(q.SellLevel[n].Number)
 		}
-		if err := u.applyRule(infos[j].Quote); err != nil {
+		if err := u.applyRule(requests[j].rule); err != nil {
 			return nil, err
 		}
 		out[j] = u
@@ -133,7 +125,7 @@ func (c *StConn) quotes(instruments []protocol.Instrument) ([]Quote, error) {
 }
 
 // standardQuotes 在需要价格精度校准时取元数据，避免额外数据库/连接。
-func (c *StConn) standardQuotes(instruments []protocol.Instrument, infos []protocol.InstrumentRules) (protocol.QuotesResp, error) {
+func (c *StConn) standardQuotes(requests []quoteRequest) (protocol.QuotesResp, error) {
 	ctx := c.requestContext()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -148,9 +140,10 @@ func (c *StConn) standardQuotes(instruments []protocol.Instrument, infos []proto
 		return nil, err
 	}
 	loaded := map[protocol.Exchange]bool{}
-	for j, i := range instruments {
+	for _, req := range requests {
+		i := req.Instrument
 		_, cached := c.quoteDecimals[i.Exchange][i.Code]
-		if !infos[j].Quote.UseCodeDecimals || cached || loaded[i.Exchange] {
+		if !req.rule.UseCodeDecimals || cached || loaded[i.Exchange] {
 			continue
 		}
 		r, err := c.getStandardCodeAll(i.Exchange)
@@ -164,7 +157,7 @@ func (c *StConn) standardQuotes(instruments []protocol.Instrument, infos []proto
 		c.quoteDecimals[i.Exchange] = decimals
 		loaded[i.Exchange] = true
 	}
-	return c.getStandardQuotes(instruments, infos)
+	return c.getStandardQuotes(requests)
 }
 
 // GetCode 获取标准市场代码的一页，报表来源按合并后的名录分页。
@@ -447,7 +440,11 @@ func (c *StConn) codeList(kinds []protocol.SecurityKind, exchanges ...protocol.E
 }
 
 // getStandardQuotes 按代码元数据校准标准行情价格。
-func (c *StConn) getStandardQuotes(instruments []protocol.Instrument, infos []protocol.InstrumentRules) (protocol.QuotesResp, error) {
+func (c *StConn) getStandardQuotes(requests []quoteRequest) (protocol.QuotesResp, error) {
+	instruments := make([]protocol.Instrument, len(requests))
+	for j := range requests {
+		instruments[j] = requests[j].Instrument
+	}
 	f, err := protocol.MQuote.FrameInstruments(instruments)
 	if err != nil {
 		return nil, err
@@ -462,7 +459,7 @@ func (c *StConn) getStandardQuotes(instruments []protocol.Instrument, infos []pr
 		return nil, fmt.Errorf("预期%d个，实际%d个", len(instruments), len(quotes))
 	}
 	for j, i := range instruments {
-		rule := infos[j].Quote
+		rule := requests[j].rule
 		var decimal int8
 		if rule.UseCodeDecimals {
 			var ok bool

@@ -14,22 +14,14 @@ func checkSupport(i protocol.Instrument, operation string, supported bool) error
 	return nil
 }
 
-// volumeScale validates quote support before reading its quantity conversion.
-func volumeScale(i protocol.Instrument) (int64, error) {
-	info, ok := i.Rules()
-	if !ok {
-		return 0, fmt.Errorf("%s 的市场未定义行情规则", i)
+func checkQuoteRule(i protocol.Instrument, rule protocol.QuoteRule) error {
+	if err := checkSupport(i, "报价", rule.Supported); err != nil {
+		return err
 	}
-	if err := checkSupport(i, "报价", info.Quote.Supported); err != nil {
-		return 0, err
+	if rule.Fields.Volume && rule.VolumeScale <= 0 {
+		return fmt.Errorf("%s 的报价成交量倍率无效", i)
 	}
-	if !info.Quote.Fields.Volume {
-		return 0, nil
-	}
-	if info.Quote.VolumeScale <= 0 {
-		return 0, fmt.Errorf("%s 的报价成交量倍率无效", i)
-	}
-	return info.Quote.VolumeScale, nil
+	return nil
 }
 
 // klineVolumeScale validates the declared query support and volume field.
@@ -63,8 +55,10 @@ func checkTickRule(i protocol.Instrument, operation string, rule protocol.TickRu
 	if rule.Fields.Volume && rule.VolumeScale <= 0 {
 		return fmt.Errorf("%s 的%s成交量倍率无效", i, operation)
 	}
-	_, _, err := tickVolumeAmount(0, rule)
-	return err
+	if rule.Fields.Amount && rule.AmountScale <= 0 {
+		return fmt.Errorf("%s 的%s成交额倍率无效", i, operation)
+	}
+	return nil
 }
 
 func tickVolumeAmount(raw int64, rule protocol.TickRule) (int64, *float64, error) {
