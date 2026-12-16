@@ -29,10 +29,12 @@ type ExConn struct {
 func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*KlineResp, int, error) {
 	i, rule := req.i, req.rule
 	out := &KlineResp{Instrument: i}
-	page, err := c.getExtendedKline(rule.Category, i.Exchange.Uint8(), i.Code, start, count)
+	frame := protocol.MEx.FrameBarsAt(rule.Category, i.Exchange.Uint8(), i.Code, start, count)
+	result, err := c.SendFrame(frame, exBarsPageCache{Category: rule.Category})
 	if err != nil {
 		return nil, 0, err
 	}
+	page := result.(exBarsPage)
 	if page.count > int(count) {
 		return nil, 0, errors.New("K线响应数量超过请求数量")
 	}
@@ -304,23 +306,25 @@ func (c *ExConn) GetCount(ex protocol.Exchange) (int, error) {
 }
 
 func (c *ExConn) minutePage(date string, i protocol.Instrument, info *protocol.InstrumentRules) (*MinuteResp, error) {
-	var err error
 	rule := info.TimeShare
+	var err error
 	out := &MinuteResp{Instrument: i, Date: date}
-	var ticks []protocol.ExMinuteTick
+	var frame *protocol.Frame
 	var day time.Time
 	if date == "" {
-		ticks, err = c.getExtendedMinute(i.Exchange.Uint8(), i.Code)
+		frame = protocol.MEx.FrameMinute(i.Exchange.Uint8(), i.Code)
 	} else {
 		day, err = parseMarketDay(date)
 		if err != nil {
 			return nil, err
 		}
-		ticks, err = c.getExtendedHistoryMinute(i.Exchange.Uint8(), i.Code, marketDate(day))
+		frame = protocol.MEx.FrameHistMinute(i.Exchange.Uint8(), i.Code, marketDate(day))
 	}
+	result, err := c.SendFrame(frame)
 	if err != nil {
 		return nil, err
 	}
+	ticks := result.([]protocol.ExMinuteTick)
 	for j := range ticks {
 		k := &ticks[j]
 		volume, amount, err := tickVolumeAmount(int64(k.Volume), rule)
@@ -460,10 +464,12 @@ func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) ([]*p
 		n := len(pending) - 1
 		w := pending[n]
 		pending = pending[:n]
-		rows, err := c.getExtendedKlineRange(i.Exchange.Uint8(), i.Code, marketDate(w.from), marketDate(w.to))
+		frame := protocol.MEx.FrameBarsRange(i.Exchange.Uint8(), i.Code, marketDate(w.from), marketDate(w.to))
+		result, err := c.SendFrame(frame)
 		if err != nil {
 			return nil, fmt.Errorf("%s 分钟区间 %s 至 %s: %w", i.QueryCode(), w.from.Format(time.DateOnly), w.to.Format(time.DateOnly), err)
 		}
+		rows := result.([]protocol.ExRangeKline)
 		fromDay, toDay := w.from.Format(time.DateOnly), w.to.Format(time.DateOnly)
 		singleDay := w.from.Equal(w.to)
 		var known []string
@@ -543,30 +549,22 @@ func (c *ExConn) GetMarkets() ([]Exchange, error) {
 		return nil, net.ErrClosed
 	default:
 	}
-	r, err := c.getExtendedMarkets()
+	result, err := c.SendFrame(protocol.MEx.FrameMarkets())
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Exchange, 0, len(r))
-	for j := range r {
-		m := &r[j]
+	markets := result.([]protocol.ExMarket)
+	out := make([]Exchange, 0, len(markets))
+	for j := range markets {
+		m := &markets[j]
 		shortName := m.ShortName
 		ex := protocol.Exchange(m.Market)
-		if _, err := (protocol.Instrument{Exchange: ex}).Market(); err == nil {
+		if _, ok := ex.Route(); ok {
 			shortName = ex.String()
 		}
 		out = append(out, Exchange{Market: m.Market, Name: m.Name, ShortName: shortName, Protocol: protocol.ProtocolExtended, Extended: m})
 	}
 	return out, nil
-}
-
-// getExtendedMarkets 市场代码表。
-func (c *ExConn) getExtendedMarkets() ([]protocol.ExMarket, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameMarkets())
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.ExMarket), nil
 }
 
 // getExtendedCount 全部品种数量。
@@ -588,23 +586,15 @@ func (c *ExConn) getExtendedInstruments(start uint32, count uint16) ([]protocol.
 }
 
 func (c *ExConn) instrumentQuote(i protocol.Instrument) (*protocol.ExQuote, error) {
-	q, err := c.getExtendedQuote(i.Exchange.Uint8(), i.Code)
+	result, err := c.SendFrame(protocol.MEx.FrameQuote(i.Exchange.Uint8(), i.Code))
 	if err != nil {
 		return nil, err
 	}
+	q := result.(*protocol.ExQuote)
 	if q.Market != i.Exchange.Uint8() || q.Code != i.Code {
 		return nil, fmt.Errorf("扩展行情响应品种与请求不一致: %s", i)
 	}
 	return q, nil
-}
-
-// getExtendedQuote 单品种五档行情。
-func (c *ExConn) getExtendedQuote(market uint8, code string) (*protocol.ExQuote, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameQuote(market, code))
-	if err != nil {
-		return nil, err
-	}
-	return r.(*protocol.ExQuote), nil
 }
 
 type exBarsPageCache protocol.ExBarsCache
@@ -614,41 +604,6 @@ type exBarsPage struct {
 	count int
 }
 
-// getExtendedKline K线(category 同标准 KLINE 类型)。
-func (c *ExConn) getExtendedKline(category, market uint8, code string, start uint32, count uint16) (exBarsPage, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameBarsAt(category, market, code, start, count), exBarsPageCache{Category: category})
-	if err != nil {
-		return exBarsPage{}, err
-	}
-	return r.(exBarsPage), nil
-}
-
-// getExtendedMinute 当日分时。
-func (c *ExConn) getExtendedMinute(market uint8, code string) ([]protocol.ExMinuteTick, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameMinute(market, code))
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.ExMinuteTick), nil
-}
-
-// getExtendedHistoryMinute 历史分时(date=YYYYMMDD)。
-func (c *ExConn) getExtendedHistoryMinute(market uint8, code string, date uint32) ([]protocol.ExMinuteTick, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameHistMinute(market, code, date))
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.ExMinuteTick), nil
-}
-
-// getExtendedKlineRange 历史K线区间(date/date2=YYYYMMDD)。
-func (c *ExConn) getExtendedKlineRange(market uint8, code string, date, date2 uint32) ([]protocol.ExRangeKline, error) {
-	r, err := c.SendFrame(protocol.MEx.FrameBarsRange(market, code, date, date2))
-	if err != nil {
-		return nil, err
-	}
-	return r.([]protocol.ExRangeKline), nil
-}
 func (*ExConn) decode(f *protocol.Response, val any) (resp any, err error) {
 	switch f.Type {
 	case protocol.TypeExSetup:

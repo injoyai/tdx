@@ -47,10 +47,16 @@ func (c *StConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 	}
 	i, rule := req.i, req.rule
 	out := &KlineResp{Instrument: i}
-	r, err := c.getStandardKline(rule.Category, i, uint16(start), count, rule.Kind, *req.info)
+	frame, err := protocol.MKline.FrameCode(rule.Category, i.Exchange, i.Code, uint16(start), count)
 	if err != nil {
 		return nil, 0, err
 	}
+	cache := protocol.KlineCache{Type: rule.Category, Kind: rule.Kind, Rules: req.info}
+	result, err := c.SendFrame(frame, cache)
+	if err != nil {
+		return nil, 0, err
+	}
+	r := result.(*protocol.KlineResp)
 	for _, k := range r.List {
 		v := standardKline(k)
 		if req.scale > 0 {
@@ -207,11 +213,11 @@ func (c *StConn) GetCount(ex protocol.Exchange) (int, error) {
 		}
 		return r.Count, nil
 	}
-	r, err := c.getStandardCount(ex)
+	result, err := c.SendFrame(protocol.MCount.Frame(ex))
 	if err != nil {
 		return 0, err
 	}
-	return int(r.Count), nil
+	return int(result.(*protocol.CountResp).Count), nil
 }
 
 func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.InstrumentRules) (*MinuteResp, error) {
@@ -220,10 +226,13 @@ func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 		// 实时分时报文尚无法正确解析，改查当天的历史分时，返回的 Date 仍留空。
 		requestDate = time.Now().In(protocol.Location()).Format("20060102")
 	}
-	r, err := c.getStandardHistoryMinute(requestDate, i)
+	frame := protocol.MHistoryMinute.FrameInstrument(requestDate, i)
+	route, _ := i.Exchange.Route()
+	result, err := c.SendFrame(frame, protocol.MinuteCache{Session: route.Session})
 	if err != nil {
 		return nil, err
 	}
+	r := result.(*protocol.MinuteResp)
 	rule := info.TimeShare
 	out := &MinuteResp{Instrument: i, Date: date}
 	for j := range r.List {
@@ -322,16 +331,6 @@ func (c *StConn) GetMarkets() ([]Exchange, error) {
 	default:
 	}
 	return standardMarkets(), nil
-}
-
-// getStandardCount 获取标准市场内的证券数量
-func (c *StConn) getStandardCount(exchange protocol.Exchange) (*protocol.CountResp, error) {
-	f := protocol.MCount.Frame(exchange)
-	result, err := c.SendFrame(f)
-	if err != nil {
-		return nil, err
-	}
-	return result.(*protocol.CountResp), nil
 }
 
 // getStandardCode 获取市场内指定范围内的所有证券代码,一次固定返回1000只,上证股票有效范围370-1480
@@ -792,31 +791,6 @@ func (c *StConn) GetTdxHy() ([]*protocol.TdxHy, error) {
 	return protocol.ParseTdxHy(buf), nil
 }
 
-// getStandardHistoryMinute 获取标准历史分时数据
-func (c *StConn) getStandardHistoryMinute(date string, i protocol.Instrument) (*protocol.MinuteResp, error) {
-	f := protocol.MHistoryMinute.FrameInstrument(date, i)
-	route, _ := i.Exchange.Route()
-	cache := protocol.MinuteCache{Session: route.Session}
-	result, err := c.SendFrame(f, cache)
-	if err != nil {
-		return nil, err
-	}
-	return result.(*protocol.MinuteResp), nil
-}
-
-// getStandardKline 使用入口已解析的品种和规则封包与解码，不再从代码字符串重复解析。
-func (c *StConn) getStandardKline(category uint8, i protocol.Instrument, start, count uint16, kind string, info protocol.InstrumentRules) (*protocol.KlineResp, error) {
-	f, err := protocol.MKline.FrameCode(category, i.Exchange, i.Code, start, count)
-	if err != nil {
-		return nil, err
-	}
-	cache := protocol.KlineCache{Type: category, Kind: kind, Code: i.QueryCode(), Rules: &info}
-	result, err := c.SendFrame(f, cache)
-	if err != nil {
-		return nil, err
-	}
-	return result.(*protocol.KlineResp), nil
-}
 func (*StConn) decode(f *protocol.Response, val any) (resp any, err error) {
 	switch f.Type {
 

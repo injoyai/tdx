@@ -138,14 +138,6 @@ func standardCodes(ex protocol.Exchange, r *protocol.CodeResp) *CodeResp {
 	return out
 }
 
-func parseMarketDate(date string) (uint32, error) {
-	day, err := parseMarketDay(date)
-	if err != nil {
-		return 0, err
-	}
-	return marketDate(day), nil
-}
-
 func parseMarketDay(date string) (time.Time, error) {
 	day, err := time.Parse("20060102", date)
 	if err != nil {

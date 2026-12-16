@@ -393,7 +393,7 @@ func (q *queries) GetMinute(code string) (*MinuteResp, error) {
 }
 
 func (q *queries) GetHistoryMinute(date, code string) (*MinuteResp, error) {
-	if _, err := parseMarketDate(date); err != nil {
+	if _, err := parseMarketDay(date); err != nil {
 		return nil, err
 	}
 	return q.minute(date, code)
@@ -418,7 +418,7 @@ func (q *queries) GetTrade(code string, start, count uint16) (*TradeResp, error)
 }
 
 func (q *queries) GetHistoryTrade(date, code string, start, count uint16) (*TradeResp, error) {
-	if _, err := parseMarketDate(date); err != nil {
+	if _, err := parseMarketDay(date); err != nil {
 		return nil, err
 	}
 	return q.getTrade(date, code, start, count, false)
@@ -508,7 +508,7 @@ func (q *queries) GetTradeAll(code string) (*TradeResp, error) {
 }
 
 func (q *queries) GetHistoryTradeDay(date, code string) (*TradeResp, error) {
-	if _, err := parseMarketDate(date); err != nil {
+	if _, err := parseMarketDay(date); err != nil {
 		return nil, err
 	}
 	return q.getTrade(date, code, 0, 0, true)
