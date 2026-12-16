@@ -10,6 +10,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/injoyai/ios/v2"
@@ -397,7 +398,16 @@ func (c *ExConn) GetQuoteList(market, category uint8, start, count uint16) ([]pr
 	if err != nil {
 		return nil, err
 	}
-	return r.([]protocol.QuoteListItem), nil
+	rows := r.([]protocol.QuoteListItem)
+	if len(rows) > int(count) {
+		return nil, fmt.Errorf("报价列表响应 %d 条，超过请求数量 %d", len(rows), count)
+	}
+	for j, row := range rows {
+		if row.Market != market {
+			return nil, fmt.Errorf("报价列表第 %d 项市场 %d 与请求市场 %d 不符", j+1, row.Market, market)
+		}
+	}
+	return rows, nil
 }
 
 // GetKlineRange 使用扩展区间协议，续查响应首尾覆盖的日期边界。
@@ -668,7 +678,7 @@ func DialEx(addr string, op ...client.Option) (*ExConn, error) {
 // DialExWith 通过自定义拨号函数建立扩展行情连接，供离线模拟报文使用。
 func DialExWith(dial ios.DialFunc, op ...client.Option) (*ExConn, error) {
 	ctx := context.Background()
-	return dialExContexts(ctx, ctx, dial, op...)
+	return dialExContexts(ctx, ctx, nil, dial, op...)
 }
 
 // DialExHosts 遍历扩展行情服务器，裸 IP 默认使用端口 7727。
@@ -676,9 +686,9 @@ func DialExHosts(hosts []string, op ...client.Option) (*ExConn, error) {
 	return DialExWith(NewRangeDial(hostAddrs(hosts, ExHosts, ExPort)), op...)
 }
 
-func dialExContexts(lifecycle, initial context.Context, dial ios.DialFunc, op ...client.Option) (*ExConn, error) {
+func dialExContexts(lifecycle, initial context.Context, callbacks *atomic.Int32, dial ios.DialFunc, op ...client.Option) (*ExConn, error) {
 	c := newExConn(nil)
-	core, err := dialWithContexts(lifecycle, initial, dial, 10*time.Second, protocol.MEx.FrameSetup, protocol.MEx.FrameCount, c.decode, op...)
+	core, err := dialWithContexts(lifecycle, initial, callbacks, dial, 10*time.Second, protocol.MEx.FrameSetup, protocol.MEx.FrameCount, c.decode, op...)
 	if err != nil {
 		return nil, err
 	}

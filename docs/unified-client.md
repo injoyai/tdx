@@ -179,7 +179,9 @@ return err
 
 统一门面覆盖上表市场；期权、外汇、新三板和其他扩展市场不因存在市场枚举而自动获得支持。复用现有协议格式的市场可以注册市场对象。见 [注册行情市场](#注册行情市场)。未接入统一路由的市场可使用既有 `SendFrame` 配合 `protocol.MEx.Frame*` 请求，并按响应类型取原始结构；不再有公开的 `Ex*` Client 行情业务方法。
 
-启用自动重连时，重连握手失败会在退避后继续尝试。首次握手失败直接返回错误。`WithRedial(false)` 禁用重连。`Close()` 停止重连，唤醒已发出请求且仍在等待响应的调用，返回 `net.ErrClosed`。
+启用自动重连时，重连握手失败会在退避后继续尝试。首次握手失败直接返回错误。`WithRedial(false)` 禁用重连。对端断开或调用 `Close()` 时，等待响应的请求优先返回已解码的结果，尚未收到响应则返回 `net.ErrClosed`。重连不会重发旧请求。重新拨号失败不会再次触发上一条连接的断开通知。
+
+`Close()` 会停止重连。底层同步写入（含 `WithWriteWith` 和 `OnWrite`）以及构造时注册的 `WithConnect`、`WithDealMessage`、`WithDisconnect` 回调执行期间，调用 `Close()` 会发起关闭并提前返回，包括其他协程在此期间调用的情况。在 `OnWrite` 内关闭客户端后，请直接返回 `net.ErrClosed`，不要继续调用 `write()`。需要确认清理完成时，在回调和写入结束后，从外部等待单协议连接的 `Done()` 或再次调用统一客户端的 `Close()`。
 
 `SetTimeout()` 配置请求超时。原始 SendFrame、Write 系列及 Done／Closed／Err／GetKey 从具体连接使用，业务接口不包含这些能力。底层 Client、Wait、Logger／Event 及 Reset／Restart／Read 等入口不再公开；日志及重连使用构造选项配置。完整迁移见 [v2 指南](v2-migration.md)。
 
@@ -224,7 +226,7 @@ func addBJIndex(code, name string) error {
 | 方法 | 返回 |
 |---|---|
 | `GetQuote(codes...)` | `[]Quote` |
-| `GetQuoteList(market, category, start, count)` | `[]protocol.QuoteListItem`，仅扩展市场 |
+| `GetQuoteList(market, category, start, count)` | `[]protocol.QuoteListItem`，仅扩展市场。允许空页和短页，返回超过 count 条或含其他市场的记录时整页报错 |
 | `GetKline(category, code, start, count)` | `*KlineResp` |
 | `GetKlineMinute/5Minute/15Minute/30Minute/60Minute/Day/Week/Month/Quarter/Year` | `*KlineResp` |
 | `GetKlineAll/GetKlineUntil`，以及各周期的 `All/Until` 方法 | `*KlineResp` |

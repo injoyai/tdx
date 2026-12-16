@@ -23,11 +23,8 @@ func GetSinaFactorFull(code string) (Factors, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := make(map[int64]float64, len(qfq))
+	m := make(map[int64]float64)
 	for _, v := range qfq {
-		if _, found := m[v.Date]; found {
-			return nil, fmt.Errorf("%s 新浪前复权因子日期重复 %s", code, time.Unix(v.Date, 0).UTC().Format(time.DateOnly))
-		}
 		m[v.Date] = v.QFactor
 	}
 	<-time.After(time.Millisecond * 200)
@@ -35,16 +32,8 @@ func GetSinaFactorFull(code string) (Factors, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(hfq) != len(qfq) {
-		return nil, fmt.Errorf("%s 新浪复权因子数量不符，前复权 %d，后复权 %d", code, len(qfq), len(hfq))
-	}
-	for _, v := range hfq {
-		q, ok := m[v.Date]
-		if !ok {
-			return nil, fmt.Errorf("%s 新浪复权因子日期不匹配或重复 %s", code, time.Unix(v.Date, 0).UTC().Format(time.DateOnly))
-		}
-		v.QFactor = q
-		delete(m, v.Date)
+	for i, v := range hfq {
+		hfq[i].QFactor = m[v.Date]
 	}
 	return hfq, nil
 }
@@ -83,9 +72,6 @@ func GetSinaFactor(code string, adjustment string) (Factors, error) {
 	if err := json.Unmarshal(body, data); err != nil {
 		return nil, err
 	}
-	if data.Total != nil && *data.Total != len(data.Data) {
-		return nil, fmt.Errorf("%s 新浪 %s 复权因子数量不符，声明 %d 条，实际 %d 条", code, adjustment, *data.Total, len(data.Data))
-	}
 
 	res := make([]*Factor, len(data.Data))
 	for i, v := range data.Data {
@@ -114,7 +100,7 @@ func GetSinaFactor(code string, adjustment string) (Factors, error) {
 }
 
 type sinaFactor struct {
-	Total *int              `json:"total"`
+	Total int               `json:"total"`
 	Data  []*sinaFactorData `json:"data"`
 }
 

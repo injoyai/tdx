@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/injoyai/ios/v2"
@@ -895,12 +896,12 @@ func DialHostsRange(hosts []string, op ...client.Option) (cli *StConn, err error
 // DialWith 与服务器建立连接
 func DialWith(dial ios.DialFunc, op ...client.Option) (*StConn, error) {
 	ctx := context.Background()
-	return dialStContexts(ctx, ctx, dial, op...)
+	return dialStContexts(ctx, ctx, nil, dial, op...)
 }
 
-func dialStContexts(lifecycle, initial context.Context, dial ios.DialFunc, op ...client.Option) (*StConn, error) {
+func dialStContexts(lifecycle, initial context.Context, callbacks *atomic.Int32, dial ios.DialFunc, op ...client.Option) (*StConn, error) {
 	c := newStConn(nil)
-	core, err := dialWithContexts(lifecycle, initial, dial, 2*time.Second, protocol.MConnect.Frame, protocol.MHeart.Frame, c.decode, op...)
+	core, err := dialWithContexts(lifecycle, initial, callbacks, dial, 2*time.Second, protocol.MConnect.Frame, protocol.MHeart.Frame, c.decode, op...)
 	if err != nil {
 		return nil, err
 	}

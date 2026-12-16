@@ -442,7 +442,7 @@ func TestReconnectAfterHandshakeFailure(t *testing.T) {
 				c := newMarketClient()
 				defer c.Close()
 				c.standard.dial = func(ctx context.Context) (*StConn, error) {
-					return dialStContexts(c.lifecycle, ctx, dial, WithRedial(mode != "disabled"), WithLevel(LevelNone))
+					return dialStContexts(c.lifecycle, ctx, &c.callbacks, dial, WithRedial(mode != "disabled"), WithLevel(LevelNone))
 				}
 				link, err := c.standardConn()
 				if err != nil {
@@ -513,6 +513,251 @@ func TestCloseAllStopsReconnection(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("read loop kept retrying after CloseAll")
 	}
+}
+
+func TestCloseFromWriteCallback(t *testing.T) {
+	for _, mode := range []string{"direct", "market", "market handshake"} {
+		t.Run(mode, func(t *testing.T) {
+			a, b := net.Pipe()
+			defer b.Close()
+			go io.Copy(io.Discard, b)
+			dial := func(context.Context) (ios.ReadWriteCloser, string, error) {
+				return a, "pipe", nil
+			}
+			var api CommonClient
+			var done <-chan struct{}
+			var writes int
+			hook := func(n *client.Client) {
+				n.OnWrite(func(write func() error) error {
+					writes++
+					if writes == 1 && mode != "market handshake" {
+						return write()
+					}
+					if err := api.Close(); err != nil {
+						t.Error(err)
+					}
+					return net.ErrClosed
+				})
+			}
+			if mode == "direct" {
+				c, err := DialWith(dial, WithRedial(false), WithLevel(LevelNone), hook)
+				if err != nil {
+					t.Fatal(err)
+				}
+				api, done = c, c.Done()
+			} else {
+				c := newMarketClient(WithRedial(false), WithLevel(LevelNone), func(n *client.Client) {
+					n.SetDial(dial)
+					hook(n)
+				})
+				api, done = c, c.closeDone
+			}
+			result := make(chan error, 1)
+			go func() { _, err := api.GetCount(protocol.ExchangeSZ); result <- err }()
+			select {
+			case err := <-result:
+				if !errors.Is(err, net.ErrClosed) {
+					t.Fatal("write callback did not stop request", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Close blocked in OnWrite")
+			}
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("connection cleanup blocked after OnWrite")
+			}
+			if err := api.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCloseFromMessageCallback(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	go func() {
+		readTestFrame(b)
+		if h, _, err := readTestFrame(b); err == nil {
+			writeTestResponse(b, h, []byte{7, 0})
+		}
+	}()
+	ready := make(chan *StConn, 1)
+	closed := make(chan error, 1)
+	c, err := DialWith(func(context.Context) (ios.ReadWriteCloser, string, error) {
+		return a, "pipe", nil
+	}, WithRedial(), WithLevel(LevelNone), client.WithDealMessage(func(_ *client.Client, _ ios.Acker) {
+		closed <- (<-ready).Close()
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready <- c
+	if n, err := c.GetCount(protocol.ExchangeSZ); err != nil || n != 7 {
+		t.Errorf("lost final response: %d %v", n, err)
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close blocked in message callback")
+	}
+	select {
+	case <-c.Done():
+	case <-time.After(time.Second):
+		t.Fatal("callback did not stop the read loop")
+	}
+}
+
+func TestClientNativeDialAndDisconnectClose(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	go func() {
+		readTestFrame(b)
+		if h, _, err := readTestFrame(b); err == nil {
+			writeTestResponse(b, h, []byte{3, 0})
+		}
+	}()
+	var api Client
+	disconnected := make(chan error, 1)
+	api = NewClient(WithRedial(false), WithLevel(LevelNone), func(n *client.Client) {
+		n.SetDial(func(context.Context) (ios.ReadWriteCloser, string, error) {
+			return a, "custom", nil
+		})
+	}, client.WithDisconnect(func(_ *client.Client, _ error) { disconnected <- api.Close() }))
+	done := make(chan error, 1)
+	go func() {
+		n, err := api.GetCount(protocol.ExchangeSZ)
+		if err == nil && n != 3 {
+			err = errors.New("unexpected count")
+		}
+		if err == nil {
+			err = api.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("custom dial or reentrant close blocked")
+	}
+	select {
+	case err := <-disconnected:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("disconnect callback blocked")
+	}
+}
+
+func TestClientCloseFromInitialConnect(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	go io.Copy(io.Discard, b)
+	var c *MarketClient
+	c = newMarketClient(WithRedial(false), WithLevel(LevelNone), func(n *client.Client) {
+		n.SetDial(func(context.Context) (ios.ReadWriteCloser, string, error) {
+			return a, "custom", nil
+		})
+	}, client.WithConnect(func(_ *client.Client) {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	}))
+	done := make(chan error, 1)
+	go func() { _, err := c.GetCount(protocol.ExchangeSZ); done <- err }()
+	select {
+	case <-c.closeDone:
+	case <-time.After(time.Second):
+		t.Fatal("closing from initial callback waited for its own dial")
+	}
+	if err := <-done; !errors.Is(err, net.ErrClosed) || c.standard.link != nil {
+		t.Fatal("published a connection after Close", err)
+	}
+}
+
+func TestDisconnectDrainsWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, resume := make(chan struct{}), make(chan struct{})
+		entered, release := make(chan struct{}), make(chan struct{})
+		peer := make(chan net.Conn, 1)
+		c := pipeTestClient(t, false, func(s net.Conn) {
+			readTestFrame(s)
+			peer <- s
+		}, client.WithWriteWith(func(bs []byte) ([]byte, error) {
+			if len(bs) >= 12 && protocol.Uint32(bs[1:5]) != 0 {
+				close(started)
+				<-resume
+			}
+			return bs, nil
+		}), client.WithDisconnect(func(n *client.Client, _ error) {
+			close(entered)
+			if n.Info.WriteCount != 2 {
+				t.Error("disconnect saw incomplete write statistics", n.Info.WriteCount)
+			}
+			<-release
+		}))
+		request := make(chan error, 1)
+		go func() { _, err := c.GetCount(protocol.ExchangeSZ); request <- err }()
+		<-started
+		(<-peer).Close()
+		synctest.Wait()
+		select {
+		case <-entered:
+			t.Error("disconnected before the in-flight write finished")
+		default:
+		}
+		close(resume)
+		<-entered
+		_, err := c.WriteString("stale")
+		close(release)
+		if !errors.Is(err, net.ErrClosed) || <-request == nil {
+			t.Error("stale write was not rejected", err)
+		}
+		<-c.Done()
+	})
+}
+
+func TestPeerCloseAndFailedReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			readTestFrame(b)
+			readTestFrame(b)
+		}()
+		var dials int
+		var events []error
+		c, err := DialWith(func(context.Context) (ios.ReadWriteCloser, string, error) {
+			dials++
+			if dials == 1 {
+				return a, "first", nil
+			}
+			return nil, "", errors.New("redial failed")
+		}, WithRedial(), WithLevel(LevelNone), func(n *client.Client) {
+			n.OnReconnect(func(int) (time.Duration, error) { return 0, errors.New("stop") })
+		}, client.WithDisconnect(func(_ *client.Client, err error) { events = append(events, err) }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		start := time.Now()
+		_, err = c.GetCount(protocol.ExchangeSZ)
+		if !errors.Is(err, net.ErrClosed) || time.Since(start) != 0 {
+			t.Errorf("request outlived transport: %s %v", time.Since(start), err)
+		}
+		<-c.Done()
+		if dials != 2 || len(events) != 1 || !errors.Is(events[0], io.EOF) || !errors.Is(c.Err(), io.EOF) {
+			t.Fatal("disconnect replayed on failed dial", dials, events, c.Err())
+		}
+	})
 }
 
 func TestCloseWhileWaitingForResponse(t *testing.T) {
@@ -671,6 +916,7 @@ func TestSendFrameLifecycle(t *testing.T) {
 				}
 				return len(data), nil
 			}))
+			c.native.Closer.Reset() // 模拟已成功拨号的连接。
 			c.wrapWriter(c.native)
 			f := &protocol.Frame{Type: protocol.TypeTrade}
 			value, err := c.SendFrame(f, "cached request")
@@ -713,6 +959,7 @@ func TestSendFrameConcurrentImmediateResponses(t *testing.T) {
 		c.waitMu.Unlock()
 		return len(data), nil
 	}))
+	c.native.Closer.Reset() // 模拟已成功拨号的连接。
 	c.wrapWriter(c.native)
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
@@ -741,6 +988,7 @@ func TestSendFrameTimeoutWithBlockedWriter(t *testing.T) {
 		defer close(finished)
 		return len(bs), nil
 	}))
+	c.native.Closer.Reset() // 模拟已成功拨号的连接。
 	c.wrapWriter(c.native)
 	t.Cleanup(func() {
 		close(release)
@@ -809,7 +1057,7 @@ func TestHandshakeBeforeConcurrentWrites(t *testing.T) {
 				return a, "pipe", nil
 			}
 			ctx := context.Background()
-			c, err := dialWithContexts(ctx, ctx, dial, time.Second, setup, protocol.MHeart.Frame, func(*protocol.Response, any) (any, error) { return nil, nil }, WithRedial(), WithDebug(false))
+			c, err := dialWithContexts(ctx, ctx, nil, dial, time.Second, setup, protocol.MHeart.Frame, func(*protocol.Response, any) (any, error) { return nil, nil }, WithRedial(), WithDebug(false))
 			if err != nil {
 				t.Fatal(err)
 			}

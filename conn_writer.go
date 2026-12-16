@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/injoyai/ios/v2"
@@ -15,12 +16,13 @@ import (
 
 // frameWriter 串行化完整写入流程，包括底层客户端的统计字段。
 type frameWriter struct {
-	writer ios.MoreWriter
-	conn   io.Closer
-	gate   chan struct{}
-	server string
-	done   <-chan struct{}
-	err    error // 断开回调写入，受 conn.waitMu 保护。
+	writer    ios.MoreWriter
+	conn      io.Closer
+	gate      chan struct{}
+	server    string
+	done      <-chan struct{}
+	err       error // 断开回调写入，受 conn.waitMu 保护。
+	callbacks *atomic.Int32
 }
 
 // Write 经握手门控和请求超时写入完整字节，重连后仍使用同一入口。
@@ -56,7 +58,6 @@ func (cn *conn) cancelableDial(dial ios.DialFunc) ios.DialFunc {
 	if dial == nil {
 		return nil
 	}
-	cn.writeGate = make(chan struct{}, 1)
 	return func(ctx context.Context) (ios.ReadWriteCloser, string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -72,6 +73,7 @@ func (cn *conn) cancelableDial(dial ios.DialFunc) ios.DialFunc {
 		select {
 		case cn.writeGate <- struct{}{}:
 			if ctx.Err() == nil {
+				cn.initializing.Store(true)
 				return r, key, nil
 			}
 			<-cn.writeGate
@@ -94,7 +96,7 @@ func (cn *conn) wrapWriter(native *client.Client) *frameWriter {
 	}
 	w := &frameWriter{
 		writer: native.MoreWriter, conn: native.Origin(), gate: cn.writeGate,
-		server: native.Key(), done: native.Closer.Done(),
+		server: native.Key(), done: native.Closer.Done(), callbacks: cn.callbacks,
 	}
 	cn.writer = w
 	if cn.output == nil {
@@ -140,8 +142,16 @@ func (w *frameWriter) write(ctx context.Context, bs []byte) (int, error) {
 	select {
 	case w.gate <- struct{}{}:
 		defer func() { <-w.gate }()
+	case <-w.done:
+		return 0, net.ErrClosed
 	case <-ctx.Done():
 		return 0, ctx.Err()
+	}
+	// 门控和关闭信号可能同时就绪。排队时保存的旧连接不得再进入 ios 写入统计。
+	select {
+	case <-w.done:
+		return 0, net.ErrClosed
+	default:
 	}
 	return w.writeLocked(ctx, bs)
 }
@@ -159,6 +169,12 @@ func (w *frameWriter) writeLocked(ctx context.Context, bs []byte) (int, error) {
 		}
 		close(aborted)
 	})
+	// ios 的 OnWrite 是单个可替换的钩子，不能追加收尾回调。覆盖整个同步写入，
+	// 让钩子里的 Close 先返回，写入交还门控后断开流程才能继续。
+	if w.callbacks != nil {
+		w.callbacks.Add(1)
+		defer w.callbacks.Add(-1)
+	}
 	n, err := w.writer.Write(bs)
 	if !stop() {
 		<-aborted

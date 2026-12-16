@@ -180,7 +180,7 @@ func TestInitialDialContextDoesNotBecomeConnectionLifetime(t *testing.T) {
 	defer serverEnd.Close()
 	go io.Copy(io.Discard, serverEnd)
 	ctx, cancel := context.WithCancel(context.Background())
-	c, err := dialStContexts(context.Background(), ctx, func(context.Context) (ios.ReadWriteCloser, string, error) { return clientEnd, "offline-test", nil }, WithRedial(false), WithLevel(LevelNone))
+	c, err := dialStContexts(context.Background(), ctx, nil, func(context.Context) (ios.ReadWriteCloser, string, error) { return clientEnd, "offline-test", nil }, WithRedial(false), WithLevel(LevelNone))
 	if err != nil {
 		cancel()
 		t.Fatal(err)

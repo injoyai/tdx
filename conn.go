@@ -24,35 +24,69 @@ func WithRedial(b ...bool) client.Option {
 // DefaultDialTimeout bounds initial connection attempts, including retries and setup.
 const DefaultDialTimeout = 30 * time.Second
 
-func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, timeout time.Duration, setup, heartbeat func() *protocol.Frame, decode func(*protocol.Response, any) (any, error), op ...client.Option) (*conn, error) {
+// ios 按注册顺序同步分发事件。回调内的 Close 不能等待读取循环或首次拨号返回。
+func trackCallbacks(c *client.Client, active *atomic.Int32, options []client.Option) {
+	if len(options) == 0 {
+		return
+	}
+	mark := func(delta int32) {
+		c.OnConnected(func(*client.Client) { active.Add(delta) })
+		c.OnDisconnect(func(*client.Client, error) { active.Add(delta) })
+		c.OnDealMessage(func(*client.Client, ios.Acker) { active.Add(delta) })
+	}
+	mark(1)
+	c.SetOption(options...)
+	mark(-1)
+}
+
+func dialWithContexts(lifecycle, initial context.Context, callbacks *atomic.Int32, dial ios.DialFunc, timeout time.Duration, setup, heartbeat func() *protocol.Frame, decode func(*protocol.Response, any) (any, error), op ...client.Option) (*conn, error) {
 	ctx, cancel := context.WithCancel(lifecycle)
 	connectCtx, stopConnect := context.WithTimeout(initial, DefaultDialTimeout)
 	stopLifecycle := context.AfterFunc(ctx, stopConnect)
 	defer stopConnect()
 	defer stopLifecycle()
+	// 门面在首次握手前还没有可查询的连接，须从拨号开始共用回调计数。
+	if callbacks == nil {
+		callbacks = new(atomic.Int32)
+	}
 	cli := &conn{
+		callbacks:   callbacks,
 		wait:        wait.New(timeout),
 		waitTimeout: timeout,
 		decode:      decode,
 		pending:     make(map[string]pendingRequest),
 		cancelRun:   cancel,
 		closing:     ctx.Done(),
+		writeGate:   make(chan struct{}, 1),
 	}
 
 	c := client.New(cli.cancelableDial(dial))
 	cli.native = c
 	c.Logger = newConnectionLogger(nil)
 	c.OnDealMessage(cli.handleMessage)
-	c.OnDisconnect(func(_ *client.Client, err error) {
+	c.OnDisconnect(func(c *client.Client, err error) {
+		// ios 拨号失败会复用 Closer，Reset 不清理上一条连接的关闭函数。
+		c.Closer.SetCloseFunc(nil)
 		cli.waitMu.Lock()
 		cli.writer.err = err
 		cli.waitMu.Unlock()
+		// 此时当次 done 已关闭，后续写入会被拒绝。先等已开始的写入更新完统计。
+		// 握手失败时由持有门控的连接回调同步触发断开，不能再次取得门控。
+		if !cli.initializing.Load() {
+			cli.writeGate <- struct{}{}
+			<-cli.writeGate
+		}
 	})
 
 	// ios v2 同步执行连接回调，但不返回回调错误。首次握手沿用建连期限，
 	// 启动 Run 前切换到连接生命周期，此后的失败只关闭当次传输。
 	handshakeCtx := connectCtx
 	c.OnConnected(func(c *client.Client) {
+		// 原生选项 SetDial 可替换 SDK 拨号函数。旧连接已在断开时排空写入，
+		// 仍须在发布新连接前持有门控，直到最后一个连接回调返回。
+		if !cli.initializing.Swap(true) {
+			cli.writeGate <- struct{}{}
+		}
 		w := cli.wrapWriter(c)
 		cli.waitMu.Lock()
 		timeout := cli.waitTimeout
@@ -65,9 +99,12 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		}
 		cli.goHeartbeat(w, heartbeat().Bytes())
 	})
-	c.SetOption(op...)
+	trackCallbacks(c, callbacks, op)
 	// ios 按注册顺序执行连接回调。回调可能读取写入统计，全部返回后才能放行业务帧和心跳。
-	c.OnConnected(func(*client.Client) { <-cli.writeGate })
+	c.OnConnected(func(*client.Client) {
+		cli.initializing.Store(false)
+		<-cli.writeGate
+	})
 	err := c.Dial(connectCtx)
 	if err == nil {
 		// 传输关闭失败会跳过断开回调。Run 尚未启动，收到关闭信号后
@@ -105,29 +142,36 @@ type pendingRequest struct {
 
 // conn 只负责传输、请求关联及连接生命周期，业务编解码由具体协议连接提供。
 type conn struct {
-	decode      func(*protocol.Response, any) (any, error)
-	native      *client.Client // 私有客户端，禁止从具体连接替换协议回调或传输。
-	output      ios.MoreWriter // 稳定写入口，重连只替换内部连接快照。
-	wait        *wait.Entity   //内部响应关联；请求超时通过 SetTimeout 配置
-	pending     map[string]pendingRequest
-	msgID       uint32 //消息id,使用SendFrame自动累加
-	waitMu      sync.Mutex
-	waitTimeout time.Duration
-	writer      *frameWriter
-	writeGate   chan struct{}
-	cancelRun   context.CancelFunc
-	closing     <-chan struct{}
+	decode       func(*protocol.Response, any) (any, error)
+	native       *client.Client // 私有客户端，禁止从具体连接替换协议回调或传输。
+	output       ios.MoreWriter // 稳定写入口，重连只替换内部连接快照。
+	wait         *wait.Entity   //内部响应关联；请求超时通过 SetTimeout 配置
+	pending      map[string]pendingRequest
+	msgID        uint32 //消息id,使用SendFrame自动累加
+	waitMu       sync.Mutex
+	waitTimeout  time.Duration
+	writer       *frameWriter
+	writeGate    chan struct{}
+	initializing atomic.Bool
+	callbacks    *atomic.Int32
+	cancelRun    context.CancelFunc
+	closing      <-chan struct{}
 }
 
-// Close 取消整个连接生命周期，关闭后不再重连。
+// Close 取消整个连接生命周期，关闭后不再重连。同步回调执行期间通过 Done 等待退出。
 func (cn *conn) Close() error {
+	return cn.close(cn.callbacks == nil || cn.callbacks.Load() == 0)
+}
+
+func (cn *conn) close(wait bool) error {
 	if cn.cancelRun != nil {
 		cn.cancelRun()
-		cn.waitMu.Lock()
-		w := cn.writer
-		cn.waitMu.Unlock()
+		w := cn.currentWriter()
 		if w != nil && w.conn != nil {
 			_ = w.conn.Close() // 解除读取阻塞，由读取协程结束当次连接。
+		}
+		if !wait {
+			return nil
 		}
 		<-cn.native.Done()
 	}
@@ -277,9 +321,16 @@ func (cn *conn) SendFrameContext(parent context.Context, f *protocol.Frame, cach
 	case r := <-done:
 		return r.value, r.err
 	case <-cn.closing:
-		return nil, net.ErrClosed
+	case <-w.done:
 	case <-ctx.Done():
 		return nil, timeoutError()
+	}
+	// 收到响应后紧接着断线时，优先交付当前请求已经解码的结果。
+	select {
+	case r := <-done:
+		return r.value, r.err
+	default:
+		return nil, net.ErrClosed
 	}
 }
 

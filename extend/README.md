@@ -21,8 +21,6 @@ local.ReadDay／ReadMinute1／ReadMinute5 拒绝非完整 32 字节记录、非�
 
 `spider.GetTHSDayKline` 及其 Full/FactorFull 组合接口统一返回整数手成交量。同花顺数量必须是可表示的非负整数股数且能整除 100，否则报错。Full 的不复权数据通过 `KlineResp.Klines()` 适配。
 
-同花顺地址只传六位代码。只有 `protocol.AddPrefix` 能还原请求市场的代码才会发送。例如 `000001` 对应 `sz.000001`，传入 `sh.000001` 会在请求前报错。`GetTHSDayKline` 将日期和对应价量一起按交易日升序返回。日期无效、交易日重复或价格非有限时返回错误。
+同花顺地址只传六位代码，调用前请确认数据源返回的市场与请求一致。相同的六位代码可能对应不同证券，例如 `sz.000001` 和 `sh.000001`。
 
-`GetTHSDayKlineFull` 以不复权日线的交易日顺序排列三组数据，在东八区匹配日期并补充成交额。`GetTHSDayKlineFactorFull` 还会拒绝零值或非有限的不复权收盘价，以及溢出的计算结果。同花顺组合查询和 `GetSinaFactorFull` 遇到日期缺失或重复时返回错误，不用 0 填补。
-
-新浪前、后复权响应若声明 `total`，其值必须与该响应的 `data` 条数一致，否则 `GetSinaFactor` 和 `GetSinaFactorFull` 返回错误。未声明 `total` 时按实际条数解析。
+`GetTHSDayKlineFull` 按日期将不复权成交额补到前、后复权日线。`GetSinaFactorFull` 按后复权记录的日期查找前复权因子。日期缺失时对应值可能为零，请核对各组交易日、因子和成交额后再使用。

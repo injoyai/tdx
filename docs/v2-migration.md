@@ -112,6 +112,8 @@ SDK 查询中的市场键不区分大小写，规范查询输出使用小写市�
 
 原生 `WithConnect` 和 `WithDealMessage` 回调会追加执行。SDK 在同步连接回调全部返回后才放行业务写入和心跳。请及时返回，避免在回调内同步等待同一连接的请求。报表和板块文件的 `BlockInfoResp.Data` 与消息回调收到的原始帧各自持有独立数据。
 
+对端断开时，仍在等待响应且没有收到结果的请求会返回 `net.ErrClosed`。在底层同步写入（包括 `OnWrite`）或构造时注册的连接、消息和断开回调执行期间，`Close()` 发起关闭后即返回。需要确认退出时，在写入和回调结束后等待具体连接的 `Done()` 或再次调用统一客户端的 `Close()`。扩展行情 `GetQuoteList` 会拒绝混入其他市场或超过请求条数的响应。
+
 ios v2.0.16 会忽略 `client.WithWriteWith` 转换函数返回的错误。若要在写入前拒绝发送，请通过 `c.OnWrite(func(write func() error) error { … })` 返回错误，只在允许发送时调用 `write()`。
 
 ## 日志改为标准库
@@ -580,4 +582,4 @@ difference := math.Abs(k.High - k.Low)
 
 `KlineResp.Klines()` 将统一成交量换算为整数手，可用于 `protocol.ApplyQFQ`、`protocol.ApplyHFQ`、`VWAP()` 和 `local.Write*`。无法无损换算为整数手时返回错误。复权保留输入量额，调用方须先归一化输入。
 
-`spider.GetTHSDayKline` 不再舍入成交量：源股数不是非负整数、溢出或不能整除 100 时返回错误；Full 系列的不复权数据也统一为整数手。调用同花顺接口前请确认六位代码能按 `protocol.AddPrefix` 还原请求市场。同花顺组合查询和新浪因子合并要求交易日一一匹配，详见[第三方数据源](../extend/README.md#第三方数据源)。
+`spider.GetTHSDayKline` 遇到非整数股数、负数、溢出或无法整除 100 的数量时返回错误。Full 系列的不复权数据也统一为整数手。使用组合查询时请自行核对市场和交易日，详见[第三方数据源](../extend/README.md#第三方数据源)。

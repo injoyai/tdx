@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/injoyai/ios/v2/client"
@@ -128,6 +129,7 @@ type MarketClient struct {
 // marketState is shared by request views; connection ownership stays with the client.
 type marketState struct {
 	mu         sync.Mutex
+	callbacks  atomic.Int32
 	dialing    sync.WaitGroup
 	standard   connectionSlot[*StConn]
 	extended   connectionSlot[*ExConn]
@@ -158,27 +160,23 @@ func NewClient(options ...client.Option) Client {
 }
 
 func newMarketClient(options ...client.Option) *MarketClient {
+	state := &marketState{closeDone: make(chan struct{})}
 	op := append([]client.Option{WithRedial()}, options...)
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &MarketClient{
-		marketState: &marketState{
-			lifecycle: ctx,
-			cancel:    cancel,
-			standard: connectionSlot[*StConn]{
-				gate: make(chan struct{}, 1),
-				dial: func(initial context.Context) (*StConn, error) {
-					return dialStContexts(ctx, initial, NewRangeDial(hostAddrs(Hosts, Hosts, stPort)), op...)
-				},
-			},
-			extended: connectionSlot[*ExConn]{
-				gate: make(chan struct{}, 1),
-				dial: func(initial context.Context) (*ExConn, error) {
-					return dialExContexts(ctx, initial, NewRangeDial(hostAddrs(ExHosts, ExHosts, ExPort)), op...)
-				},
-			},
-			closeDone: make(chan struct{}),
+	state.lifecycle, state.cancel = ctx, cancel
+	state.standard = connectionSlot[*StConn]{
+		gate: make(chan struct{}, 1),
+		dial: func(initial context.Context) (*StConn, error) {
+			return dialStContexts(ctx, initial, &state.callbacks, NewRangeDial(hostAddrs(Hosts, Hosts, stPort)), op...)
 		},
 	}
+	state.extended = connectionSlot[*ExConn]{
+		gate: make(chan struct{}, 1),
+		dial: func(initial context.Context) (*ExConn, error) {
+			return dialExContexts(ctx, initial, &state.callbacks, NewRangeDial(hostAddrs(ExHosts, ExHosts, ExPort)), op...)
+		},
+	}
+	c := &MarketClient{marketState: state}
 	c.queries = &queries{client: c}
 	return c
 }
@@ -278,25 +276,37 @@ func (c *MarketClient) SetTimeout(t time.Duration) {
 	}
 }
 
-// Close 禁止再次建连，并等待两类底层连接关闭；可重复或并发调用。
+// Close 禁止再次建连，可重复或并发调用。同步回调执行期间由后台等待两类连接退出。
 func (c *MarketClient) Close() error {
 	c.mu.Lock()
+	inCallback := c.callbacks.Load() > 0
 	if c.closed {
-		done := c.closeDone
 		c.mu.Unlock()
-		<-done
+		if inCallback {
+			return nil
+		}
+		<-c.closeDone
 		return c.closeErr
 	}
 	c.closed = true
 	c.cancel()
 	st, ex := c.standard.link, c.extended.link
 	c.mu.Unlock()
+	if inCallback {
+		// 首次拨号和重连都可能在回调中关闭门面，等退出回调后才能完成清理。
+		go c.finishClose(st, ex)
+		return nil
+	}
+	return c.finishClose(st, ex)
+}
+
+func (c *MarketClient) finishClose(st *StConn, ex *ExConn) error {
 	var err error
 	if st != nil {
-		err = st.Close()
+		err = st.conn.close(true)
 	}
 	if ex != nil {
-		err = errors.Join(err, ex.Close())
+		err = errors.Join(err, ex.conn.close(true))
 	}
 	c.dialing.Wait()
 	c.mu.Lock()

@@ -50,6 +50,41 @@ func TestQuoteListValidationShared(t *testing.T) {
 	}
 }
 
+func TestQuoteListChecksResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		markets []byte
+		count   uint16
+		valid   bool
+	}{
+		{"empty", nil, 1, true},
+		{"short", []byte{31}, 2, true},
+		{"mixed markets", []byte{31, 49}, 2, false},
+		{"too many rows", []byte{31, 31}, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := respondingExConn(t, func(_, _ []byte) []byte {
+				body := protocol.Bytes(uint16(len(tc.markets)))
+				for j, market := range tc.markets {
+					row := make([]byte, 300)
+					row[0] = market
+					copy(row[1:], fmt.Sprintf("%05d", j+1))
+					body = append(body, row...)
+				}
+				return body
+			})
+			rows, err := c.GetQuoteList(31, 2, 0, tc.count)
+			if tc.valid {
+				if err != nil || len(rows) != len(tc.markets) {
+					t.Fatal(len(rows), err)
+				}
+			} else if err == nil || rows != nil {
+				t.Fatal("accepted invalid quote page", len(rows), err)
+			}
+		})
+	}
+}
+
 func TestMarketClientQuoteListUsesExtendedConnection(t *testing.T) {
 	want := protocol.MEx.FrameQuoteList(31, 7, 1)
 	c := marketTestClient(t, nil, func(h, b []byte) []byte {
