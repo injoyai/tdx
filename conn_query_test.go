@@ -98,9 +98,9 @@ func TestCodeListsAndReports(t *testing.T) {
 			}
 			ex := binary.LittleEndian.Uint16(b)
 			exchanges <- ex
-			codes := []string{"600000", "510300", "000001", "880001", "900901"}
+			codes := []string{"600000", "510300", "000001", "880001", "900901", "551000", "999997", "999998"}
 			if ex == 0 {
-				codes = []string{"000001", "159001", "399001", "200012"}
+				codes = []string{"000001", "159001", "399001", "200012", "201872", "180101", "181001"}
 			}
 			data := make([]byte, 2+29*len(codes))
 			binary.LittleEndian.PutUint16(data, uint16(len(codes)))
@@ -119,8 +119,8 @@ func TestCodeListsAndReports(t *testing.T) {
 		want []string
 	}{
 		{"stocks", c.GetStockCodeAll, []string{"sh.600000", "sz.000001", "bj.920001"}},
-		{"etfs", c.GetETFCodeAll, []string{"sh.510300", "sz.159001"}},
-		{"indexes", c.GetIndexCodeAll, []string{"sh.000001", "sh.880001", "sz.399001", "bj.899601", "bj.899050"}},
+		{"etfs", c.GetETFCodeAll, []string{"sh.510300", "sh.551000", "sz.159001", "sz.180101", "sz.181001"}},
+		{"indexes", c.GetIndexCodeAll, []string{"sh.000001", "sh.880001", "sh.999997", "sh.999998", "sz.399001", "bj.899601", "bj.899050"}},
 	} {
 		got, err := tc.get()
 		if err != nil || !reflect.DeepEqual(got, tc.want) {

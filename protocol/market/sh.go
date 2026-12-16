@@ -48,11 +48,10 @@ func (shFund) Match(code string) bool {
 		return false
 	}
 	switch code[:2] {
-	case "50", "51", "52", "53", "56", "58": //55不是
+	case "50", "51", "52", "53", "56", "58":
 		return true
 	}
-
-	return false
+	return code[:3] == "551" // 科创债 ETF
 }
 
 func (shFund) Rules(Instrument) (InstrumentRules, error) {
@@ -65,7 +64,8 @@ func (shIndex) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
-	return code[:3] == "000" || code == "999999"
+	// 通达信另用 999997 至 999999 表示 B 股指数、A 股指数和上证指数。
+	return code[:3] == "000" || (code >= "999997" && code <= "999999")
 }
 
 func (shIndex) Rules(Instrument) (InstrumentRules, error) {

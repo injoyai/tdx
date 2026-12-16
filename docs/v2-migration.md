@@ -15,7 +15,8 @@ SDK 查询中的市场键不区分大小写，规范查询输出使用小写市�
 
 - 扩展代码最多 9 字节，美股须含字母，期货合约须同时含字母和数字，期货类指数接受 `qhz.IMCI`。`CodeKey()` 对已注册品种输出完整键，例如 `cff/future.IF2609`、`qhz/index.IMCI`、`csi/index.000300` 和 `wi/index.A_IXIC`。自定义市场保留自己的代码规则。
 - `Instrument.CodeKey()` 返回完整市场键形式，例如 `sh/stock.600000`。`QueryCode()` 可用于再次查询，保留已确定的港股路由。`AddPrefix` 仅供主动转换裸数字，返回点分隔代码。独立的交易所参数仍按 `ParseExchange` 解析。
-- 沪市 `900xxx` 和深市 `200xxx` 从 `SecurityOther` 改为 `protocol.SecurityBShare`。`CodeKey()` 返回 `sh/bshare.900901`、`sz/bshare.200012` 等完整键。原有带市场的简写和存储键不变。`IsStock` 和 `GetStockCodeAll` 仍只匹配 A 股。
+- 沪市 `900xxx` 和深市 `20xxxx` 从 `SecurityOther` 改为 `protocol.SecurityBShare`。`CodeKey()` 返回 `sh/bshare.900901`、`sz/bshare.200012` 等完整键。原有带市场的简写和存储键不变。`IsStock` 和 `GetStockCodeAll` 仍只匹配 A 股。
+- 原先归为 `SecurityOther` 的上海 `551xxx` 和深圳 `180101–180999`、`181001–181999` 现归为 `SecurityFund`，上海 `999997`、`999998` 归为 `SecurityIndex`。缓存名录的应用需刷新分类。如果旧版曾按非指数格式写入这两个指数别名的本地文件，读取前请核实成交量单位。
 - 品类键由注册表生成。多品类共用路由时，路由 ID 不能占用品类键。多路由须各有独立 ID，不能占用共享简称或其他编号的品类键。
 
 ## 自定义市场定义变更
@@ -188,7 +189,7 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 
 注册和执行内置分钟步骤统一检查 `rules.SupportsAuction(route.Session)`。两项都需要标准协议、`protocol.DomesticSession`、一分钟分页支持和 `AuctionMinute=true`。`StockRules()` 和 `FundRules()` 已声明该能力。直接在 `Rules` 中声明不支持的步骤会导致注册失败。通过 `Use` 按路由启用时，仅对支持该能力的品类生效。
 
-沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。A 股、B 股、指数、ETF/LOF、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取。期货市场键使用各自交易所简称。
+沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。A 股、B 股、指数、基金、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取。期货市场键使用各自交易所简称。
 
 `KlineInfo.ToStorageVolume` 现在返回 `(int64, error)`，调用方须处理零/负倍率、负数量和溢出错误，不再对零值配置偷偷采用 ×100。期货、美股的统一成交量分别为张数和股数；港股分钟 K 线采用 ×100。标准分钟 K 线不再先除 100 再乘倍率，原量槽与倍率一次组合且保留余数（量槽 150 的股票分钟仍为 150 股，旧实现会截断为 100）；受影响的历史数据应按新口径重新拉取或核对。
 
@@ -323,7 +324,7 @@ _ = vwap
 
 `GetKlineMinuteUntil(code, stop)` 默认返回原生分钟，所有内置市场的分钟中间件初始为空。需要拆竞价时先调用 `protocol.MarketSH.Use(protocol.SplitAuction)` 并检查错误，深圳、北京分别注册。参见[运行时配置](unified-client.md#分钟中间件)。如需始终跳过分钟中间件，使用 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。单页、全量和区间查询行为不变。
 
-`Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北 A 股和沪深 ETF/LOF 遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
+`Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北 A 股和沪深基金遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
 
 声明 `MinuteClockWrap` 的市场，日内 K 线在 `GetKlineAll`、`GetKlineUntil` 和 `GetKlineRange` 中保留同一源日期内的报文顺序。回调由新到旧检查，命中后保留该记录和后续记录。对应的分周期方法遵循相同规则。其他市场及日线以上周期按 `Time` 升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
 

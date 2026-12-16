@@ -169,7 +169,7 @@ type StClient interface {
 	GetCompanyCategory(code string) ([]protocol.CompanyCategory, error)
 	// GetCompanyContent 按目录中的文件名、字节偏移和长度获取标准 F10 文本。
 	GetCompanyContent(code, filename string, start, length uint32) (string, error)
-	// GetETFCodeAll 获取沪深 ETF/LOF 代码，返回值带市场前缀。
+	// GetETFCodeAll 获取沪深基金代码，含 ETF、LOF 和公募 REITs，返回值带市场前缀。
 	GetETFCodeAll() ([]string, error)
 	// GetFinanceInfo 获取标准证券财务信息，不支持可转债。字段单位见 protocol.FinanceInfo。
 	GetFinanceInfo(code string) (*protocol.FinanceInfo, error)

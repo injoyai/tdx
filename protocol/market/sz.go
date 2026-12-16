@@ -25,7 +25,10 @@ func (szFund) Match(code string) bool {
 	if len(code) != 6 {
 		return false
 	}
-	return code[:2] == "15" || code[:2] == "16"
+	// 深交所不动产基金分两段分配，181000 不在其中。
+	return code[:2] == "15" || code[:2] == "16" ||
+		(code >= "180101" && code <= "180999") ||
+		(code >= "181001" && code <= "181999")
 }
 
 func (szFund) Rules(Instrument) (InstrumentRules, error) {
@@ -76,7 +79,7 @@ func (szStock) Rules(Instrument) (InstrumentRules, error) {
 type szBShare struct{ sz }
 
 func (szBShare) Match(code string) bool {
-	return len(code) == 6 && strings.HasPrefix(code, "200")
+	return len(code) == 6 && strings.HasPrefix(code, "20")
 }
 
 func (szBShare) Rules(Instrument) (InstrumentRules, error) {

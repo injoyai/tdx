@@ -146,7 +146,7 @@ return err
 | `sh/bshare.900901`、`sz/bshare.200012` | 沪深 B 股，也可用 `sh900901`、`sz.200012` |
 | `bj.920001`、`bj/index.899050` | 标准北交所 |
 | `sh/index.000001`、`sz/index.399001`、`sh/block.880741` | 指数、板块 |
-| `sh/fund.510300`、`sz/fund.159915` | 沪深 ETF |
+| `sh/fund.551000`、`sz/fund.159915`、`sz/fund.180101` | 沪深基金，含 ETF、LOF 和公募 REITs |
 | `sh/bond.110075`、`sz/bond.123126` | 沪深可转债 |
 | `sh.019001`、`sz.131810` | 可解析的其他标准品种，缺少成交量倍率时行情查询报错 |
 | `hk.00700`、`hk/stock.00700` | 扩展港股 31 |
@@ -158,6 +158,8 @@ return err
 | `cff.IF2609` | 扩展中金 47 |
 | `czc.SR2609`、`dce.A2609`、`shf.cu2609`、`gfe.SI2609` | 扩展 28、29、30、66 |
 | `qhz.IMCI`、`qhz.T001` | 扩展期货类指数 42，支持纯字母和字母数字代码 |
+
+`IsETF` 和 `GetETFCodeAll` 按沪深基金品类筛选，包含上海 `551xxx` 科创债 ETF，以及深圳 `180101–180999`、`181001–181999` 不动产基金。上海 `999997`、`999998`、`999999` 分别按 B 股指数、A 股指数、上证指数处理。查询和名录保留原代码，不合并同一指数的不同代码。
 
 市场简称和完整市场键不区分大小写，规范输出使用小写。按第一个点分隔市场键和代码主体，例如 `US.BRK.B` 解析为 `us.BRK.B`。完整市场键和沪深北以外的市场须使用点。中文名称、数字市场号和市场后缀均无效。标准代码为 6 位数字，扩展代码最多 9 个 ASCII 字节。
 
@@ -251,7 +253,7 @@ func addBJIndex(code, name string) error {
 
 | 市场 | `TimeZone` | `CloseTime` | `SourceTimeZone` |
 |---|---|---|---|
-| 国内股票、指数、ETF/LOF、可转债、其他国内品种、板块及当前接入的国内期货 | `Asia/Shanghai` | `15:30` | 留空 |
+| 国内股票、指数、基金、可转债、其他国内品种、板块及当前接入的国内期货 | `Asia/Shanghai` | `15:30` | 留空 |
 | 港股、港股指数 | `Asia/Hong_Kong` | `16:10` | 留空 |
 | 美股 | `America/New_York` | `20:00` | `Asia/Shanghai` |
 
@@ -327,7 +329,7 @@ for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, pro
 }
 ```
 
-**选择生效范围。** 市场步骤先执行，品种步骤随后执行。以下配置仅为沪市股票注册补线步骤，沪市 ETF/LOF 仍然只拆竞价。
+**选择生效范围。** 市场步骤先执行，品种步骤随后执行。以下配置仅为沪市股票注册补线步骤，沪市基金仍然只拆竞价。
 
 ```go
 if err := protocol.MarketSH.Use(protocol.SplitAuction); err != nil {
@@ -348,7 +350,7 @@ if err := protocol.MarketID("sh/stock").Use(protocol.TradeFallback); err != nil 
 
 用 `instrument.Rules()` 读取实际列表。`rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 表示已启用拆分。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
 
-内置市场中，沪深北 A 股和沪深 ETF/LOF 支持这两个步骤。启用 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。
+内置市场中，沪深北 A 股和沪深基金支持这两个步骤。启用 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。
 
 自定义市场也可以直接在 `Rules` 中排列中间件。下面用标准股票规则在拆竞价后检查成交量。返回的步骤先于 `Use` 追加的步骤执行。
 
@@ -530,7 +532,7 @@ func RegisterExample() error {
 
 ### 配置行情规则
 
-标准协议可从 `protocol.StockRules()`、`protocol.FundRules()`、`protocol.IndexRules()` 或 `protocol.BondRules()` 取得基础规则，再按品类调整。扩展协议用 `protocol.ExtendedRules(kind)`。仅修改 `Security` 不会自动切换能力或倍率。读取具体证券的规则时用 `instrument.Rules()`，例如沪深 ETF/LOF 还会指定报价精度和分时价格除数。
+标准协议可从 `protocol.StockRules()`、`protocol.FundRules()`、`protocol.IndexRules()` 或 `protocol.BondRules()` 取得基础规则，再按品类调整。扩展协议用 `protocol.ExtendedRules(kind)`。仅修改 `Security` 不会自动切换能力或倍率。读取具体证券的规则时用 `instrument.Rules()`，例如沪深基金还会指定报价精度和分时价格除数。
 
 | `InstrumentRules` 字段 | 作用 |
 |---|---|
@@ -548,7 +550,7 @@ func RegisterExample() error {
 - 标准行情 K 线的原始量槽须为能用 `int64` 表示的非负整数，成交额须为有限非负数。任一记录不符合要求或指数成交量换算溢出时，解码返回错误，整页不返回部分数据。
 - 统一价格为 `float64`，使用证券原币种/报价单位；标准 `protocol` 模型的价格与成交额也为浮点元值，整数差值在解码边界换算，扩展浮点价格保留底层精度。没有汇率换算，也不把美元、港币或指数点标为人民币元。
 - 统一结果移除 `VolumeUnit`，`Volume`、`BidVolume`、`AskVolume` 对股票、ETF 使用股或份，可转债使用债券张数，期货使用合约张数。标准股票/ETF K 线、报价、分时和分笔的百股量乘 100。标准分钟 K 线按原始量槽与倍率一次组合换算，不再先除 100 再乘倍率，余数不再丢失（量槽 150 的股票分钟仍为 150 股）。标准指数的日、周、月、季、年线解码量乘 100，与统一报价的换算口径一致；`Standard.Volume` 和 `StandardResponse()` 保留解码量。标准指数日内 K 线的量槽位近似成交额的缩放值，统一 `Volume=0` 表示缺少可用成交量，OHLC 和成交额照常返回。港股主板及香港基金的日线和分钟线（含区间线）解码量 ×100，周月季年 ×10000。美股日线和分钟线为股，周月季年解码量 ×100。期货解码量为张。港股股票和基金的报价、分时和分笔量分别为股和份。
-- 沪市 B 股（`900xxx`）按美元报价，报价、分时和分笔价格精度为三位小数。深市 B 股（`200xxx`）按港元报价，精度为两位小数。K 线沿用原币价格，统一成交量以股为单位。类型 9 日线量只精确到整手，每手 100 股。
+- 沪市 B 股（`900xxx`）按美元报价，报价、分时和分笔价格精度为三位小数。深市 B 股（`20xxxx`）按港元报价，精度为两位小数。K 线沿用原币价格，统一成交量以股为单位。类型 9 日线量只精确到整手，每手 100 股。
 - 沪市板块指数的 `TypeKlineDay` 和 `TypeKlineDay2` 都请求类型 4。日线 `Standard.Volume` 保留手数，统一 `List` 的 `Volume` 为股数，每手 100 股。日内 K 线（含区间查询）保留价格与成交额，`Fields.Volume=false`，统一 `Volume=0` 表示成交量不可用。周、月、季、年线仍保留协议解码量。
 - 通过 `protocol.Instrument.Rules()` 获取对应证券的量价规则。`Kline(category, mode)` 返回映射后的协议周期、成交量倍率、金额字段及其倍率，普通和区间请求分别使用 `KlinePage` 与 `KlineRange`。`Day.VolumeScale`、`Minute.VolumeScale` 和 `LongVolumeScale` 分别对应日线、分钟线和周月季年线，`KlineVolumeScale(category)` 按周期选用，`HasKlineVolume(category)` 标记可用的成交数量。各自规则的 `VolumeScale` 用于报价（含五档）以及数量槽位确认为成交量的分时和分笔。成交量转换拒绝零/负倍率、负数量和整数溢出。
 - 沪深北未匹配品种规则的代码仍可解析和列入名录。若 `Fields.Volume=true` 且缺少有效倍率，报价、K 线、分时和分笔查询返回错误。批量报价中任一证券校验失败，整批返回错误。
@@ -561,8 +563,8 @@ func RegisterExample() error {
 - 美股日线采用实际周期 4；AAPL 单根、多根请求对比及 MSFT 样本与独立报价确认量为股。原周期 9 的量值依请求数量变化，不能用固定乘数修复。
 - 美股、标准指数和板块指数的统一报价保留行情摘要，五档价量数组全零。原始 `Extended` 或 `Standard` 仍可用于检查报文槽位。
 - `GetQuote` 的标准报价只用 `Standard.Kline` 保存量价摘要。`Standard.Kline.Time` 为 Go 零值，直接用 `encoding/json` 编码会保留零值。报价文本省略该时间。`Standard.ServerTime` 保留 `Reserved0` 的十进制字符串，不能据此确定报价日期或新鲜度。
-- 沪深 ETF/LOF 标准报价按三位小数校准。仍需要动态精度的品种沿用代码表。
-- 沪深 ETF/LOF 的 `GetMinute` 和 `GetHistoryMinute` 返回的 `Minute.Price` 单位为元/份。`Standard.Price` 和 `StandardResponse()` 保留标准分时解码值，统一价格为该值的十分之一。例如原始解码价为 `40.77` 时，统一价格为 `4.077`。
+- 沪深基金标准报价按三位小数校准。仍需要动态精度的品种沿用代码表。
+- 沪深基金的 `GetMinute` 和 `GetHistoryMinute` 返回的 `Minute.Price` 单位为元/份。`Standard.Price` 和 `StandardResponse()` 保留标准分时解码值，统一价格为该值的十分之一。例如原始解码价为 `40.77` 时，统一价格为 `4.077`。
 - K 线 `Amount` 为指针。标准行情、港股主板（市场 31）、香港基金（市场 49）、美股（市场 74）和港股指数的日线（扩展周期 4）、1/5/15/30/60 分钟线及周、月、季、年线返回原币种成交额。扩展成交额保留源协议的 float32 精度。协议不提供金额时为 nil。期货持仓、结算价等原始字段保留在 `Extended` 中。
 - 分笔公共 `Direction` 为 1 买、-1 卖、0 中性或方向未知。港股主板和香港基金按港股标记解码，未知标记的 `NatureName` 为空。美股方向暂为 0，保留原始 `Extended.Nature`。期货继续解码开平仓性质。港股主板、香港基金、美股和国内期货合约的扩展分笔价格按市场配置以 `Extended.Price ÷ 1,000` 转为原币种或报价单位。期货指数的分笔价格尺度待确认，公开 `Price` 为 nil。原始整数保留。
 - 每条数据的 `Standard` 或 `Extended` 保留完整的对应底层结构，避免丢失涨跌家数、均价、持仓、增仓、开平性质等特有信息。

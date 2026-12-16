@@ -420,7 +420,7 @@ func (c *StConn) GetStockCodeAll() ([]string, error) {
 	return c.codeList(protocol.IsStock, protocol.ExchangeSH, protocol.ExchangeSZ, protocol.ExchangeBJ)
 }
 
-// GetETFCodeAll 获取所有ETF代码,带前缀例sz.159399
+// GetETFCodeAll 按基金品类筛选沪深名录，返回带市场前缀的代码。
 func (c *StConn) GetETFCodeAll() ([]string, error) {
 	return c.codeList(protocol.IsETF, protocol.ExchangeSH, protocol.ExchangeSZ)
 }

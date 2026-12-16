@@ -129,7 +129,7 @@ func TestRouteReturnsIsolatedReport(t *testing.T) {
 }
 
 func TestBShareCodes(t *testing.T) {
-	for _, code := range []string{"sh.900901", "sz.200012"} {
+	for _, code := range []string{"sh.900901", "sz.200012", "sz.201872"} {
 		if AddPrefix(code[3:]) != code || IsStock(code) {
 			t.Fatalf("unexpected B share classification for %s", code)
 		}
@@ -137,6 +137,33 @@ func TestBShareCodes(t *testing.T) {
 	for _, code := range []string{"900901", "200012", "sh/stock.900901", "sz/stock.200012", "sh/bshare.600000", "sz/bshare.900901"} {
 		if _, err := ParseInstrument(code); err == nil {
 			t.Errorf("unexpectedly accepted %s", code)
+		}
+	}
+}
+
+func TestDomesticProductRanges(t *testing.T) {
+	for _, tc := range []struct {
+		key   ID
+		codes []string
+	}{
+		{"sh/fund", []string{"551000", "551900", "551999"}},
+		{"sz/fund", []string{"180101", "180999", "181001", "181999"}},
+		{"sz/bshare", []string{"201872", "209999"}},
+		{"sh/index", []string{"999997", "999998", "999999"}},
+	} {
+		for _, code := range tc.codes {
+			i, err := tc.key.ParseInstrument(code)
+			if err != nil || i.CodeKey() != tc.key.String()+"."+code {
+				t.Errorf("%s.%s: %v, %v", tc.key, code, i, err)
+			}
+			if _, err := ParseInstrument(code); err == nil {
+				t.Errorf("accepted bare code %s", code)
+			}
+		}
+	}
+	for _, code := range []string{"sh.550999", "sh.552000", "sh.999996", "sz.180100", "sz.181000", "sz.182000", "sz.199999", "sz.210000"} {
+		if i, err := ParseInstrument(code); err != nil || i.Kind() != SecurityOther {
+			t.Errorf("%s: kind=%s, err=%v", code, i.Kind(), err)
 		}
 	}
 }

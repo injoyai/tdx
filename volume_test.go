@@ -250,7 +250,7 @@ func TestBShareUnits(t *testing.T) {
 	if err != nil || len(q) != 3 || q[0].Price != 10 || q[1].Price != 1 || q[2].Price != 10 {
 		t.Fatal(q, err)
 	}
-	for code, price := range map[string]float64{"sh.900901": 1, "sz/bshare.200012": 10} {
+	for code, price := range map[string]float64{"sh.900901": 1, "sz/bshare.200012": 10, "sz/bshare.201872": 10} {
 		for category, volume := range map[uint8]int64{protocol.TypeKlineDay: 10000, protocol.TypeKlineWeek: 10000, protocol.TypeKlineMinute: 100} {
 			r, err := c.GetKline(category, code, 0, 1)
 			if err != nil || r.Count != 1 || r.List[0].Volume != volume || r.List[0].Close != 10 {
@@ -456,7 +456,7 @@ func TestStandardFundMinutePrice(t *testing.T) {
 		// 分时价格首值 1906，下一笔差值 -7。标准解码保留 19.06 和 18.99。
 		return []byte{2, 0, 0, 0, 0, 0, 0xb2, 0x1d, 0, 2, 0x47, 0, 3}
 	}, nil)
-	for _, code := range []string{"sh.510300", "sz.159915", "sh/fund.501018", "sz/fund.161725"} {
+	for _, code := range []string{"sh.510300", "sz.159915", "sh/fund.501018", "sz/fund.161725", "sh/fund.551000", "sz/fund.180101", "sz/fund.181001"} {
 		for _, date := range []string{"", "20261211"} {
 			var r *MinuteResp
 			var err error
@@ -492,7 +492,7 @@ func TestStandardIndexTickAmount(t *testing.T) {
 		}
 		return testStandardBar(true)
 	}, nil)
-	for _, code := range []string{"sh.000001", "sz.399001", "bj.899050"} {
+	for _, code := range []string{"sh.000001", "sh/index.999997", "sh/index.999998", "sz.399001", "bj.899050"} {
 		for _, historical := range []bool{false, true} {
 			var minute *MinuteResp
 			var trade *TradeResp

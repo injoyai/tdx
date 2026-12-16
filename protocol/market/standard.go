@@ -133,7 +133,7 @@ func FundRules() InstrumentRules {
 
 func domesticFundRules() InstrumentRules {
 	rules := FundRules()
-	// 沪深 ETF/LOF 固定三位小数，分时以厘编码，标准分时解码器按分换算。
+	// 沪深基金固定三位小数，分时以厘编码，标准分时解码器按分换算。
 	rules.Quote.UseCodeDecimals = false
 	rules.Quote.PriceDecimals = 3
 	rules.TimeShare.PriceDivisor = 10
