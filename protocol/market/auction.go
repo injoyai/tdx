@@ -62,107 +62,83 @@ type AuctionTrade struct {
 
 var auctionStartTime = fmt.Sprintf("%02d:%02d:00", domesticAuctionStart/60, domesticAuctionStart%60)
 
-// Split 从 09:25 起按时间顺序核对首分钟，返回竞价和连续成交。无法核对时保留原生记录。
+// Split 按时段汇总竞价分笔，从原生首分钟扣除竞价量额和单数。
+// 分笔与分钟线的采样精度不同，不要求整分钟分笔能还原原生行情。
 func (a *AuctionRule) Split(v AuctionBar, trades iter.Seq[AuctionTrade]) (AuctionBar, AuctionBar) {
-	zero := 0.0
-	empty := AuctionBar{Amount: &zero}
-	equal := func(x, y float64) bool { return math.Abs(x-y) <= 1e-9 }
 	var auction, continuous AuctionBar
-	var auctionTotal *big.Rat
-	var continuousTotal big.Rat
-	var flat bool
+	var total big.Rat
 	open, first := a.open+":00", a.first+":00"
 	for trade := range trades {
-		if trade.Time < auctionStartTime {
-			continue
-		}
 		if trade.Time >= first {
 			break
 		}
-		if trade.Price == nil || !(*trade.Price > 0) || math.IsInf(*trade.Price, 0) ||
-			trade.Volume <= 0 || trade.Volume > v.Volume-auction.Volume-continuous.Volume {
-			return empty, v
-		}
-		price := *trade.Price
-		turnover := minuteTradeAmount(trade)
-		if turnover == nil {
-			return empty, v
-		}
-		if auctionTotal == nil {
-			if trade.Time >= open || !equal(v.Open, price) {
-				return empty, v
-			}
-			auction = AuctionBar{Open: price, High: price, Low: price, Close: price, Volume: trade.Volume, Order: trade.Order}
-			auctionTotal = turnover
-			flat = equal(v.High, price) && equal(v.Low, price) && equal(v.Close, price)
+		if trade.Time < auctionStartTime || trade.Volume <= 0 || trade.Price == nil ||
+			!(*trade.Price > 0) || math.IsInf(*trade.Price, 0) {
 			continue
 		}
-		if trade.Time < open || (flat && !equal(price, auction.Open)) {
-			return empty, v
-		}
-		if continuous.Volume == 0 {
-			continuous.Open, continuous.High, continuous.Low = price, price, price
-		}
-		continuous.High = max(continuous.High, price)
-		continuous.Low = min(continuous.Low, price)
-		continuous.Close = price
-		continuous.Volume += trade.Volume
-		continuousTotal.Add(&continuousTotal, turnover)
-	}
-	if auctionTotal == nil {
-		return empty, v
-	}
-	remaining := v.Volume - auction.Volume
-	if flat {
-		// 四价均为竞价时，缺少分笔的余量也只能以该价格成交。
-		if gap := remaining - continuous.Volume; gap > 0 {
-			turnover := minuteTradeAmount(AuctionTrade{Price: &auction.Open, Volume: gap})
-			if turnover == nil {
-				return empty, v
-			}
-			continuousTotal.Add(&continuousTotal, turnover)
-		}
-		continuous = v
-		continuous.Volume = remaining
-	} else if continuous.Volume != remaining || !equal(continuous.Close, v.Close) ||
-		!equal(max(continuous.High, auction.Open), v.High) || !equal(min(continuous.Low, auction.Open), v.Low) {
-		return empty, v
-	}
-	amount, _ := auctionTotal.Float64()
-	rest, _ := continuousTotal.Float64()
-	if math.IsInf(amount, 0) || math.IsInf(rest, 0) {
-		return empty, v
-	}
-	if v.Amount != nil {
-		// float32 只编码整根分钟的总额。把这一次舍入留在金额较大的部分。
-		encoded, _ := new(big.Rat).Add(auctionTotal, &continuousTotal).Float32()
-		if math.IsInf(*v.Amount, 0) || float64(encoded) != *v.Amount {
-			return empty, v
-		}
-		if amount >= rest {
-			amount = *v.Amount - rest
+		if trade.Time < open {
+			auction.addTrade(trade)
+			total.Add(&total, minuteTradeAmount(trade))
 		} else {
-			rest = *v.Amount - amount
+			continuous.addTrade(trade)
+		}
+	}
+	if auction.Volume == 0 {
+		return AuctionBar{Amount: new(float64)}, v
+	}
+
+	amount, _ := total.Float64()
+	auction.Amount = &amount
+	if continuous.Volume == 0 {
+		continuous = v
+	} else {
+		// 原生收盘价和竞价区间外的极值属于连续成交，采样分笔可能漏掉这些价格。
+		continuous.Close = v.Close
+		continuous.High = max(continuous.High, v.Close)
+		continuous.Low = min(continuous.Low, v.Close)
+		if v.High > auction.High {
+			continuous.High = max(continuous.High, v.High)
+		}
+		if v.Low < auction.Low {
+			continuous.Low = min(continuous.Low, v.Low)
+		}
+	}
+	continuous.Volume = max(0, v.Volume-auction.Volume)
+	continuous.Order = max(0, v.Order-auction.Order)
+	if v.Amount != nil {
+		rest := max(0, *v.Amount-amount)
+		// 单一成交价时，小额余量可以精确计算。原生总额的舍入差仍由较大的一侧承担。
+		if v.High == v.Low && v.High == auction.Open && auction.Volume >= continuous.Volume {
+			remainder := minuteTradeAmount(AuctionTrade{Price: &auction.Open, Volume: continuous.Volume})
+			encoded, _ := new(big.Rat).Add(&total, remainder).Float32()
+			if float64(encoded) == *v.Amount {
+				rest, _ = remainder.Float64()
+				amount = *v.Amount - rest
+			}
 		}
 		continuous.Amount = &rest
 	}
-	auction.Amount = &amount
-	continuous.Order = max(0, v.Order-auction.Order)
 	return auction, continuous
 }
 
+func (bar *AuctionBar) addTrade(trade AuctionTrade) {
+	price := *trade.Price
+	if bar.Volume == 0 {
+		bar.Open, bar.High, bar.Low = price, price, price
+	}
+	bar.High = max(bar.High, price)
+	bar.Low = min(bar.Low, price)
+	bar.Close = price
+	bar.Volume += trade.Volume
+	bar.Order += trade.Order
+}
+
 func minuteTradeAmount(trade AuctionTrade) *big.Rat {
-	if trade.Amount != nil {
-		if *trade.Amount < 0 {
-			return nil
-		}
+	if trade.Amount != nil && *trade.Amount >= 0 && !math.IsInf(*trade.Amount, 0) {
 		return new(big.Rat).SetFloat64(*trade.Amount)
 	}
 	const millsPerYuan = 1000
 	units := math.Round(*trade.Price * millsPerYuan)
-	if !(units >= 1 && units < 1<<63) {
-		return nil
-	}
 	price := big.NewRat(int64(units), millsPerYuan)
 	return price.Mul(price, new(big.Rat).SetInt64(trade.Volume))
 }

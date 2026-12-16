@@ -11,7 +11,7 @@ import (
 
 // SplitAuction 从原生首分钟拆出开盘集合竞价和连续成交，不查询行情或修改输入。
 // trades 须为同一证券、同一交易日按时间升序排列的分笔，实时分笔的日期由调用方确认。
-// 无竞价或量价无法核对时，返回零量额的竞价占位和原首分钟。
+// 没有可用的竞价分笔时，返回零量额的竞价占位和原首分钟。
 func SplitAuction(i protocol.Instrument, first Kline, trades []Trade) (auction, continuous Kline, err error) {
 	rules, ok := i.Rules()
 	if !ok {
@@ -61,9 +61,7 @@ func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Klin
 			}
 		}
 	})
-	// 业务量经过修正后，拆出的协议量仍不能超过原首分钟。
-	volume := auction.Volume / minuteScale
-	if auction.Volume == 0 || (v.Standard != nil && volume > v.Standard.Volume) {
+	if auction.Volume == 0 {
 		empty := Kline{Time: at, Amount: new(float64)}
 		if v.Standard != nil {
 			// 沿用空分笔的无价标记，前收不作为竞价价格。
@@ -82,6 +80,7 @@ func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Klin
 	if v.Standard == nil {
 		return bar, rest
 	}
+	volume := auction.Volume / minuteScale
 	bar.Standard = &protocol.Kline{
 		Time: v.Standard.Time.Add(-time.Minute), Last: v.Standard.Last, Volume: volume, Amount: *auction.Amount, Order: auction.Order,
 		Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close,
@@ -89,7 +88,7 @@ func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Klin
 	standard := *v.Standard
 	standard.Last = auction.Close
 	standard.Open, standard.High, standard.Low, standard.Close = rest.Open, rest.High, rest.Low, rest.Close
-	standard.Volume -= volume
+	standard.Volume = max(0, standard.Volume-volume)
 	standard.Order = continuous.Order
 	if rest.Amount != nil {
 		standard.Amount = *rest.Amount

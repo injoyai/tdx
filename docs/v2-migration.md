@@ -348,7 +348,7 @@ _ = vwap
 
 `GetKlineMinuteUntil(code, stop)` 与 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)` 行为一致。命中 09:31 时保留原生首分钟，不加载分笔或插入 09:30。单页、全量和区间查询行为不变。
 
-- 移除 `GetKlineMinute241Until` 和 `Use(protocol.SplitAuction)` 的调用。获取原生首分钟和同一证券当日分笔后，调用 [`tdx.SplitAuction`](unified-client.md#竞价拆分)。
+- 移除 `GetKlineMinute241Until` 和 `Use(protocol.SplitAuction)` 的调用。获取原生首分钟和同一证券当日分笔后，调用 [`tdx.SplitAuction`](unified-client.md#竞价拆分)。有有效竞价分笔就拆分，连续分笔不全或与原生分钟量价不一致时也会返回竞价。原先保存了零量占位的历史记录需重新拆分才会更新。
 - 移除 `protocol.TradeFallback`。用 `resp.StandardDayTrades(date)` 核对交易日，再用 [`trades.CheckedMinutes(date, dailyVolume, rules)`](unified-client.md#标准分笔时间与分钟合成) 按日线业务量校验并合成。合成结果使用标准协议单位，调用方负责合并缺失的分钟。
 - `tdx.MinuteDay`、`protocol.MinuteMiddleware`、`protocol.MinuteFunc`、`protocol.MinuteContext`、`protocol.MinuteBar` 和 `protocol.MinuteTrade` 已移除。自定义处理直接按交易日操作 `tdx.Kline` 和 `tdx.Trade`，同一天的分笔可直接复用。
 

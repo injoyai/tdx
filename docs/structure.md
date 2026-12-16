@@ -73,7 +73,7 @@ tdx/
 - [code.go](../protocol/market/code.go) 处理代码简写和名录补充。[domestic](../protocol/market/standard.go) 声明沪深北允许简写。裸码索引在启用时引用股票对象，号段由其 `Match` 判断。应用通过 `Register` 注册的市场须使用带点的代码。
 - [assignments.go](../protocol/market/assignments.go) 管理证券归属表，文件读写见 [assignment_file.go](../protocol/market/assignment_file.go)。
 
-[tdx.SplitAuction](../minute.go) 接收已有首分钟和分笔，由 [auction.go](../protocol/market/auction.go) 核对成交归属、单数和量价。
+[tdx.SplitAuction](../minute.go) 接收已有首分钟和分笔，由 [auction.go](../protocol/market/auction.go) 按时段汇总竞价分笔，从原生首分钟扣除竞价量额和单数。
 
 [分笔合成](../protocol/model_trade.go) 由调用方按交易日执行。`Klines` 和 `CheckedMinutes` 共用 [TradingSession.TradeMinute](../protocol/market/session.go) 确定分笔归属。`CheckedMinutes` 用盘中量核对日线业务量，`IsAfterHoursTrade` 识别的盘后成交只参与差异诊断。
 

@@ -546,7 +546,7 @@ func TestMinute241WithoutAuction(t *testing.T) {
 	}
 }
 
-func TestMinute241PreservesNativeBarWhenAuctionExceedsVolume(t *testing.T) {
+func TestMinute241KeepsAuctionWhenItExceedsNativeVolume(t *testing.T) {
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -569,11 +569,11 @@ func TestMinute241PreservesNativeBarWhenAuctionExceedsVolume(t *testing.T) {
 	})
 	r = splitFirstMinute(t, c, r, err)
 	bar, rest := r.List[0], r.List[1]
-	if bar.Volume != 0 || bar.Amount == nil || *bar.Amount != 0 {
-		t.Fatal("竞价与首分钟不符时不能拆出额外量额", bar)
+	if bar.Volume != 100 || bar.Amount == nil || *bar.Amount != 1000 || bar.Standard.Volume != 1 {
+		t.Fatal("首分钟量额不足时仍应保留竞价分笔", bar)
 	}
-	if rest.Volume != 50 || rest.Amount == nil || *rest.Amount != 500 || rest.Standard == nil || *rest.Standard != saved {
-		t.Fatal("无法拆分时应保留原生首分钟", rest)
+	if rest.Volume != 0 || rest.Amount == nil || *rest.Amount != 0 || rest.Standard.Volume != 0 || rest.Standard.Amount != 0 {
+		t.Fatal("连续成交余额不能为负", rest)
 	}
 	if held.Standard == nil || *held.Standard != saved || held.Volume != 50 || held.Amount == nil || *held.Amount != 500 {
 		t.Fatal("split mutated the record saved by stop", held)
@@ -653,19 +653,19 @@ func TestMinute241CorrectedVolumeExceedsRaw(t *testing.T) {
 	first.Volume, first.Amount = 100, &corrected
 	trades := []Trade{{Date: "20261120", Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 1}}}
 	auction, rest := splitAuction(rule, rules.Minute.VolumeScale, rule.Start(first.Time), first, trades)
-	if auction.Volume != 0 || *auction.Amount != 0 || auction.Standard.Volume != 0 ||
-		rest.Volume != 100 || *rest.Amount != 1000 || *rest.Standard != saved || raw != saved || amount != 500 {
-		t.Fatalf("原始量不足时应保留修正后的业务量价与原始协议记录: %+v %+v", auction, rest)
+	if auction.Volume != 100 || *auction.Amount != 1000 || auction.Standard.Volume != 10 ||
+		rest.Volume != 0 || *rest.Amount != 0 || rest.Standard.Volume != 0 || raw != saved || amount != 500 {
+		t.Fatalf("原始量不足不应阻止按业务量拆分或改变输入: %+v %+v", auction, rest)
 	}
 	r := KlineResp{Instrument: i, Category: protocol.TypeKlineMinute, List: []Kline{auction, rest}}
 	ks, err := r.Klines()
-	if err != nil || ks[1].Last != 9 || ks.Merge(2)[0].Open != 10 {
-		t.Fatalf("空竞价不应覆盖前收或开盘价: %v %v", ks, err)
+	if err != nil || ks[0].Last != 9 || ks[1].Last != 10 || ks.Merge(2)[0].Open != 10 {
+		t.Fatalf("应保留前收并以竞价收盘价衔接连续成交: %v %v", ks, err)
 	}
 	r.List[0].Open, r.List[0].High, r.List[0].Low, r.List[0].Close = 8, 8, 8, 8
 	ks, err = r.Klines()
-	if err != nil || ks[1].Last != 8 || ks.Merge(2)[0].Open != 8 || auction.Standard.Close != 0 {
-		t.Fatalf("业务价格修正应参与合并，原始占位保持不变: %v %v", ks, err)
+	if err != nil || ks[1].Last != 8 || ks.Merge(2)[0].Open != 8 || auction.Standard.Close != 10 {
+		t.Fatalf("业务价格修正应参与合并，协议竞价保持不变: %v %v", ks, err)
 	}
 }
 
@@ -709,8 +709,9 @@ func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 		t.Fatal(auction, rest)
 	}
 	auction, rest = splitTestAuction(t, original, trades[:2])
-	if auction.Volume != 0 || rest != original {
-		t.Fatal("连续分笔不足时应保留原生价量", auction, rest)
+	if auction.Volume != 100 || rest.Volume != 200 || *rest.Amount != 2100 ||
+		rest.Open != 10 || rest.High != 11 || rest.Low != 10 || rest.Close != 11 {
+		t.Fatal("连续分笔不足时仍应拆分并保留原生收盘价和竞价以外的极值", auction, rest)
 	}
 
 	mismatchedAmount := 2800.0
@@ -718,8 +719,9 @@ func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 	original.Standard.Amount = mismatchedAmount
 	saved := *original.Standard
 	auction, rest = splitTestAuction(t, original, trades)
-	if auction.Volume != 0 || *auction.Amount != 0 || rest != original || *rest.Standard != saved {
-		t.Fatal("分笔与原生金额不一致时应保留原生价量", auction, rest)
+	if auction.Volume != 100 || *auction.Amount != 900 || rest.Volume != 200 || *rest.Amount != 1900 ||
+		rest.Standard.Amount != 1900 || *original.Standard != saved {
+		t.Fatal("应从原生成交额扣除竞价金额且保持输入不变", auction, rest)
 	}
 }
 
@@ -779,7 +781,7 @@ func TestMinute241RoundsExactAmountAtFloat32Midpoint(t *testing.T) {
 		checkMinute241Midpoint(t, float32(exactAmount), auctionShares, continuousShares, 10.22, 419085)
 	})
 	t.Run("mismatch", func(t *testing.T) {
-		checkMinute241Midpoint(t, float32(exactAmount)+2, 0, auctionShares+continuousShares, 10.05, 0)
+		checkMinute241Midpoint(t, float32(exactAmount)+2, auctionShares, continuousShares, 10.22, 419085)
 	})
 }
 
@@ -805,7 +807,7 @@ func checkMinute241Midpoint(t *testing.T, wireAmount float32, auctionShares, con
 	t.Logf("%s: %d 股 / %.6f 元；%s: 开盘 %.2f，%d 股 / %.6f 元", auction.Time, auction.Volume, *auction.Amount, rest.Time, rest.Open, rest.Volume, *rest.Amount)
 	if auction.Volume != auctionShares || rest.Volume != continuousShares || rest.Open != open ||
 		*auction.Amount != auctionAmount || *auction.Amount+*rest.Amount != float64(wireAmount) {
-		t.Fatal("拆分须匹配原生金额精度并保留总额", auction, rest)
+		t.Fatal("原生金额精度差异不能阻止拆分，拆分后应保留总额", auction, rest)
 	}
 }
 

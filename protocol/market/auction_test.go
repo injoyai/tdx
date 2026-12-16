@@ -29,6 +29,35 @@ func TestAuctionSplitTradeStart(t *testing.T) {
 	}
 }
 
+func TestAuctionSplitByTime(t *testing.T) {
+	rule, err := NewAuctionRule(ExchangeSH, StockRules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, q, r := 10.0, 11.0, 12.0
+	amount, reported := 4500.0, 999.0
+	first := AuctionBar{Open: 9, High: 14, Low: 8, Close: 13, Volume: 400, Amount: &amount, Order: 9}
+	trades := []AuctionTrade{
+		{Time: "09:25:00", Price: &p, Volume: 100, Amount: &reported, Order: 2},
+		{Time: "09:25:01", Price: &q, Volume: 100, Order: 3},
+		{Time: "09:30:00", Volume: 100},
+		{Time: "09:30:01", Price: &r, Volume: 300},
+		{Time: "09:31:00", Price: &q, Volume: 100},
+	}
+	a, b := rule.Split(first, slices.Values(trades))
+	if a.Open != p || a.Low != p || a.Close != q || a.High != q || a.Volume != 200 || *a.Amount != 2099 || a.Order != 5 ||
+		b.Open != r || b.High != 14 || b.Low != 8 || b.Close != 13 || b.Volume != 200 || *b.Amount != 2401 || b.Order != 4 {
+		t.Fatalf("只按时段拆分，原生四价、成交量及金额与分笔不一致: %+v %+v", a, b)
+	}
+
+	first.Amount = nil
+	a, b = rule.Split(first, slices.Values(trades[:2]))
+	if a.Volume != 200 || *a.Amount != 2099 || b.Volume != 200 || b.Amount != nil ||
+		b.Open != first.Open || b.High != first.High || b.Low != first.Low || b.Close != first.Close {
+		t.Fatalf("无连续分笔和原生成交额也能拆分: %+v %+v", a, b)
+	}
+}
+
 func TestMinuteGrid(t *testing.T) {
 	s := DomesticSession
 	grid := s.MinuteGrid()
