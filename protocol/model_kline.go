@@ -208,10 +208,7 @@ func (kline) Decode(bs []byte, c KlineCache) (*KlineResp, error) {
 		k.Low = float64(open+last+low) / 1000
 		last = last + open + closePrice
 
-		// 原始量的单位随品种和协议周期变化，保留量槽供统一接口无损换算。
-		wire := int64(float32Value(d.uint32()))
-		k.Volume = info.StandardKlineVolume(wire, c.Type, c.Kind)
-		k.wireVolume = wire
+		volume := float32Value(d.uint32())
 		k.Amount = float32Value(d.uint32())
 
 		switch c.Kind {
@@ -223,6 +220,18 @@ func (kline) Decode(bs []byte, c KlineCache) (*KlineResp, error) {
 
 		if d.err != nil {
 			return nil, fmt.Errorf("K线记录 %d: %w", i, d.err)
+		}
+		// 先检查原始量槽，避免转整数时截断小数。2^63 已超出 int64 正数范围。
+		if math.IsNaN(volume) || volume < 0 || volume >= 1<<63 || math.Trunc(volume) != volume {
+			return nil, fmt.Errorf("K线记录 %d: 成交量无效 %v", i, volume)
+		}
+		if math.IsNaN(k.Amount) || math.IsInf(k.Amount, 0) || k.Amount < 0 {
+			return nil, fmt.Errorf("K线记录 %d: 成交额无效 %v", i, k.Amount)
+		}
+		k.wireVolume = int64(volume)
+		k.Volume = info.StandardKlineVolume(k.wireVolume, c.Type, c.Kind)
+		if k.Volume < 0 {
+			return nil, fmt.Errorf("K线记录 %d: 成交量 %d 换算溢出", i, k.wireVolume)
 		}
 		resp.List = append(resp.List, k)
 	}

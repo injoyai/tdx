@@ -3,6 +3,7 @@ package market
 import (
 	"fmt"
 	"math"
+	"time"
 )
 
 // MarketProtocol 行情协议，分别对应标准行情 7709 和扩展行情 7727。
@@ -77,7 +78,7 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 	case TypeKlineDay, TypeKlineDay2:
 		category = m.Day.Category
 		if category != TypeKlineDay && category != TypeKlineDay2 {
-			return KlineRule{}
+			return KlineRule{KlineInfo: KlineInfo{Category: requested}}
 		}
 	case TypeKlineMinute, TypeKlineMinute2:
 		category = m.Minute.Category
@@ -86,7 +87,7 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 			category = TypeKlineMinute
 		}
 		if category != TypeKlineMinute && category != TypeKlineMinute2 {
-			return KlineRule{}
+			return KlineRule{KlineInfo: KlineInfo{Category: requested}}
 		}
 	}
 	rule := KlineRule{
@@ -167,6 +168,7 @@ type InstrumentRules struct {
 	MinuteMiddlewares                     MinuteMiddlewares `json:"-"`
 	MinuteRevision                        uint64            `json:"-"` // 路由内的运行时配置版本，仅用于检测并发修改
 	fixLunch                              bool
+	clock                                 *marketClock
 	MinuteClockWrap                       bool  // 同一源日期内允许分钟钟面跨午夜。
 	AuctionMinute                         bool  // 允许在支持的时段拆出竞价分钟。
 	Finance                               bool  // 支持标准财务报文。
@@ -184,7 +186,79 @@ type InstrumentRules struct {
 	FinanceAmountScale          float64
 }
 
-// MinuteClockWraps 表示同一源日期的分钟线可能按报文顺序从 23:59 回到 00:00。
+type marketClock struct {
+	source, local *time.Location
+}
+
+// MinuteLocation 返回日内 K 线换算后的时区。未声明来源时区时沿用调用方的日期边界。
+func (m InstrumentRules) MinuteLocation(fallback *time.Location) *time.Location {
+	if m.clock == nil {
+		return fallback
+	}
+	return m.clock.local
+}
+
+// TimeShareTime 返回扩展分时的 HH:MM。历史分时以请求日为基准，原始小时已包含跨日偏移。
+// 实时分时没有日期，或市场没有声明来源时区时，只还原源钟面。
+func (m InstrumentRules) TimeShareTime(day time.Time, hour, minute int) string {
+	if day.IsZero() || m.clock == nil {
+		return fmt.Sprintf("%02d:%02d", hour%24, minute)
+	}
+	at := time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, m.clock.source)
+	return at.In(m.clock.local).Format("15:04")
+}
+
+// KlineTime 按市场声明将日内报文的时分还原为当地时分，保留报文日期。
+func (m InstrumentRules) KlineTime(category uint8, raw string) (string, error) {
+	if m.clock == nil || !IsIntraday(category) {
+		return raw, nil
+	}
+	const layout = "2006-01-02 15:04"
+	label, err := time.Parse(layout, raw)
+	if err != nil {
+		return "", err
+	}
+	at, err := m.clock.onDate(label, label.Hour(), label.Minute(), 0)
+	if err != nil {
+		return "", err
+	}
+	return at.Format(layout), nil
+}
+
+// TradeTime 按市场声明换算历史分笔时分秒。实时分笔无日期，保留源钟面。
+func (m InstrumentRules) TradeTime(day time.Time, hour, minute, second int) (string, error) {
+	if day.IsZero() || m.clock == nil {
+		return fmt.Sprintf("%02d:%02d:%02d", hour, minute, second), nil
+	}
+	at, err := m.clock.onDate(day, hour, minute, second)
+	if err != nil {
+		return "", err
+	}
+	return at.Format(time.TimeOnly), nil
+}
+
+// 分笔和 K 线的源钟面在午夜回零。只接受唯一匹配市场日期的候选。
+func (c *marketClock) onDate(label time.Time, hour, minute, second int) (time.Time, error) {
+	var result time.Time
+	for day := -1; day <= 1; day++ {
+		source := time.Date(label.Year(), label.Month(), label.Day()+day, hour, minute, second, 0, c.source)
+		local := source.In(c.local)
+		if local.YearDay() != label.YearDay() || local.Year() != label.Year() ||
+			source.Hour() != hour || source.Minute() != minute {
+			continue
+		}
+		if !result.IsZero() {
+			return time.Time{}, fmt.Errorf("行情时间 %s %02d:%02d:%02d 从 %s 到 %s 对应多个时刻", label.Format(time.DateOnly), hour, minute, second, c.source, c.local)
+		}
+		result = local
+	}
+	if result.IsZero() {
+		return time.Time{}, fmt.Errorf("行情时间 %s %02d:%02d:%02d 从 %s 到 %s 无对应时刻", label.Format(time.DateOnly), hour, minute, second, c.source, c.local)
+	}
+	return result, nil
+}
+
+// MinuteClockWraps 表示统一分钟线在同一日期内仍可能按报文顺序从 23:59 回到 00:00。
 func (m InstrumentRules) MinuteClockWraps() bool {
 	return m.Protocol == ProtocolExtended && m.MinuteClockWrap
 }
@@ -254,7 +328,7 @@ func (m InstrumentRules) ExtendedKlineAmountScale(category uint8) float64 {
 	}
 }
 
-// StandardKlineVolume normalizes the standard wire quantity slot.
+// StandardKlineVolume 换算标准协议的非负原始数量，指数乘法溢出时返回 -1。
 func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind string) int64 {
 	if (IsIntraday(category) || category == TypeKlineDay2) && m.StandardMinuteVolumeDivisor > 0 {
 		// 日线的除数与指数布局的倍率相抵时，直接保留整手，避免先整除丢失余数。
@@ -265,6 +339,9 @@ func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind 
 		volume /= m.StandardMinuteVolumeDivisor
 	}
 	if kind == KindIndex {
+		if volume > math.MaxInt64/SharesPerLot {
+			return -1
+		}
 		volume *= SharesPerLot
 	}
 	return volume

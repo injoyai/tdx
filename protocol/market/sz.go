@@ -73,4 +73,14 @@ func (szStock) Rules(Instrument) (InstrumentRules, error) {
 	return StockRules().withLunchFix(), nil
 }
 
-func init() { registerDomestic(szFund{}, szIndex{}, szBond{}, szStock{}) }
+type szBShare struct{ sz }
+
+func (szBShare) Match(code string) bool {
+	return len(code) == 6 && strings.HasPrefix(code, "200")
+}
+
+func (szBShare) Rules(Instrument) (InstrumentRules, error) {
+	return standardBaseRules(SecurityBShare).withLunchFix(), nil
+}
+
+func init() { registerDomestic(szFund{}, szIndex{}, szBond{}, szStock{}, szBShare{}) }

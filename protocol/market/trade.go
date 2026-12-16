@@ -23,6 +23,16 @@ func TradeNatureOf(ex Exchange) TradeNature {
 	}
 }
 
+// Second 仅在市场声明的分笔编码包含秒数时解码。其他编码保留原始标记，秒补零。
+func (n TradeNature) Second(raw uint16) int {
+	if n == TradeFutures {
+		if second := int(raw) % 10000; second < 60 {
+			return second
+		}
+	}
+	return 0
+}
+
 func (n TradeNature) Decode(direction uint16, volume uint32, change int32) (int, string) {
 	switch n {
 	case TradeHK:

@@ -140,6 +140,30 @@ func TestUnitsStoreUnifiedKlines(t *testing.T) {
 	}
 }
 
+func TestHongKongRefreshSpecifiedCode(t *testing.T) {
+	c := &unifiedClient{}
+	cfg := Config{
+		Store: testStore(t.Name()), ExPool: fixedPool[tdx.ExClient]{c},
+		Codes: []string{"hk.02800"}, Day: true, StartAt: "20260101",
+		InstrumentSnapshot: protocol.NewInstrumentSnapshot([]protocol.ExInstrument{{Market: 31, Code: "02800"}}),
+	}
+	for _, want := range []string{"hk/stock.02800", "hk/fund.02800"} {
+		s, err := New(&cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.code = ""
+		err = s.UpdateWithOptions(t.Context(), UpdateOptions{AllowEarly: true, Recheck: true})
+		cfg = s.Config()
+		s.Close()
+		if err != nil || c.code != want {
+			t.Fatalf("请求代码 = %q，期望 %q，错误 %v", c.code, want, err)
+		}
+		// 清除配置副本中的旧快照，重建时从 ExPool 读取更新后的基金归属。
+		cfg.InstrumentSnapshot = protocol.InstrumentSnapshot{}
+	}
+}
+
 func TestExtendedMarketPrefixValidation(t *testing.T) {
 	for _, code := range []string{"unknown/IF2609", "47/IF2609", "CFF/IF2609", "us/AAPL", "czc/TA2609"} {
 		if _, err := (model.Code{Market: protocol.MarketCFF, Code: code}).Instrument(); err == nil {

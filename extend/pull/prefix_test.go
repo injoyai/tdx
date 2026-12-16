@@ -21,6 +21,8 @@ func TestMarketPrefixForms(t *testing.T) {
 	}{
 		{[]string{"600000", "sh600000", "SH600000", "sh.600000", "SH.600000", "sh/stock.600000"}, protocol.MarketSH, "sh600000"},
 		{[]string{"000001", "sz000001", "sz.000001", "sz/stock.000001"}, protocol.MarketSZ, "sz000001"},
+		{[]string{"sh900901", "sh.900901", "SH/BShare.900901"}, protocol.MarketSH, "sh900901"},
+		{[]string{"sz200012", "sz.200012", "sz/bshare.200012"}, protocol.MarketSZ, "sz200012"},
 		{[]string{"920000", "bj920000", "bj.920000", "bj/stock.920000"}, protocol.MarketBJ, "bj920000"},
 		{[]string{"bj920001", "bj.920001", "bj/stock.920001"}, protocol.MarketBJ, "bj920001"},
 		{[]string{"sh000001", "sh.000001", "sh/index.000001"}, protocol.MarketSH, "sh000001"},

@@ -49,20 +49,21 @@ func (u *stdUnit) pool(s *Service) (tdx.ClientPool[tdx.StClient], error) {
 	return p, nil
 }
 
-func (u *stdUnit) dayUntil(c tdx.CommonClient, code, from string) ([]tdx.Kline, error) {
-	i, err := protocol.ParseInstrument(code)
+func dayUntil(s *Service, pool tdx.ClientPool[tdx.StClient], i protocol.Instrument, from string) ([]tdx.Kline, error) {
+	category, err := dayCategory(i)
 	if err != nil {
 		return nil, err
 	}
-	info, ok := i.Rules()
-	if !ok {
-		return nil, fmt.Errorf("pull: 市场 %s 没有 K 线配置", u.name)
-	}
-	resp, err := c.GetKlineUntil(info.Day.Category, code, func(k tdx.Kline) bool { return k.Time <= from })
-	if err != nil {
-		return nil, err
-	}
-	return resp.List, nil
+	var days []tdx.Kline
+	err = pool.DoContext(s.Context(), func(c tdx.StClient) error {
+		resp, err := c.GetKlineUntil(category, i.QueryCode(), func(k tdx.Kline) bool { return k.Time <= from })
+		if err != nil {
+			return err
+		}
+		days = resp.List
+		return nil
+	})
+	return days, err
 }
 
 func (u *stdUnit) minUntil(c tdx.CommonClient, code string, from string) ([]tdx.Kline, error) {
@@ -93,13 +94,7 @@ func (u *stdUnit) FetchDayResult(s *Service, code model.Code) (FetchResult, erro
 		return FetchResult{Known: true}, err
 	}
 	return pullDaysResult(s, code, func(from string) ([]tdx.Kline, error) {
-		var ks []tdx.Kline
-		err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
-			var err error
-			ks, err = u.dayUntil(c, i.QueryCode(), from)
-			return err
-		})
-		return ks, err
+		return dayUntil(s, pool, i, from)
 	})
 }
 
@@ -129,19 +124,13 @@ func (u *stdUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, e
 			rules: &info,
 			first: make(map[string]tdx.Kline),
 			days: func(from time.Time) ([]tdx.Kline, error) {
-				var days []tdx.Kline
-				err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
-					var err error
-					days, err = u.dayUntil(c, query, from.Format(time.DateOnly))
-					return err
-				})
-				return days, err
+				return dayUntil(s, pool, i, from.Format(time.DateOnly))
 			},
 			trades: func(day time.Time) (*tdx.TradeResp, error) {
 				var trades *tdx.TradeResp
 				err := pool.DoContext(s.Context(), func(c tdx.StClient) error {
 					var err error
-					trades, err = minuteTrades(c, query, day.Format("20060102"))
+					trades, err = minuteTrades(c, query, day.Format("20060102"), protocol.Location())
 					return err
 				})
 				return trades, err

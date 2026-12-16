@@ -60,7 +60,8 @@ func TestAmountStorageAndAggregation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := MinuteToSessions(minutes, 5, []TradingSession{{StartMinute: 9*60 + 30, EndMinute: 11*60 + 30}})
+	stock := protocol.Instrument{Exchange: protocol.ExchangeSZ, Code: "000001"}
+	sessions, err := MinuteToSessions(stock, minutes, 5, []TradingSession{{StartMinute: 9*60 + 30, EndMinute: 11*60 + 30}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,8 @@ func TestAggregationKeepsUnknownAmount(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sessions, err := MinuteToSessions(minutes, 5, []TradingSession{{StartMinute: 570, EndMinute: 690}})
+		stock := protocol.Instrument{Exchange: protocol.ExchangeSZ, Code: "000001"}
+		sessions, err := MinuteToSessions(stock, minutes, 5, []TradingSession{{StartMinute: 570, EndMinute: 690}})
 		if err != nil {
 			t.Fatal(err)
 		}

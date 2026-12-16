@@ -44,7 +44,7 @@ const (
 // 注意: 指数与股票的成交量单位不同 —— 股票 .day 的成交量字段为"股",指数为"手",
 // 此处统一转换为协议单位"手"(指数原值即手,股票÷100)。
 func ReadDay(dir string, code string) (protocol.Klines, error) {
-	ex, c, err := decodeCode(code)
+	ex, c, index, err := decodeCode(code)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,6 @@ func ReadDay(dir string, code string) (protocol.Klines, error) {
 	if err != nil {
 		return nil, err
 	}
-	index := protocol.IsIndex(code)
 	ks := protocol.Klines{}
 	for i := 0; i+32 <= len(bs); i += 32 {
 		rec := bs[i : i+32]
@@ -102,7 +101,7 @@ func ReadMinute5(dir string, code string) (protocol.Klines, error) {
 
 // readMinute 分钟线读取通用实现,skipTailPlaceholder: 是否跳过 .lc1 尾盘占位
 func readMinute(dir string, code string, sub, ext string, skipTailPlaceholder bool) (protocol.Klines, error) {
-	ex, c, err := decodeCode(code)
+	ex, c, index, err := decodeCode(code)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +109,6 @@ func readMinute(dir string, code string, sub, ext string, skipTailPlaceholder bo
 	if err != nil {
 		return nil, err
 	}
-	index := protocol.IsIndex(code)
 	ks := protocol.Klines{}
 	for i := 0; i+32 <= len(bs); i += 32 {
 		rec := bs[i : i+32]
@@ -154,13 +152,20 @@ func readMinute(dir string, code string, sub, ext string, skipTailPlaceholder bo
 	return ks, nil
 }
 
-// decodeCode 解析股票代码,带交易所前缀(如 sz.000001),返回交易所和带前缀的完整代码
-func decodeCode(code string) (protocol.Exchange, string, error) {
+// decodeCode 统一确定本地文件名和成交量单位，读写均使用同一判定。
+func decodeCode(code string) (ex protocol.Exchange, name string, index bool, err error) {
 	ex, c, err := protocol.DecodeCode(code)
 	if err != nil {
-		return 0, "", err
+		return 0, "", false, err
 	}
-	return ex, ex.String() + c, nil
+	// IsIndex 只覆盖标准行情。中证走扩展行情，文件仍按指数的整数手读写。
+	if ex == protocol.ExchangeCSI {
+		i := protocol.Instrument{Exchange: ex, Code: c}
+		index = i.Kind() == protocol.SecurityIndex
+	} else {
+		index = protocol.IsIndex(code)
+	}
+	return ex, ex.String() + c, index, nil
 }
 
 // readLocal 读取本地数据文件
@@ -205,11 +210,10 @@ func priceFromInt(v uint32) float64 {
 // code 需带交易所前缀(如 sz.000001),用于判断指数与股票(成交量单位不同):
 // 股票 .day 存"股",指数存"手"。Kline.Volume 为"手",此处换算: 股票写 手×100=股,指数原样写手。
 func WriteDay(code string, ks protocol.Klines) ([]byte, error) {
-	_, _, err := decodeCode(code)
+	_, _, index, err := decodeCode(code)
 	if err != nil {
 		return nil, err
 	}
-	index := protocol.IsIndex(code)
 	bs := make([]byte, 0, len(ks)*32)
 	for i, k := range ks {
 		if err := validateWriteKline(k, true, index); err != nil {
@@ -239,11 +243,10 @@ func WriteMinute5(code string, ks protocol.Klines) ([]byte, error) {
 
 // writeMinute 分钟线编码通用实现,placeholder: 是否补 .lc1 尾盘占位
 func writeMinute(code string, placeholder bool, ks protocol.Klines) ([]byte, error) {
-	_, _, err := decodeCode(code)
+	_, _, index, err := decodeCode(code)
 	if err != nil {
 		return nil, err
 	}
-	index := protocol.IsIndex(code)
 	for i, k := range ks {
 		if err := validateWriteKline(k, false, index); err != nil {
 			return nil, fmt.Errorf("分钟记录 %d: %w", i, err)

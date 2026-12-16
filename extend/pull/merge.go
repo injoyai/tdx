@@ -41,8 +41,8 @@ func DayToPeriod(ks []*model.KlineDay, n int) []*model.KlineDay {
 	return out
 }
 
-// MinuteToPeriod 按固定 N 根合并，不对齐交易日或时段；n<=1 原样返回。
-// 时段对齐请用 MinuteToSessions。
+// MinuteToPeriod 按输入顺序每 N 根合并，不排序，不对齐交易日或时段。n<=1 原样返回。
+// 从存储读取同一源日期内跨午夜的分钟线后，请用 MinuteToSessions 按交易顺序聚合。
 func MinuteToPeriod(ks []*model.KlineMinute, n int) []*model.KlineMinute {
 	if n <= 1 {
 		return ks

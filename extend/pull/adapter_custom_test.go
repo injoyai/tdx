@@ -22,6 +22,82 @@ func (*customClient) GetBlockDataWithIndex(string) ([]*protocol.Block, error) {
 	return nil, nil
 }
 
+type periodMarket struct{ protocol.Market }
+
+func (periodMarket) Rules(i protocol.Instrument) (protocol.InstrumentRules, error) {
+	rules := protocol.InstrumentRules{
+		Security: protocol.SecurityIndex, KlinePeriods: 1 << protocol.TypeKline5Minute,
+		IntradayFields: protocol.Fields{Price: true},
+	}
+	if i.Code == "RANGE" {
+		rules.KlinePeriods = 0
+		rules.RangePeriods = 1 << protocol.TypeKlineMinute
+	}
+	return rules, nil
+}
+
+func TestPullKlinePeriods(t *testing.T) {
+	const id protocol.MarketID = "periodex"
+	if _, known := id.Exchange(); !known {
+		m, err := protocol.NewMarket(protocol.MarketDef{Key: id, Exchange: 241, CodePattern: "FIVE|RANGE"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := protocol.Register(periodMarket{m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := func(t *testing.T, c tdx.ExClient, symbol, end string, day bool) *Service {
+		t.Helper()
+		return minuteTestService(t, Config{
+			ExPool: fixedPool[tdx.ExClient]{c}, Codes: []string{"periodex." + symbol},
+			StartAt: "20250101", EndAt: end, Day: day, Minute: !day, Retry: 1,
+			Schedules: map[protocol.MarketID]Schedule{id: {TimeZone: "UTC", CloseTime: "15:00"}},
+		})
+	}
+	for _, tc := range []struct {
+		name, symbol, end string
+		day               bool
+	}{
+		{"day", "FIVE", "", true},
+		{"minute", "FIVE", "", false},
+		{"bounded", "FIVE", "20250105", false},
+		{"range without end", "RANGE", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &unifiedClient{day: "2025-01-05"}
+			s := service(t, c, tc.symbol, tc.end, tc.day)
+			if err := s.Update(true); err == nil || !strings.Contains(err.Error(), "不支持") || c.code != "" {
+				t.Errorf("unsupported period: request=%q err=%v", c.code, err)
+			}
+			code := model.Code{Market: id, Code: tc.symbol}
+			if rows, err := s.QueryDay(code, "", ""); err != nil || len(rows) != 0 {
+				t.Errorf("unexpected day rows: %d, %v", len(rows), err)
+			}
+			if rows, err := s.QueryMinute(code, "", ""); err != nil || len(rows) != 0 {
+				t.Errorf("unexpected minute rows: %d, %v", len(rows), err)
+			}
+			if coverage, err := s.QueryMinuteCoverage(code, 2025); err != nil || coverage != nil {
+				t.Errorf("unexpected coverage: %+v, %v", coverage, err)
+			}
+			if _, marked, err := s.store.LoadUpdate(s.updateKey("pull:periodex")); err != nil || marked {
+				t.Errorf("update marked=%v, %v", marked, err)
+			}
+		})
+	}
+	t.Run("range with end", func(t *testing.T) {
+		c := &rangeClient{rows: []tdx.Kline{{Time: "2025-01-05 09:35", Close: 10}}}
+		s := service(t, c, "RANGE", "20250105", false)
+		if err := s.Update(true); err != nil || len(c.calls) != 1 {
+			t.Fatal(c.calls, err)
+		}
+		rows, err := s.QueryMinute(model.Code{Market: id, Code: "RANGE"}, "", "")
+		if err != nil || len(rows) != 1 || rows[0].Time != c.rows[0].Time {
+			t.Fatal(rows, err)
+		}
+	})
+}
+
 func TestRegisteredMarketPull(t *testing.T) {
 	const id protocol.MarketID = "testex"
 	if _, known := id.Exchange(); !known {

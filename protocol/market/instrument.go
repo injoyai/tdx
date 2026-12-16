@@ -87,6 +87,7 @@ func (i Instrument) Rules() (InstrumentRules, bool) {
 		return InstrumentRules{}, false
 	}
 	rules.Protocol = route.Protocol
+	rules.clock = route.owner.clock
 	auction := rules.SupportsAuction(route.Session)
 	if found && auction != object.auction {
 		return InstrumentRules{}, false
@@ -127,6 +128,7 @@ type InstrumentLookup struct {
 	Code      string
 	Exchanges []Exchange
 	Prefix    string
+	input     string // 保存原始市场键和代码，供报价探测后校验
 	owner     instrumentAssignments
 }
 
@@ -182,7 +184,18 @@ func (l InstrumentLookup) Probe(ctx context.Context, check func(Instrument) (boo
 	if err != nil {
 		return Instrument{}, err
 	}
-	return Instrument{Exchange: ex, Code: l.Code}, nil
+	i := Instrument{Exchange: ex, Code: l.Code}
+	if l.input != "" {
+		// 报价只能确认候选编号。显式路由和品类仍按原输入校验。
+		resolved, err := parseInstrument(l.input, false, NewInstrumentSnapshot([]Instrument{i}))
+		if err != nil {
+			return Instrument{}, err
+		}
+		if resolved != i {
+			return Instrument{}, fmt.Errorf("代码 %q 的解析结果与探测到的报价不符", l.input)
+		}
+	}
+	return i, nil
 }
 
 // LookupInstrument finds the snapshot rule for an input, if any.
@@ -190,7 +203,9 @@ func LookupInstrument(input string) (InstrumentLookup, bool) {
 	_, err := ParseInstrument(input)
 	var required *snapshotRequired
 	if errors.As(err, &required) {
-		return required.lookup, true
+		lookup := required.lookup
+		lookup.input = input
+		return lookup, true
 	}
 	return InstrumentLookup{}, false
 }
@@ -204,6 +219,7 @@ func ResolveInstrument(input string, load func(InstrumentLookup) (InstrumentSnap
 		return i, err
 	}
 	lookup := required.lookup
+	lookup.input = input
 	var snapshot InstrumentSnapshot
 	if load != nil {
 		var loadErr error
@@ -212,17 +228,16 @@ func ResolveInstrument(input string, load func(InstrumentLookup) (InstrumentSnap
 			return Instrument{}, fmt.Errorf("%s 无法读取通达信品种快照（候选市场 %s）: %w", lookup, lookup.Candidates(), loadErr)
 		}
 	}
-	// A supplied snapshot takes precedence over the market's known assignments.
-	if !snapshot.Loaded() && lookup.owner != nil {
+	if snapshot.Loaded() {
+		// 候选顺序不代表解析入口。用原输入重试，保留代码规范化和显式路由、品类校验。
+		return parseInstrument(input, false, snapshot)
+	}
+	if lookup.owner != nil {
 		if ex, ok := lookup.owner.knownExchange(lookup.Code); ok {
 			return Instrument{Exchange: ex, Code: lookup.Code}, nil
 		}
 	}
-	route, ok := routeFor(lookup.Exchanges[0])
-	if !ok {
-		return Instrument{}, fmt.Errorf("未定义的快照候选市场 %d", lookup.Exchanges[0])
-	}
-	return route.resolve(Code{Symbol: lookup.Code, Exchange: lookup.Exchanges[0]}, snapshot)
+	return i, err
 }
 
 // UsesInstrumentSnapshot reports whether an exchange participates in snapshot routing.
@@ -233,12 +248,16 @@ func UsesInstrumentSnapshot(ex Exchange) bool {
 
 // ParseInstrument 在指定市场内解析不带前缀的证券代码。
 func (m ID) ParseInstrument(body string) (Instrument, error) {
+	return m.parseInstrument(body, InstrumentSnapshot{})
+}
+
+func (m ID) parseInstrument(body string, snapshot InstrumentSnapshot) (Instrument, error) {
 	ex, ok := m.Exchange()
 	if !ok {
 		return Instrument{}, fmt.Errorf("未定义的行情市场 %s", m)
 	}
 	route, _ := routeFor(ex)
-	i, err := route.resolve(Code{Symbol: body, Exchange: ex, explicit: true}, InstrumentSnapshot{})
+	i, err := route.resolve(Code{Symbol: body, Exchange: ex, explicit: true}, snapshot)
 	if err != nil {
 		return Instrument{}, err
 	}
@@ -250,14 +269,16 @@ func (m ID) ParseInstrument(body string) (Instrument, error) {
 
 // ParseInstrument 将第一个点之前的内容作为市场简称或完整市场键，匹配时忽略大小写。
 // 输入不含点时，按已注册的 CompactCode 和 BareStock 规则解析。
-func ParseInstrument(s string) (Instrument, error) { return parseInstrument(s, false) }
+func ParseInstrument(s string) (Instrument, error) {
+	return parseInstrument(s, false, InstrumentSnapshot{})
+}
 
-func parseInstrument(s string, allowRaw bool) (Instrument, error) {
+func parseInstrument(s string, allowRaw bool, snapshot InstrumentSnapshot) (Instrument, error) {
 	prefix, body, ok := strings.Cut(strings.TrimSpace(s), ".")
 	prefix = marketNameKey(prefix)
 	if !ok {
 		if id, symbol := matchCode(prefix); id != "" {
-			return id.ParseInstrument(symbol)
+			return id.parseInstrument(symbol, snapshot)
 		}
 	}
 	if !ok || prefix == "" || body == "" {
@@ -269,7 +290,7 @@ func parseInstrument(s string, allowRaw bool) (Instrument, error) {
 	if m != nil {
 		ex := m.info.Routes[0].Exchange
 		route, _ := routeFor(ex)
-		return route.resolve(Code{Symbol: body, Exchange: ex}, InstrumentSnapshot{})
+		return route.resolve(Code{Symbol: body, Exchange: ex}, snapshot)
 	}
 	if allowRaw {
 		for _, ex := range rawExchanges {
@@ -281,7 +302,7 @@ func parseInstrument(s string, allowRaw bool) (Instrument, error) {
 			}
 		}
 	}
-	return ID(prefix).ParseInstrument(body)
+	return ID(prefix).parseInstrument(body, snapshot)
 }
 
 func (r registeredRoute) resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error) {

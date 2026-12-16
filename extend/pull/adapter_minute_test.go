@@ -94,20 +94,24 @@ func TestPullMinutesOneScanAndRecovery(t *testing.T) {
 }
 
 func TestFuturesMinuteResume(t *testing.T) {
+	contract := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+	index := model.Code{Market: protocol.MarketQHZ, Code: "IMCI"}
 	for _, tc := range []struct {
 		name, date string
 		year       int
+		code       model.Code
 	}{
-		{"same year", "2026-12-31", 2026},
-		{"next source year", "2027-01-04", 2027},
+		{"same year", "2026-12-31", 2026, contract},
+		{"next source year", "2027-01-04", 2027, contract},
+		{"futures index", "2026-12-15", 2026, index},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20261201", Codes: []string{"shf.SC2701"}})
+			code := tc.code
+			s, err := New(&Config{Store: testStore(t.TempDir()), StartAt: "20261201", Codes: []string{code.Key()}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
 			now := time.Date(2026, 12, 31, 23, 59, 0, 0, protocol.Location())
 			bar := func(clock string, price float64) *model.KlineMinute {
 				return &model.KlineMinute{Time: tc.date + " " + clock, Close: price}
@@ -143,6 +147,47 @@ func TestFuturesMinuteResume(t *testing.T) {
 	}
 }
 
+func TestInternationalIndexMinuteResume(t *testing.T) {
+	code := model.Code{Market: protocol.MarketInternationalIndex, Code: "A_NDX"}
+	const date = "2026-12-14 "
+	now := time.Date(2026, 12, 15, 6, 0, 0, 0, protocol.Location())
+	for _, tc := range []struct{ name, first, next string }{
+		{"midnight", "23:59", "00:00"},
+		{"same day", "22:31", "22:32"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(&Config{
+				Store: testStore(t.TempDir()), StartAt: "20261214", Codes: []string{code.Key()},
+				Schedules: map[protocol.MarketID]Schedule{code.Market: {TimeZone: "America/New_York", CloseTime: "16:00"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			first := &model.KlineMinute{Time: date + tc.first, Close: 1}
+			next := &model.KlineMinute{Time: date + tc.next, Close: 2}
+			if err := s.SaveMinute(code, 2026, "", []*model.KlineMinute{first}); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				err := pullMinutes(s, code, now, func(from string) ([]*model.KlineMinute, error) {
+					if from != date+"00:00" {
+						t.Fatalf("unexpected resume boundary %s", from)
+					}
+					return []*model.KlineMinute{next}, nil
+				}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows, err := s.QueryMinute(code, "", "")
+			if err != nil || len(rows) != 2 || rows[0].Time != min(first.Time, next.Time) || rows[1].Time != max(first.Time, next.Time) {
+				t.Fatal(rows, err)
+			}
+		})
+	}
+}
+
 type midnightPageClient struct{ tdx.ExClient }
 
 func (midnightPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) bool) (*tdx.KlineResp, error) {
@@ -152,19 +197,26 @@ func (midnightPageClient) GetKlineMinuteUntil(_ string, stop func(tdx.Kline) boo
 	if stop(midnight) || !stop(previous) {
 		return nil, errors.New("分钟分页未跨过午夜边界")
 	}
-	return &tdx.KlineResp{List: []tdx.Kline{previous, midnight, {Time: "2026-12-11 23:59"}}}, nil
+	return &tdx.KlineResp{List: []tdx.Kline{previous, {Time: "2026-12-11 23:59"}, midnight}}, nil
 }
 
 func TestMinutePagingKeepsNight(t *testing.T) {
-	for _, code := range []model.Code{{Market: protocol.MarketSHF, Code: "SC2701"}, {Market: protocol.MarketUS, Code: "AAPL"}} {
-		s, err := New(&Config{Store: testStore(t.TempDir()), Codes: []string{code.Key()}, ExPool: fixedPool[tdx.ExClient]{midnightPageClient{}}})
+	for _, code := range []model.Code{
+		{Market: protocol.MarketSHF, Code: "SC2701"},
+		{Market: protocol.MarketQHZ, Code: "IMCI"},
+		{Market: protocol.MarketInternationalIndex, Code: "A_IXIC"},
+	} {
+		s, err := New(&Config{
+			Store: testStore(t.TempDir()), Codes: []string{code.Key()}, ExPool: fixedPool[tdx.ExClient]{midnightPageClient{}},
+			Schedules: map[protocol.MarketID]Schedule{protocol.MarketInternationalIndex: {TimeZone: "America/New_York", CloseTime: "16:00"}},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })
 		u := exUnit{name: code.Market}
-		rows, err := u.bars(s, code, protocol.TypeKlineMinute2, "2026-12-11 00:00")
-		if err != nil || len(rows) != 2 || rows[0].Time != "2026-12-11 00:00" || rows[1].Time != "2026-12-11 23:59" {
+		rows, err := u.bars(s, code, protocol.TypeKlineMinute2, "2026-12-11 00:00", nil)
+		if err != nil || len(rows) != 2 || rows[0].Time != "2026-12-11 23:59" || rows[1].Time != "2026-12-11 00:00" {
 			t.Fatal(code, rows, err)
 		}
 	}
@@ -246,9 +298,9 @@ type pagingClient struct {
 }
 
 func TestPullMinutesKeepsPriorExtendedYearOpenAtNewYear(t *testing.T) {
-	code := model.Code{Market: protocol.MarketUS, Code: "AAPL"}
+	code := model.Code{Market: protocol.MarketQHZ, Code: "IMCI"}
 	store := testStore(t.Name())
-	s, err := New(&Config{Store: store, StartAt: "20251201", Codes: []string{"us.AAPL"}})
+	s, err := New(&Config{Store: store, StartAt: "20251201", Codes: []string{code.Key()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,17 +387,17 @@ func TestExtendedBarsUsesClientPaging(t *testing.T) {
 	}
 	defer s.Close()
 	u := &exUnit{name: protocol.MarketUS}
-	rows, err := u.bars(s, model.Code{Market: protocol.MarketUS, Code: "AAPL"}, protocol.TypeKlineDay, base.Format(time.DateOnly))
+	rows, err := u.bars(s, model.Code{Market: protocol.MarketUS, Code: "AAPL"}, protocol.TypeKlineDay, base.Format(time.DateOnly), nil)
 	if err != nil || len(rows) != 2 || rows[0].Time != c.rows[1].Time || c.calls != 1 {
 		t.Fatal(rows, c.calls, err)
 	}
 	c.err = errors.New("page failed")
-	if _, err = u.bars(s, model.Code{Market: protocol.MarketUS, Code: "AAPL"}, protocol.TypeKlineDay, base.Format(time.DateOnly)); !errors.Is(err, c.err) {
+	if _, err = u.bars(s, model.Code{Market: protocol.MarketUS, Code: "AAPL"}, protocol.TypeKlineDay, base.Format(time.DateOnly), nil); !errors.Is(err, c.err) {
 		t.Fatal("lost paging error", err)
 	}
 	c.err = nil
 	c.rows = []tdx.Kline{{Time: "invalid"}}
-	if _, err = u.bars(s, model.Code{Market: protocol.MarketUS, Code: "AAPL"}, protocol.TypeKlineDay, base.Format(time.DateOnly)); err == nil {
+	if _, err = u.bars(s, model.Code{Market: protocol.MarketUS, Code: "AAPL"}, protocol.TypeKlineDay, base.Format(time.DateOnly), nil); err == nil {
 		t.Fatal("accepted invalid source time")
 	}
 }

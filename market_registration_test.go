@@ -411,6 +411,73 @@ func (m *mixedKindMarket) Rules(protocol.Instrument) (protocol.InstrumentRules, 
 	return protocol.ExtendedRules(m.kind), nil
 }
 
+type snapshotMarket struct{ mixedKindMarket }
+
+func (m *snapshotMarket) Resolve(c protocol.MarketCode, snapshot protocol.InstrumentSnapshot) (protocol.Instrument, error) {
+	// Lowercase aliases need a lookup. The first candidate has a different resolver.
+	if symbol := strings.ToUpper(c.Symbol); symbol != c.Symbol {
+		return snapshot.Resolve(protocol.InstrumentLookup{
+			Prefix: m.info.Prefix, Code: symbol, Exchanges: []protocol.Exchange{225, 224},
+		})
+	}
+	return m.mixedKindMarket.Resolve(c, snapshot)
+}
+
+func TestSnapshotRetriesOriginalRoute(t *testing.T) {
+	const cash, fund protocol.MarketID = "snapex/cash", "snapex/fund"
+	if _, ok := cash.Exchange(); !ok {
+		spec := protocol.MarketSpec{
+			Prefix: "snapex",
+			Route:  protocol.RouteInfo{ID: cash, Exchange: 224, Protocol: protocol.ProtocolExtended, CodeSource: protocol.CodeListExtended, Snapshot: true},
+		}
+		stock := &snapshotMarket{mixedKindMarket{info: spec, kind: protocol.SecurityStock, code: "ABC"}}
+		index := &mixedKindMarket{info: spec, kind: protocol.SecurityIndex, code: "IX"}
+		spec.Route.ID, spec.Route.Exchange = fund, 225
+		if err := protocol.Register(stock, index, &mixedKindMarket{info: spec, kind: protocol.SecurityFund, code: "ABC"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := protocol.ResolveInstrument("snapex.abc", nil); err == nil {
+		t.Error("resolved an alias without a snapshot")
+	}
+	a := protocol.ExInstrument{Market: 224, Code: "ABC"}
+	b := protocol.ExInstrument{Market: 225, Code: "ABC"}
+	for _, tc := range []struct {
+		input string
+		items []protocol.ExInstrument
+		want  protocol.MarketID
+	}{
+		{"snapex.abc", []protocol.ExInstrument{a}, cash},
+		{"snapex.abc", []protocol.ExInstrument{b}, fund},
+		{"snapex.abc", nil, ""},
+		{"snapex.abc", []protocol.ExInstrument{a, b}, ""},
+		{"snapex/stock.abc", []protocol.ExInstrument{a}, cash},
+		{"snapex/index.abc", []protocol.ExInstrument{a}, ""},
+		{"snapex/cash.abc", []protocol.ExInstrument{b}, ""},
+	} {
+		got, err := pull.ParseCodeWithSnapshot(tc.input, protocol.NewInstrumentSnapshot(tc.items))
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("%s with %v unexpectedly resolved to %v", tc.input, tc.items, got)
+			}
+		} else if err != nil || got.Market != tc.want || got.Code != "ABC" {
+			t.Errorf("%s with %v: got %v, %v; want %s ABC", tc.input, tc.items, got, err, tc.want)
+		}
+		lookup, ok := protocol.LookupInstrument(tc.input)
+		if !ok {
+			t.Fatalf("missing lookup for %s", tc.input)
+		}
+		i, err := lookup.Probe(t.Context(), func(candidate protocol.Instrument) (bool, error) {
+			return slices.ContainsFunc(tc.items, func(item protocol.ExInstrument) bool {
+				return item.Market == candidate.Exchange.Uint8() && item.Code == candidate.Code
+			}), nil
+		})
+		if (err == nil) != (tc.want != "") || (err == nil && i.QueryCode() != tc.want.String()+".ABC") {
+			t.Errorf("probe %s with %v: got %v, %v; want %s", tc.input, tc.items, i, err, tc.want)
+		}
+	}
+}
+
 func TestApplicationSharedKindKeys(t *testing.T) {
 	const id protocol.MarketID = "mixex"
 	if _, ok := id.Exchange(); !ok {

@@ -83,7 +83,43 @@ func TestExMinuteClock(t *testing.T) {
 		for _, minute := range []uint16{24 * 60, math.MaxUint16} {
 			binary.LittleEndian.PutUint16(b[tc.header:], minute)
 			if rows, err := tc.decode(b); err == nil || rows != nil {
-				t.Errorf("header %d accepted minute %d", tc.header, minute)
+				t.Errorf("header %d accepted first minute %d", tc.header, minute)
+			}
+		}
+		// 分时从夜盘连续编号，休市期间也会推进分钟数。
+		b = make([]byte, tc.header+4*18)
+		b[tc.header-2] = 4
+		for i, minute := range []uint16{1260, 1439, 1440, 2339} {
+			binary.LittleEndian.PutUint16(b[tc.header+18*i:], minute)
+		}
+		rows, err := tc.decode(b)
+		if err != nil || len(rows) != 4 || rows[2].Hour != 24 || rows[2].Minute != 0 ||
+			rows[3].Hour != 38 || rows[3].Minute != 59 {
+			t.Fatal(tc.header, rows, err)
+		}
+		for _, minute := range []uint16{1260 + 24*60, math.MaxUint16} {
+			binary.LittleEndian.PutUint16(b[tc.header+3*18:], minute)
+			if rows, err := tc.decode(b); err == nil || rows != nil {
+				t.Fatal("accepted invalid trailing minute", tc.header, minute, rows, err)
+			}
+		}
+	}
+}
+
+func TestExTradeClock(t *testing.T) {
+	for _, decode := range []func([]byte, ExTradeCache) ([]ExTradeTick, error){MEx.DecodeTrade, MEx.DecodeHistTrade} {
+		b := make([]byte, 16+2*16)
+		b[14] = 2
+		binary.LittleEndian.PutUint16(b[16:], 1439)
+		rows, err := decode(b, ExTradeCache{})
+		if err != nil || len(rows) != 2 || rows[0].Hour != 23 || rows[0].Minute != 59 ||
+			rows[1].Hour != 0 || rows[1].Minute != 0 {
+			t.Fatal(rows, err)
+		}
+		for _, minute := range []uint16{1440, math.MaxUint16} {
+			binary.LittleEndian.PutUint16(b[32:], minute)
+			if rows, err := decode(b, ExTradeCache{}); err == nil || rows != nil {
+				t.Errorf("accepted trade minute %d", minute)
 			}
 		}
 	}
@@ -134,6 +170,26 @@ func TestExNonFiniteFields(t *testing.T) {
 	}
 }
 
+func TestExTradeSecondsByNature(t *testing.T) {
+	for _, tc := range []struct {
+		market uint8
+		raw    uint16
+		second int
+	}{
+		{74, 1, 0}, {74, 2, 0}, {31, 512, 0}, {30, 10031, 31}, {30, 32, 32},
+	} {
+		b := make([]byte, 32)
+		b[14] = 1
+		binary.LittleEndian.PutUint16(b[30:], tc.raw)
+		for _, decode := range []func([]byte, ExTradeCache) ([]ExTradeTick, error){MEx.DecodeTrade, MEx.DecodeHistTrade} {
+			rows, err := decode(b, ExTradeCache{Market: tc.market})
+			if err != nil || len(rows) != 1 || rows[0].Second != tc.second || rows[0].Nature != tc.raw {
+				t.Errorf("market %d, raw %d: got %v, %v", tc.market, tc.raw, rows, err)
+			}
+		}
+	}
+}
+
 func TestExTradeNatureOverride(t *testing.T) {
 	b := make([]byte, 32)
 	b[14] = 1
@@ -156,5 +212,12 @@ func TestExTradeNatureOverride(t *testing.T) {
 	rows, err = MEx.DecodeTrade(b, ExTradeCache{Market: ExchangeCFFO.Uint8()})
 	if err != nil || len(rows) != 1 || rows[0].Direction != 1 || rows[0].NatureName != "多换" {
 		t.Fatal("raw futures market", rows, err)
+	}
+	binary.LittleEndian.PutUint16(b[30:], 10031)
+	for nature, second := range map[TradeNature]int{TradeNeutral: 0, TradeFutures: 31} {
+		rows, err = MEx.DecodeHistTrade(b, ExTradeCache{Market: 30, Nature: &nature})
+		if err != nil || len(rows) != 1 || rows[0].Second != second || rows[0].Nature != 10031 {
+			t.Fatal("explicit trade encoding", nature, rows, err)
+		}
 	}
 }

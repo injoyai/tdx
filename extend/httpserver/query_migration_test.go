@@ -289,6 +289,12 @@ func TestUnifiedHTTPQueries(t *testing.T) {
 	if empty.Count != 0 || len(empty.List) != 0 {
 		t.Fatal(empty)
 	}
+	for _, code := range []string{"hk/index.HSI", "hk.HSI"} {
+		index := httpData[tdx.KlineResp](t, mux, "/kline/day?code="+code+"&start=0&count=2")
+		if index.Instrument.Exchange != protocol.ExchangeHI || index.Instrument.Code != "HSI" || index.Count != 1 {
+			t.Fatal(code, index)
+		}
+	}
 	r := httpData[tdx.KlineResp](t, mux, "/kline/range?code=hk.00700&date=20261009&date2=20261009")
 	if r.Count != 1 {
 		t.Fatal(r)

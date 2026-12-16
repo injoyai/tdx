@@ -22,6 +22,7 @@ type KlineResp struct {
 }
 
 // Kline 是统一 K 线记录，Standard/Extended/RangeExtended 保留各来源的协议字段。
+// 声明 SourceTimeZone 的市场按当地时分返回日内 Time，原始 Datetime 保留报文时分。
 // 沪深北日内 K 线合页时，Time 和 Standard.Time 同步应用市场午休修正规则。
 // 港股股票和基金的分钟 K 线数量以百股或百份为最小步长。Volume 为零时仍可能有成交额。
 // 各市场即使 Volume 大于零，成交额除以成交量也可能超出该分钟的高低价范围。
@@ -86,7 +87,7 @@ type TradeResp struct {
 // Trade 是统一分笔记录；价格尺度未确认时 Price 为 nil，原始值仍可从 Extended 读取。
 type Trade struct {
 	Date      string   // 历史请求日期 YYYYMMDD，实时分笔为空
-	Time      string   // HH:MM:SS，源数据无秒时为 00
+	Time      string   // HH:MM:SS，历史按市场声明换算，实时保留源时分，无秒时补 00
 	Price     *float64 // 成交价/最新价，原币种/报价单位；扩展分笔尺度未知时为 nil，原值见 Extended.Price
 	Volume    int64    // 股票为股，可转债和期货为张；标准指数缺量时为 0
 	Amount    *float64 // 原币种成交额；标准指数分笔从原始数量槽位换算，其他为 nil

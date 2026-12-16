@@ -26,7 +26,10 @@ func (wiIndex) Rules(i Instrument) (InstrumentRules, error) {
 	if err := checkExchange(i.Exchange, ExchangeWI); err != nil {
 		return InstrumentRules{}, err
 	}
-	return ExtendedRules(SecurityIndex), nil
+	// 部分国际指数同一源日期内跨午夜，保留报文交易顺序。
+	rules := ExtendedRules(SecurityIndex)
+	rules.MinuteClockWrap = true
+	return rules, nil
 }
 
 func init() { registerMarket(wiIndex{}) }

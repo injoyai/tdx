@@ -398,25 +398,21 @@ func (c *StConn) getStandardCodeAll(exchange protocol.Exchange) (*protocol.CodeR
 		return nil, fmt.Errorf("市场 %d 的代码来源 %d 不能用于标准代码列表", exchange, route.CodeSource)
 	}
 
-	size := 1000
-	for start := 0; ; start += size {
-		if start > 65535 {
-			return nil, errors.New("分页偏移超过协议 uint16 上限")
-		}
-		r, err := c.getStandardCode(exchange, uint16(start))
+	// 短页后仍可能有记录，按已读条数推进，直到收到空页。
+	for {
+		r, err := c.getStandardCode(exchange, resp.Count)
 		if err != nil {
 			return nil, err
+		}
+		if r.Count == 0 {
+			return resp, nil
 		}
 		if int(resp.Count)+int(r.Count) > 65535 {
 			return nil, errors.New("累计记录数超过返回类型 uint16 上限")
 		}
 		resp.Count += r.Count
 		resp.List = append(resp.List, r.List...)
-		if int(r.Count) < size {
-			break
-		}
 	}
-	return resp, nil
 }
 
 // GetStockCodeAll 获取所有股票代码,带前缀例sz.000001

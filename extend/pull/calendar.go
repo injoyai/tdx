@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/injoyai/tdx/v2/extend/model"
+	"github.com/injoyai/tdx/v2/protocol"
 )
 
 // CalendarPeriod 为日历对齐的日线合并周期。
@@ -59,8 +60,8 @@ func DayToCalendar(ks []*model.KlineDay, period CalendarPeriod) ([]*model.KlineD
 	return out, nil
 }
 
-// TradingSession 表示交易所本地时间的一段连续交易时段，分钟数从 00:00 起算。
-// EndMinute<=StartMinute 表示跨午夜（例如 21:00 到次日 02:30）；结束可为 1440。
+// TradingSession 表示与输入分钟线使用同一钟面的一段连续交易时段，分钟数从 00:00 起算。
+// EndMinute<StartMinute 表示跨午夜（例如 21:00 到次日 02:30）；结束可为 1440。
 // 开始时刻的独立记录（如 A 股集合竞价 09:30）单独保留，其余按收盘时刻 (start,end] 分桶。
 type TradingSession struct {
 	StartMinute int
@@ -68,17 +69,26 @@ type TradingSession struct {
 }
 
 // MinuteToSessions 按源日期时分和交易时段对齐 N 分钟线，不跨时段、不填造缺失分钟。
-// 调用方传入对应来源的钟面时段；夜盘按时段开始日分桶，不推断交易日。
+// 按交易顺序传入时段。声明 MinuteClockWrap 的品种以源日期分组，午夜后仍属于同一日期。
+// 其他品种按自然时间排序，跨午夜时段归入开始日。输出保留每组末根的原始时间。
 // 输入无需排序，不修改输入；时段外数据报错，避免悄悄丢量。
-func MinuteToSessions(ks []*model.KlineMinute, n int, sessions []TradingSession) ([]*model.KlineMinute, error) {
+func MinuteToSessions(instrument protocol.Instrument, ks []*model.KlineMinute, n int, sessions []TradingSession) ([]*model.KlineMinute, error) {
 	if n <= 0 {
 		return nil, fmt.Errorf("pull: 分钟周期必须大于零")
 	}
 	if len(sessions) == 0 {
 		return nil, fmt.Errorf("pull: 交易时段不能为空")
 	}
-	var occupied [1440]bool
-	for _, s := range sessions {
+	rules, ok := instrument.Rules()
+	if !ok {
+		return nil, fmt.Errorf("pull: 无法获取 %s 的品种规则", instrument)
+	}
+	wrap := rules.MinuteClockWraps()
+	type slot struct {
+		session, elapsed int
+	}
+	var clock [1440]slot
+	for i, s := range sessions {
 		if s.StartMinute < 0 || s.StartMinute >= 1440 || s.EndMinute < 0 || s.EndMinute > 1440 || s.StartMinute == s.EndMinute {
 			return nil, fmt.Errorf("pull: 无效交易时段 %+v", s)
 		}
@@ -91,68 +101,73 @@ func MinuteToSessions(ks []*model.KlineMinute, n int, sessions []TradingSession)
 			if m == end && m-s.StartMinute == 1440 {
 				continue
 			}
-			if occupied[m%1440] {
+			if clock[m%1440].session != 0 {
 				return nil, fmt.Errorf("pull: 交易时段重叠")
 			}
-			occupied[m%1440] = true
+			clock[m%1440] = slot{session: i + 1, elapsed: m - s.StartMinute}
 		}
 	}
-	for _, k := range ks {
+	type minute struct {
+		bar  *model.KlineMinute
+		date string
+		slot
+	}
+	input := make([]minute, len(ks))
+	for i, k := range ks {
 		if k == nil {
 			return nil, fmt.Errorf("pull: nil 分钟线")
 		}
-		if err := model.ValidateSourceTime(k.Time, "2006-01-02 15:04"); err != nil {
-			return nil, err
+		t, err := time.Parse(protocol.TimeLayout, k.Time)
+		if err != nil || t.Format(protocol.TimeLayout) != k.Time {
+			return nil, fmt.Errorf("pull: 无效源时间 %q", k.Time)
 		}
+		m := t.Hour()*60 + t.Minute()
+		s := clock[m]
+		if s.session == 0 {
+			return nil, fmt.Errorf("pull: %s 不在配置的交易时段内", k.Time)
+		}
+		date := k.Time[:10]
+		// 只有按自然日记时的来源，凌晨段才需要回到前一天找时段起点。
+		if !wrap && m < sessions[s.session-1].StartMinute {
+			date = t.AddDate(0, 0, -1).Format(time.DateOnly)
+		}
+		input[i] = minute{bar: k, date: date, slot: s}
 	}
-	input := append([]*model.KlineMinute(nil), ks...)
-	sort.SliceStable(input, func(i, j int) bool { return input[i].Time < input[j].Time })
+	sort.SliceStable(input, func(i, j int) bool {
+		a, b := input[i], input[j]
+		if !wrap {
+			return a.bar.Time < b.bar.Time
+		}
+		if a.date != b.date {
+			return a.date < b.date
+		}
+		if a.session != b.session {
+			return a.session < b.session
+		}
+		return a.elapsed < b.elapsed
+	})
 	type bucket struct {
-		anchor         string
+		date           string
 		session, index int
 	}
 	var previous bucket
+	var group []*model.KlineMinute
 	var out []*model.KlineMinute
-	start := 0
-	for pos, k := range input {
-		t, _ := time.Parse("2006-01-02 15:04", k.Time)
-		var current bucket
-		found := false
-		for i, s := range sessions {
-			for back := 0; back <= 1; back++ {
-				date := t.AddDate(0, 0, -back)
-				begin := time.Date(date.Year(), date.Month(), date.Day(), s.StartMinute/60, s.StartMinute%60, 0, 0, time.UTC)
-				endMinute := s.EndMinute
-				if endMinute < s.StartMinute {
-					endMinute += 1440
-				}
-				end := time.Date(date.Year(), date.Month(), date.Day(), endMinute/60, endMinute%60, 0, 0, time.UTC)
-				if t.Before(begin) || t.After(end) {
-					continue
-				}
-				elapsed := int(t.Sub(begin) / time.Minute)
-				index := -1 // 开始时刻单独保留
-				if elapsed > 0 {
-					index = (elapsed - 1) / n
-				}
-				current, found = bucket{anchor: begin.Format("2006-01-02 15:04"), session: i, index: index}, true
-				break
-			}
-			if found {
-				break
-			}
+	for _, k := range input {
+		index := -1 // 开始时刻单独保留
+		if k.elapsed > 0 {
+			index = (k.elapsed - 1) / n
 		}
-		if !found {
-			return nil, fmt.Errorf("pull: %s 不在配置的交易时段内", t.Format(time.RFC3339))
+		current := bucket{k.date, k.session, index}
+		if len(group) > 0 && current != previous {
+			out = append(out, mergeMinutes(group))
+			group = group[:0]
 		}
-		if pos > 0 && current != previous {
-			out = append(out, mergeMinutes(input[start:pos]))
-			start = pos
-		}
+		group = append(group, k.bar)
 		previous = current
 	}
-	if start < len(input) {
-		out = append(out, mergeMinutes(input[start:]))
+	if len(group) > 0 {
+		out = append(out, mergeMinutes(group))
 	}
 	return out, nil
 }

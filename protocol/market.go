@@ -109,6 +109,7 @@ const (
 	SecurityIndex            = market.SecurityIndex
 	SecurityOther            = market.SecurityOther
 	SecurityStock            = market.SecurityStock
+	SecurityBShare           = market.SecurityBShare
 )
 
 // NewMarket constructs a 7727 market from a configuration value.

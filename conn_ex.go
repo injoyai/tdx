@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"slices"
@@ -52,7 +53,11 @@ func (c *ExConn) klinePage(category uint8, code string, start uint32, count uint
 	}
 	for j := range page.bars {
 		k := &page.bars[j]
-		row := Kline{Time: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Extended: k}
+		at, err := info.KlineTime(out.Category, k.Datetime)
+		if err != nil {
+			return nil, err
+		}
+		row := Kline{Time: at, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Extended: k}
 		if scale > 0 {
 			row.Volume, err = scaleVolume(int64(k.Trade), scale)
 			if err != nil {
@@ -308,11 +313,15 @@ func (c *ExConn) minutePage(date, code string) (*MinuteResp, error) {
 	}
 	out := &MinuteResp{Instrument: i, Date: date}
 	var ticks []protocol.ExMinuteTick
+	var day time.Time
 	if date == "" {
 		ticks, err = c.getExtendedMinute(i.Exchange.Uint8(), i.Code)
 	} else {
-		n, _ := parseMarketDate(date)
-		ticks, err = c.getExtendedHistoryMinute(i.Exchange.Uint8(), i.Code, n)
+		day, err = parseMarketDay(date)
+		if err != nil {
+			return nil, err
+		}
+		ticks, err = c.getExtendedHistoryMinute(i.Exchange.Uint8(), i.Code, marketDate(day))
 	}
 	if err != nil {
 		return nil, err
@@ -327,7 +336,7 @@ func (c *ExConn) minutePage(date, code string) (*MinuteResp, error) {
 		if rule.Fields.Price {
 			price = k.Price / rule.PriceDivisor
 		}
-		out.List = append(out.List, Minute{Time: fmt.Sprintf("%02d:%02d", k.Hour, k.Minute), Price: price, Volume: volume, Amount: amount, Extended: k})
+		out.List = append(out.List, Minute{Time: info.TimeShareTime(day, k.Hour, k.Minute), Price: price, Volume: volume, Amount: amount, Extended: k})
 	}
 	out.Count = len(out.List)
 	return out, nil
@@ -344,11 +353,15 @@ func (c *ExConn) tradePage(date, code string, start, count uint16) (*TradeResp, 
 	}
 	out := &TradeResp{Instrument: i, Date: date}
 	var frame *protocol.Frame
+	var day time.Time
 	if date == "" {
 		frame = protocol.MEx.FrameTrade(i.Exchange.Uint8(), i.Code, start, count)
 	} else {
-		n, _ := parseMarketDate(date)
-		frame = protocol.MEx.FrameHistTrade(i.Exchange.Uint8(), i.Code, n, start, count)
+		day, err = parseMarketDay(date)
+		if err != nil {
+			return nil, err
+		}
+		frame = protocol.MEx.FrameHistTrade(i.Exchange.Uint8(), i.Code, marketDate(day), start, count)
 	}
 	result, err := c.SendFrame(frame, protocol.ExTradeCache{Market: i.Exchange.Uint8(), Nature: &rule.Nature})
 	if err != nil {
@@ -365,7 +378,11 @@ func (c *ExConn) tradePage(date, code string, start, count uint16) (*TradeResp, 
 		if value, ok := info.ExtendedTradePrice(k.Price); ok {
 			price = &value
 		}
-		out.List = append(out.List, Trade{Date: date, Time: fmt.Sprintf("%02d:%02d:%02d", k.Hour, k.Minute, k.Second), Price: price, Volume: volume, Amount: amount, Direction: k.Direction, Extended: k})
+		at, err := info.TradeTime(day, k.Hour, k.Minute, k.Second)
+		if err != nil {
+			return nil, err
+		}
+		out.List = append(out.List, Trade{Date: date, Time: at, Price: price, Volume: volume, Amount: amount, Direction: k.Direction, Extended: k})
 	}
 	out.Count = len(out.List)
 	return out, nil
@@ -406,7 +423,11 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	}
 	out := &KlineResp{Instrument: i, Category: rule.Category, List: make([]Kline, 0, len(bars))}
 	for _, k := range bars {
-		row := Kline{Time: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, RangeExtended: k}
+		at, err := info.KlineTime(out.Category, k.Datetime)
+		if err != nil {
+			return nil, err
+		}
+		row := Kline{Time: at, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, RangeExtended: k}
 		if scale > 0 {
 			row.Volume, err = scaleVolume(int64(k.Trade), scale)
 			if err != nil {
@@ -423,7 +444,9 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 		row.applyFields(rule.Fields)
 		out.List = append(out.List, row)
 	}
-	slices.SortFunc(out.List, compareKlineTime)
+	if !info.MinuteClockWraps() {
+		slices.SortFunc(out.List, compareKlineTime)
+	}
 	if err := c.requestContext().Err(); err != nil {
 		return nil, err
 	}
@@ -431,7 +454,7 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	return out, nil
 }
 
-func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) (map[string]*protocol.ExRangeKline, error) {
+func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) ([]*protocol.ExRangeKline, error) {
 	type window struct{ from, to time.Time }
 	pending := []window{{from, to}}
 	bars := make(map[string]*protocol.ExRangeKline)
@@ -447,12 +470,13 @@ func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) (map[
 		fromDay, toDay := w.from.Format(time.DateOnly), w.to.Format(time.DateOnly)
 		singleDay := w.from.Equal(w.to)
 		var known []string
-		var received map[string]struct{}
 		if singleDay {
 			// 复核只比较已读的分钟时间，字段值采用更窄区间的响应。
 			known = days[fromDay]
-			if len(known) > 0 {
-				received = make(map[string]struct{}, len(rows))
+			// 多日响应可能仅含尾段，重新按单日完整报文建立顺序。
+			delete(days, fromDay)
+			for _, minute := range known {
+				delete(bars, minute)
 			}
 		}
 		firstDay, lastDay := toDay, ""
@@ -460,9 +484,6 @@ func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) (map[
 			bar := &rows[j]
 			day, _, _ := strings.Cut(bar.Datetime, " ")
 			if day >= fromDay && day <= toDay {
-				if received != nil {
-					received[bar.Datetime] = struct{}{}
-				}
 				if bars[bar.Datetime] == nil {
 					days[day] = append(days[day], bar.Datetime)
 				}
@@ -472,11 +493,11 @@ func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) (map[
 			}
 		}
 		if singleDay {
-			if len(known) > 0 && len(received) == 0 {
+			if len(known) > 0 && len(days[fromDay]) == 0 {
 				return nil, fmt.Errorf("%s 分钟区间 %s 单日复核返回空响应，已知边界无法确认", i.QueryCode(), fromDay)
 			}
 			for _, minute := range known {
-				if _, ok := received[minute]; !ok {
+				if bars[minute] == nil {
 					return nil, fmt.Errorf("%s 单日复核缺少已读取的分钟 %s", i.QueryCode(), minute)
 				}
 			}
@@ -509,7 +530,13 @@ func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) (map[
 			pending = append(pending, window{w.from, first.AddDate(0, 0, -1)})
 		}
 	}
-	return bars, nil
+	ordered := make([]*protocol.ExRangeKline, 0, len(bars))
+	for _, day := range slices.Sorted(maps.Keys(days)) {
+		for _, minute := range days[day] {
+			ordered = append(ordered, bars[minute])
+		}
+	}
+	return ordered, nil
 }
 
 // GetMarkets 返回扩展服务器发现的市场；发现不代表查询路由已经接入。

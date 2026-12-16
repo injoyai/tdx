@@ -1,12 +1,24 @@
 package pull
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/injoyai/tdx/v2"
 	"github.com/injoyai/tdx/v2/extend/model"
 	"github.com/injoyai/tdx/v2/extend/storage"
+	"github.com/injoyai/tdx/v2/protocol"
 )
+
+// 未配置的 Day.Category 为零，直接发包会误查五分钟线。
+func dayCategory(i protocol.Instrument) (uint8, error) {
+	rules, ok := i.Rules()
+	day := rules.Kline(protocol.TypeKlineDay, protocol.KlinePage)
+	if !ok || !day.Supported {
+		return 0, fmt.Errorf("pull: %s 不支持分页日线", i.QueryCode())
+	}
+	return day.Category, nil
+}
 
 // 日线增量从最后一根开始。查询期间不持有数据库事务，提交时核对同一条尾记录。
 func pullDaysResult(s *Service, code model.Code, fetch func(string) ([]tdx.Kline, error)) (FetchResult, error) {

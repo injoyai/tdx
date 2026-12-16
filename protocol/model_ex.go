@@ -82,7 +82,7 @@ type ExKline struct {
 	Amount   float64 // Position 字节按 float32 重解释，港美股周期 4 日线及分钟线为原币种成交额
 }
 
-// ExMinuteTick 扩展分时一笔。
+// ExMinuteTick 扩展分时一笔。Hour*60+Minute 保留源分钟编号，跨午夜后 Hour 可大于 23。
 type ExMinuteTick struct {
 	Hour         int
 	Minute       int
@@ -96,11 +96,11 @@ type ExMinuteTick struct {
 type ExTradeTick struct {
 	Hour       int
 	Minute     int
-	Second     int
+	Second     int    // 由市场的分笔编码决定，无秒数时为 0
 	Price      uint32 // 原始整数价格，尺度未确认；不可直接当作元值或自行除以100/1000
 	Volume     uint32
-	ZengCang   int32 // 增仓
-	Nature     uint16
+	ZengCang   int32  // 增仓
+	Nature     uint16 // 原始成交标记
 	NatureName string
 	Direction  int // 1买 -1卖 0中性
 }
@@ -411,10 +411,15 @@ func decodeExMinute(bs []byte, headerLen int) ([]ExMinuteTick, error) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	out := make([]ExMinuteTick, 0, num)
+	// 首根使用日内分钟数，后续编号可跨午夜，单日分时覆盖首根起的 24 小时内。
+	limit := 24 * 60
 	for i := 0; i < num; i++ {
 		raw := int(r.u16())
-		if raw >= 24*60 {
+		if raw >= limit {
 			return nil, fmt.Errorf("扩展分时记录 %d: 无效时间 %d", i, raw)
+		}
+		if i == 0 {
+			limit += raw
 		}
 		price := r.f32()
 		avg := r.f32()
@@ -488,17 +493,17 @@ func decodeExTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
 	}
 	for i := 0; i < num; i++ {
 		raw := int(r.u16())
+		// 分笔在午夜回到零，字段表示日内时分。
+		if raw >= 24*60 {
+			return nil, fmt.Errorf("扩展分笔记录 %d: 无效时间 %d", i, raw)
+		}
 		price := r.u32()
 		volume := r.u32()
 		zengcang := r.i32()
 		direction := r.u16()
-		second := int(direction) % 10000
-		if second > 59 {
-			second = 0
-		}
 		dir, name := tradeNature.Decode(direction, volume, zengcang)
 		out = append(out, ExTradeTick{
-			Hour: raw / 60, Minute: raw % 60, Second: second,
+			Hour: raw / 60, Minute: raw % 60, Second: tradeNature.Second(direction),
 			Price: price, Volume: volume, ZengCang: zengcang,
 			Nature: direction, NatureName: name, Direction: dir,
 		})

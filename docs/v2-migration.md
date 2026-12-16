@@ -2,7 +2,7 @@
 
 ## 证券代码格式
 
-SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，规范查询输出使用小写市场键和点分隔符。沪深北默认启用 [`CompactCode` 和 `BareStock`](unified-client.md#市场中间件)，支持简称直拼六位数字，股票还可省略市场前缀。`600000`、`SH600000`、`SH.600000` 和 `Sh/Stock.600000` 的 `QueryCode()` 均为 `sh.600000`。其他市场和完整市场键必须保留点。
+SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，规范查询输出使用小写市场键和点分隔符。沪深北默认启用 [`CompactCode` 和 `BareStock`](unified-client.md#市场中间件)，支持简称直拼六位数字，A 股还可省略市场前缀。`600000`、`SH600000`、`SH.600000` 和 `Sh/Stock.600000` 的 `QueryCode()` 均为 `sh.600000`。其他市场和完整市场键必须保留点。
 
 | 旧输入 | 新输入 |
 |---|---|
@@ -13,6 +13,7 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 - 标准证券列表、`CodeModel.FullCode()`、`model.StandardCode` 和股本事件使用点分隔的查询代码。股本快照以规范查询代码为键。SQLite 内部沪深北股本事件键、行情文件和调度分区保持原样。构造持久化证券时使用 `pull.ParseCode`。
 - `Instrument.CodeKey()` 返回完整市场键形式，例如 `sh/stock.600000`。`QueryCode()` 可用于再次查询，保留已确定的港股路由。`AddPrefix` 仅供主动转换裸数字，返回点分隔代码。独立的交易所参数仍按 `ParseExchange` 解析。
+- 沪市 `900xxx` 和深市 `200xxx` 从 `SecurityOther` 改为 `protocol.SecurityBShare`。`CodeKey()` 返回 `sh/bshare.900901`、`sz/bshare.200012` 等完整键。原有带市场的简写和存储键不变。`IsStock` 和 `GetStockCodeAll` 仍只匹配 A 股。
 - 品类键由注册表生成。多品类共用路由时，路由 ID 不能占用品类键。多路由须各有独立 ID，不能占用共享简称或其他编号的品类键。注册失败不会改写存储键或迁移文件。需要变更存量路由 ID 时，先备份并为新定义准备独立数据集。
 
 ## 自定义市场定义变更
@@ -32,9 +33,7 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 自行实现市场时，影响代码归属、量价换算或历史覆盖的改动须同步更新同组的 `MarketSpec.Version`。仅拆分对象并保留原简称、版本和有序路由定义时，定义指纹保持不变。
 
-多个 `protocol.NewMarket` 对象共用路由时，定义标识按匹配顺序记录各自的代码模式、品类、量价配置和跨午夜设置。改变匹配顺序也会影响指纹。
-
-单独注册的自定义期货市场现在会把 `MinuteClockWrap=false` 显式写入定义标识。旧标识省略该字段时，在 `v2.0.4-beta.2` 表示跨午夜，在 `315eff0` 表示不跨午夜。无法从旧指纹判断数据使用了哪种规则，因此两种设置都不会自动复用该旧绑定。升级前请核对同一源日期内夜盘、凌晨和日盘的分钟覆盖。已显式记录 `true` 的标识、非期货配置和多对象配置保持不变。
+所有 `protocol.NewMarket` 对象均按匹配顺序计入同一份市场定义，包括单个对象。定义标识包含路由及各对象的代码模式、品类、量价配置和跨午夜设置。单对象市场的标识格式有变化。自定义市场启用日内时间换算时，报文时区和市场时区共同参与绑定。仅调整调度时间不改变绑定。
 
 从仍有 `MarketInfo.PreferBareSymbol` 和 `RouteInfo.BareSymbols` 的旧版升级时，请删除这两个字段的读写。自定义市场的代码仍须带市场前缀。自行实现的市场即使旧字段均为零值，删除字段也会改变定义指纹。该项变化不影响内置市场或单独注册的 `protocol.NewMarket` 对象。
 
@@ -220,7 +219,13 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 
 `MarketInfo` 同时新增 `CloseTime string`（当地 `HH:MM`，不含延迟）：国内为 `15:30`，港股股票、基金及指数为 `16:10`，美股为 `20:00`（包含盘后）。pull 对香港市场默认延迟 20 分钟，其他有默认调度的市场延迟 5 分钟。若应用原来仅在 `16:15` 调用普通更新，请改在香港当地时间 `16:30` 或之后、当天午夜之前调用。显式配置的 `Config.Schedules` 仍优先。普通更新在允许时间前跳过请求，之后按市场每天成功一次。不再使用整体完成标记或固定东八区 15:01 边界。`Update(true)` 仍保留市场级去重，允许提前拉取；提前标记不阻止当天收盘后的更新。`pull.Config.Workday` 已移除，调用方删除该字段，不再按中国日历过滤跨市场更新；`pull.Trade` 的历史交易日历使用不变。详情见 [pull 收盘后更新](../extend/pull/README.md#收盘后更新)。
 
-这些字段不恢复行情结果中已删除的 `TimeZone`、`Unix` 或 `Timestamp()`，不改变源时间字符串和 SQLite 行情格式。无需迁移已有行情数据库。`MarketInfo` 结构体字面量应使用字段名初始化，避免新增字段影响按位置初始化的代码。使用示例见 [统一接口文档](unified-client.md)。
+`MarketSpec`、`MarketInfo` 和 `MarketDef` 增加 `SourceTimeZone`，结构体字面量请使用字段名。该字段声明扩展日内 K 线、历史分时及历史分笔的来源时区，统一结果使用市场的 `TimeZone`。自定义市场的时区与[数据绑定](#自定义市场的数据绑定)共用同一声明。使用示例见 [统一接口文档](unified-client.md)。
+
+扩展历史分时 `GetHistoryMinute` 保留请求日期。美股返回纽约当地时分，调用方应移除重复换算。实时分时 `GetMinute` 没有日期，仍返回源时区的时分。两者的 `Minute.Time` 均为 `HH:MM`。读取原始 `ExMinuteTick` 时，跨午夜的 `Hour` 可以超过 23。
+
+扩展历史分笔的 `Trade.Date` 保留请求日期，`Trade.Time` 按市场声明换算为当地时分秒。实时分笔缺少日期，保留源时分。分钟编号应在 0–1439，越界时整次查询返回错误。分笔秒数按 `Trade.Nature` 解码，除 `TradeFutures` 外均补 `00`。读取原始成交标记请用 `Extended.Nature`。
+
+美股分钟中间件的 `day.Trades()` 现在与 `day.Bars` 一样使用纽约当地时间。普通查询和指定日期回补均按纽约日期选择实时或历史分笔。若自定义中间件曾自行换算实时分笔，请移除该换算。
 
 ## 成交量统一为最小单位
 
@@ -250,6 +255,8 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 
 SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `DecodeCode` 在缺少协议编号时返回需要品种快照的错误。在线确认和名录导入的归属由港股股票和基金共享，`protocol.ResolveInstrument(code, nil)` 和 `pull.ParseCode` 可直接复用。没有归属时，离线调用可传入品种快照或使用 `hk/stock.00700`、`hk/fund.02800`。默认仅使用内存。
 
+`pull.New` 在创建服务时解析并分组 `Config.Codes`，`Recheck` 不会重新解析。要让 `hk.02800` 跟随新名录更新归属，请用新快照重建服务。复用 `s.Config()` 且已配置 `ExPool` 时，也可先设置 `cfg.InstrumentSnapshot = protocol.InstrumentSnapshot{}`，让新服务重新获取快照。显式的 `hk/stock.02800` 始终指定主板，已知是基金时应使用 `hk/fund.02800`。
+
 启动时注册[文件存储](unified-client.md#港股归属表)可读取 `hk.json`。只有新文件不存在时才合并旧的 `hk-probes.json` 和 `hk-instruments.json`，同一代码以旧导入文件为准。首次成功保存后只读取和更新 `hk.json`。旧文件保留原样，旧版本无法自动读取新文件中的后续更新。
 
 `InstrumentRules` 补充显式行情支持声明。查询报价、分时和分笔前读取各自的 `Supported`，查询 K 线使用 `rules.Kline(category, mode).Supported`。自定义市场填写 `KlinePeriods`、`RangePeriods` 和各类行情的 `Fields`，并为可用数量及价格字段配置换算参数。价格、成交量和成交额分别通过 `Fields.Price`、`Fields.Volume`、`Fields.Amount` 声明。需要从记录序号推导分钟钟面的布局还须在路由声明 `Session`，沪深北共用 `DomesticSession`；未声明时段的市场会报错，普通分钟查询不受影响。港股指数和国际指数的历史分笔会在读取日期范围和日线之前报不支持错误。
@@ -261,11 +268,15 @@ SDK 已移除港股内置代码表。数字港股的 `ParseInstrument` 和 `Deco
 
 注册和执行内置分钟步骤统一检查 `rules.SupportsAuction(route.Session)`。两项都需要标准协议、`protocol.DomesticSession`、一分钟分页支持和 `AuctionMinute=true`。`StockRules()` 和 `FundRules()` 已声明该能力。直接在 `Rules` 中声明不支持的步骤会导致注册失败。通过 `Use` 按路由启用时，仅对支持该能力的品类生效。
 
-沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。股票、指数、ETF/LOF、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取，从 `model.Code` 出发时先调用 `code.Instrument()`。期货市场键使用各自交易所简称，`Code.Code` 保存合约主体。
+沪深北分别使用 `protocol.MarketSH`、`MarketSZ`、`MarketBJ`。A 股、B 股、指数、ETF/LOF、转债和板块指数由 `Instrument.Kind()` 区分。K 线周期和倍率通过 `Instrument.Rules()` 获取，从 `model.Code` 出发时先调用 `code.Instrument()`。期货市场键使用各自交易所简称，`Code.Code` 保存合约主体。
 
 `KlineInfo.ToStorageVolume` 现在返回 `(int64, error)`，调用方须处理零/负倍率、负数量和溢出错误，不再对零值配置偷偷采用 ×100。期货、美股 pull 存储从旧默认 ×100 改为保留张数/股数；港股分钟 K 线采用 ×100。标准分钟 K 线不再先除 100 再乘倍率，原量槽与倍率一次组合且保留余数（量槽 150 的股票分钟仍为 150 股，旧实现会截断为 100）；受影响的历史数据应按新口径重新拉取或核对。已有数据库不自动修改，旧记录不能未经核对混用。
 
 沪市板块指数日线的 SDK 和 HTTP `Category` 从 9 改为 4，`Standard.Volume` 保留整手数。统一 `List` 和 pull 的日线 `Volume` 从低精度手数改为股数，调用方应移除额外的手转股换算。日内 K 线的 `Volume=0` 表示成交量不可用，原量槽不能作为股数。升级不会自动改写旧库，增量更新也不会覆盖全部历史。需要统一历史口径时，按受影响日期重拉板块日线和分钟线并重新导出。旧日线乘 100 无法找回不足百手的尾数。
+
+使用 `pull` 重拉板块日线时，调早 `StartAt` 仍会从库内最后一日续拉。可在独立的空库中拉取并核对受影响的日期范围。分钟区间回补会保留行情源未返回的本地记录，这些记录仍需单独核对。
+
+`extend/local` 读写中证指数（`csi`）的 `.day`、`.lc1`、`.lc5` 时，文件成交量字段和 `Read*`、`Write*` 的成交量均为整数手。统一行情 `List` 中的 14,000,000 股应先无损换算为 140,000 手传给 `Write*`，文件中也写入 140,000。中证走扩展行情，不能使用仅支持标准行情的 `KlineResp.Klines()`。旧版（含 `v2.0.4-beta.2`）误按股票写入股数，大额成交量还可能超出文件上限。文件没有单位标记，请从可信数据重新生成受影响的中证文件，避免直接混读新旧文件。
 
 沪深可转债日线改用类型 4。SDK 和 HTTP 的日线 `Category` 从 9 改为 4，`Standard.Volume` 与 `StandardResponse()` 中的成交量从千张数改为手数，每手 10 张。统一结果 `List` 和 pull 仍使用张数，调用方不要再次乘倍率。直接解码存档报文时，按实际类型调用 `StandardKlineBusinessVolume`，旧类型 9 仍按千张换算。旧库的成交量已经是张数，缺失的余量只能通过重新拉取对应日期恢复。
 
@@ -391,9 +402,9 @@ _ = vwap
 
 `GetKlineMinuteUntil(code, stop)` 默认返回原生分钟，所有内置市场的分钟中间件初始为空。需要拆竞价时先调用 `protocol.MarketSH.Use(protocol.SplitAuction)` 并检查错误，深圳、北京分别注册。参见[运行时配置](unified-client.md#分钟中间件)。如需始终跳过分钟中间件，使用 `GetKlineUntil(protocol.TypeKlineMinute, code, stop)`。单页、全量和区间查询行为不变。
 
-`Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北股票和沪深 ETF/LOF 遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
+`Client` 已移除 `GetKlineMinute241Until`，调用方、自定义客户端及测试替身统一使用 `GetKlineMinuteUntil`。注册 `SplitAuction` 后，沪深北 A 股和沪深 ETF/LOF 遇到 09:31 时会查询对应交易日的分笔，分笔查询失败时返回错误。`stop` 仍检查拆分前的分钟，命中 09:31 时返回 09:30 和 09:31。未启用拆分的品种直接返回普通分钟线，原来依赖报错判断是否拆分的调用方可改查 `instrument.Auction()`（未启用时返回 `nil, nil`）。
 
-`GetKlineAll` 和 `GetKlineUntil` 的返回列表严格按时间升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
+声明 `MinuteClockWrap` 的市场，日内 K 线在 `GetKlineAll`、`GetKlineUntil` 和 `GetKlineRange` 中保留同一源日期内的报文顺序。回调由新到旧检查，命中后保留该记录和后续记录。对应的分周期方法遵循相同规则。其他市场及日线以上周期按 `Time` 升序。同一时间有多个版本时，保留偏移较小的页内最后一根，`stop` 只检查这个版本。标准 `GetKlineRange` 在整页早于起始日时结束分页。扩展 `GetKlineRange` 按日期续查并按分钟去重，单日复核缺少已读分钟或请求失败时通过原有错误返回值报告。扩展区间的默认一分钟预算在连接就绪后开始，显式的请求上下文截止时间也约束统一客户端的首次建连。[统一行情客户端](unified-client.md#查询接口)
 
 代码查询在 `Client` 与 `MarketClient` 上使用相同签名：`GetCount(exchange) (int, error)`、`GetCode(exchange, start uint32, count uint16) (*CodeResp, error)`、`GetCodeAll(exchange) (*CodeResp, error)`。原标准 `GetCode(exchange, start)` 需增加 `count`（旧分页大小为 1000）；`code.Code` 改为 `code.Instrument.Code`，小数位等特有元数据从 `code.Standard` 读取。分页 `count` 为 1..1000；扩展协议需扫描全局列表再按市场过滤，偏移按过滤后的列表计算。北交所数量和分页包含指数名录补充的记录。
 
@@ -565,7 +576,7 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 
 自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。[分钟存储契约](storage.md#行情契约)
 
-美股分钟增量与期货一样从最后源日期的 00:00 回读。若更早日期已漏存凌晨分钟，需指定 `StartAt` 和 `EndAt` 回补对应日期。
+国际指数、期货类指数和期货的分钟增量从新到旧查找最后源日期中已存的分钟，命中第一根即停止，包含该根以接收更正。数据库仍按时间键排序。普通续拉不会扫描命中点之前的缺口，指定 `StartAt` 和 `EndAt` 可显式回补。
 
 已实现 `MinuteRangeStore` 的后端现在对所有内置市场的普通分钟同步都会收到 `ReplaceMinuteRange` 调用。请支持无覆盖标记的增量批次，以及只设置 `Coverage.From`、替换至年末的原生历史完成批次。快照冲突须返回 `storage.ErrMinuteRangeChanged`。仅实现 `BarStore` 的后端无需改动。
 
@@ -593,7 +604,9 @@ Go 最低版本为 1.25.0。目录由 SQLite 后端或应用配置。旧元数�
 
 `protocol.Kline.String()` 省略零值时间。带时间的历史 K 线保持原格式。
 
-统一 API 的日／周／月／季／年 K 线 `Time` 只返回源日期 `YYYY-MM-DD`；日内 K 线保留 `YYYY-MM-DD HH:MM`。不再为日期标签添加 `15:00`。统一 `Kline` 已移除 `TradingDate`，时间只保留 `Time`。`KlineResp` / `MinuteResp` / `TradeResp` 已移除 `TimeZone`，不再附加来源时区或生成时间戳；源时间字符串保持原值。
+统一 API 的日／周／月／季／年 K 线 `Time` 只返回源日期 `YYYY-MM-DD`；日内 K 线保留 `YYYY-MM-DD HH:MM`。不再为日期标签添加 `15:00`。统一 `Kline` 已移除 `TradingDate`，时间只保留 `Time`。`KlineResp` / `MinuteResp` / `TradeResp` 已移除 `TimeZone`，不再附加来源时区或生成时间戳。
+
+美股 1、5、15、30、60 分钟 K 线的 `Time` 保留交易日期，时分使用纽约当地时间。分钟主键与旧版北京时分不兼容。日线不受影响。应用若已自行转换美股时分，请移除二次转换。
 
 `protocol.CallAuction.Time` 从 `time.Time` 改为 `string`。Go 调用方将 `item.Time.Format("15:04:05")` 改为直接读取 `item.Time`。HTTP `GET /call_auction` 的 `data.List[i].Time` 从 RFC 3339 时间戳改为 `"09:15:02"` 这样的 `HH:MM:SS` 字符串。移除请求中的 `date` 参数，传入该参数会返回 HTTP 400。旧快照中的日期由解码器补入，不能作为交易日使用。读取存量 JSON 时须区分两种格式。
 
@@ -617,9 +630,9 @@ pull 存储不兼容旧数据，需为 SQLite 后端指定新的数据目录重�
 | `QueryDay` / `QueryMinute` 的 `time.Time` 边界 | 源日期／日期时分字符串闭区间，空字符串不限端点 |
 | Save／coverage／empty-scan 的 Unix 边界 | 同一源时间格式的字符串边界 |
 | `DayToCalendar(ks, period, loc)` | `DayToCalendar(ks, period)`，按源日期 |
-| `MinuteToSessions(ks, n, loc, sessions)` | `MinuteToSessions(ks, n, sessions)`，按源钟面时段，不推断夜盘交易日 |
+| `MinuteToSessions(ks, n, loc, sessions)` 或 `MinuteToSessions(ks, n, sessions)` | `MinuteToSessions(instrument, ks, n, sessions)`，首参为 `protocol.Instrument`，可由 `code.Instrument()` 获取。按交易顺序传入时段，声明 `MinuteClockWrap` 的品种在同一源日期内按时段起点对齐跨午夜分钟。 |
 
-`KlineDay` / `KlineMinute` 已移除 `TradingDate`。标准、扩展和分笔合成分钟线统一只保存源日期时分，年度文件、增量和聚合均按源时间处理。`Kline.Timestamp(loc)`、`KlineMinute.Timestamp(loc)` 和 `protocol.ParseSourceTime` 已移除；存储仅校验合法的源日期时分、年份和范围，不根据来源时区或夏令时解释钟面值。
+`KlineDay` / `KlineMinute` 已移除 `TradingDate`。标准、扩展和分笔合成分钟线统一保存 SDK 返回的日期时分，年度文件、增量和聚合均使用该时间。`Kline.Timestamp(loc)`、`KlineMinute.Timestamp(loc)` 和 `protocol.ParseSourceTime` 已移除；存储仅校验合法的源日期时分、年份和范围，不根据来源时区或夏令时解释钟面值。
 
 SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继续打开，须使用新目录，不自动迁移。源时间字段本身的格式不变。旧分钟表里的额外 `Unix` / `TimeZone` / `TradingDate` / `AmountUnknown` 列不再映射或使用，新表不再创建这些列；不会自动删列或清理旧数据。旧代码须删除这些字段的赋值和转换方法调用；行情 JSON 不再包含 `TimeZone` / `Unix` / `TradingDate`，pull 结果也不再包含 `AmountUnknown`。这不改变内部标准协议 `time.Time`、交易日历及缓存过期检查的既有时间处理。
 
@@ -733,7 +746,7 @@ difference := math.Abs(k.High - k.Low)
 
 `KlineResp.Klines()` 直接转换统一记录，不再受旧 `protocol.KlineResp.Count uint16` 的 65535 条限制；仍校验标准来源、原始记录和非负整百股。`StandardResponse()` 的旧类型限制和标准行情 16 位偏移上限保留。扩展行情 K 线自动分页改用 32 位偏移，原有 `Client`、`KlineReader` 和 `MEx.FrameBars` 的签名不变。
 
-`pull.Config.EndAt` 可选，留空时仍按原方式增量更新。设置后只回补指定日期范围的分钟线，要求后端实现 `storage.MinuteRangeStore`。参见[分钟回补示例](../extend/pull/README.md#指定分钟回补区间)。
+`pull.Config.EndAt` 留空时仍按增量更新。`Recheck` 允许重跑已完成的任务，单独调早 `StartAt` 仍可能跳过最后一条之前的缺口。例如已有 15:00、缺少 14:59 时，只启用 `Minute`，将 `StartAt` 和 `EndAt` 都设为该交易日，即可重新请求当天的分钟线。回补要求后端实现 `storage.MinuteRangeStore`，能补入的记录取决于行情源实际返回的数据。参见[分钟回补示例](../extend/pull/README.md#指定分钟回补区间)。
 
 Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换算，随后可交给 metadata.Gbbq.QFQ/HFQ、`VWAP()` 和 `local.Write*`。股票原始量已为手，正常输入的结果不变；不能无损换算为整数手时返回错误。直接调用 `QFQ` / `HFQ` 仍保留输入量额，调用方须先归一化输入。CSV 入口改为直接接收统一 Client 的 List（股数）；复权或本地文件数据需要显式转换，不能直接传入协议整数手。
 
@@ -754,7 +767,7 @@ Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换
 
 调用方将 import 改为 `github.com/injoyai/tdx/v2/extend/pull`，并更新构造函数和类型名。分笔请求、交易日遍历、错误传播、取消检查、CSV 路径、各周期合成及量额口径保持不变；CSV 编码仍由 `extend/export` 负责。该下载器直接使用调用方提供的连接池和交易日历，代码表仅用于导出名称，不引入 K 线 Service 的数据库和更新标记初始化。
 
-重导已有年度 CSV 时，交易日历还要提供 `Status(time.Time) (bool, bool)`，第二个返回值表示来源是否覆盖该日。`metadata.Workday` 已实现。仅有 `RangeYear` 的自定义日历仍可首次导出。覆盖不足或没有可替换的数据时返回错误并保留旧文件。详见[历史分笔下载](../extend/pull/README.md#历史分笔下载与-csv-导出)。
+重导已有年度 CSV 时，交易日历还要提供 `Status(time.Time) (bool, bool)`，第二个返回值表示来源是否覆盖该日。`metadata.Workday` 已实现。仅有 `RangeYear` 的自定义日历仍可首次导出。覆盖不足、没有可替换的数据、旧 CSV 无法核对或分笔及任一周期分钟线的单日记录数减少时，返回错误并保留该证券当年的全部旧文件。详见[历史分笔下载](../extend/pull/README.md#历史分笔下载与-csv-导出)。
 
 ### pull 直接接入连接池与存储
 

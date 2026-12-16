@@ -22,6 +22,7 @@ type Definition struct {
 	DayAmountScale    float64 `json:",omitempty"`
 	MinuteAmountScale float64 `json:",omitempty"`
 	TimeZone          string  `json:",omitempty"`
+	SourceTimeZone    string  `json:",omitempty"`
 	CloseTime         string  `json:",omitempty"`
 }
 
@@ -70,7 +71,7 @@ func (m customMarket) Info() MarketSpec {
 	}
 	return MarketSpec{
 		Prefix: m.def.Key.String(), Name: name,
-		TimeZone: m.def.TimeZone, CloseTime: m.def.CloseTime,
+		TimeZone: m.def.TimeZone, CloseTime: m.def.CloseTime, SourceTimeZone: m.def.SourceTimeZone,
 		Route: RouteInfo{
 			ID: m.def.Key, Exchange: m.def.Exchange, Name: name,
 			Protocol: ProtocolExtended, CodeSource: CodeListExtended,
@@ -106,26 +107,17 @@ func (m customMarket) Rules(i Instrument) (InstrumentRules, error) {
 	return r, nil
 }
 
-// 手写对象用 Version 标识业务规则。配置对象还需按匹配顺序纳入代码和量价规则，排除调度。
+// 时区仅在参与行情时间换算时影响数据定义。调度与更新延迟不参与绑定。
 func applicationIdentity(info MarketInfo, objects []Market) string {
+	var zone string
+	if info.SourceTimeZone != "" {
+		zone = info.TimeZone
+	}
 	var definitions []*Definition
 	for j, object := range objects {
 		if m, ok := object.(customMarket); ok {
 			def := m.def
-			def.TimeZone, def.CloseTime = "", ""
-			if len(objects) == 1 {
-				// 旧版单对象期货缺少此字段时曾隐含跨午夜，不能复用这个有歧义的标识。
-				// 只在标识中补写 false，不改变配置的序列化或实际交易规则。
-				if def.Security == SecurityFuture && !def.MinuteClockWrap {
-					data, _ := json.Marshal(struct {
-						Definition
-						MinuteClockWrap bool
-					}{def, def.MinuteClockWrap})
-					return string(data)
-				}
-				data, _ := json.Marshal(def)
-				return string(data)
-			}
+			def.TimeZone, def.SourceTimeZone, def.CloseTime = "", "", ""
 			if definitions == nil {
 				definitions = make([]*Definition, len(objects))
 			}
@@ -134,8 +126,10 @@ func applicationIdentity(info MarketInfo, objects []Market) string {
 	}
 	data, _ := json.Marshal(struct {
 		Prefix, Version string
+		TimeZone        string `json:",omitempty"`
+		SourceTimeZone  string `json:",omitempty"`
 		Routes          []RouteInfo
 		Definitions     []*Definition `json:",omitempty"`
-	}{info.Prefix, info.Version, info.Routes, definitions})
+	}{info.Prefix, info.Version, zone, info.SourceTimeZone, info.Routes, definitions})
 	return string(data)
 }

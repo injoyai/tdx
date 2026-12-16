@@ -2,10 +2,13 @@ package pull
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/injoyai/conv"
@@ -104,6 +107,7 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 
 	tss := []tdx.Trade{}
 	kss1 := protocol.Klines(nil)
+	tradeCounts := make(map[string]int)
 
 	p.Workday.RangeYear(year, func(t time.Time) bool {
 
@@ -147,6 +151,7 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 
 		tss = append(tss, resp.List...)
 		kss1 = append(kss1, ks...)
+		tradeCounts[t.Format(time.DateOnly)] += len(resp.List)
 
 		return true
 	})
@@ -175,6 +180,19 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		bars[period], err = kss1.Merge241(period)
 		if err != nil {
 			return fmt.Errorf("pull: %s %d 年合并 %d 分钟线: %w", code, year, period, err)
+		}
+	}
+	// 只有盘后分笔时不会合成分钟。各周期分别核对，也覆盖仅保留部分 CSV 的目录。
+	for period := range existing {
+		counts := tradeCounts
+		if period != 0 {
+			counts = make(map[string]int)
+			for _, k := range bars[period] {
+				counts[k.Time.Format(time.DateOnly)]++
+			}
+		}
+		if err := checkTradeCSV(ctx, files[period], counts); err != nil {
+			return fmt.Errorf("pull: %s: %w，保留原 CSV", files[period], err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -232,6 +250,42 @@ func (p *Trade) PullYear(ctx context.Context, year int, code string) (err error)
 		}
 	}
 	return nil
+}
+
+// 按日期逐行核对，避免其他交易日新增的记录掩盖缺失，也不必将旧年度文件全部读入内存。
+func checkTradeCSV(ctx context.Context, path string, counts map[string]int) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := csv.NewReader(f)
+	r.ReuseRecord = true
+	header, err := r.Read()
+	if err != nil {
+		return err
+	}
+	if len(header) < 2 || strings.TrimPrefix(header[0], "\ufeff") != "日期" || header[1] != "时间" {
+		return fmt.Errorf("无法识别日期和时间列")
+	}
+	old := make(map[string]int)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		row, err := r.Read()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		date := row[0]
+		old[date]++
+		if old[date] > counts[date] {
+			return fmt.Errorf("%s 记录减少，原有至少 %d 条，本次 %d 条", date, old[date], counts[date])
+		}
+	}
 }
 
 // RangeYear 仅枚举观察到的交易日。替换旧文件前需要确认整个历史区间都在来源覆盖内。

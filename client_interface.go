@@ -13,7 +13,7 @@ type DialClientFunc func() (Client, error)
 // 只读取 K 线的消费者无需依赖完整 Client。
 type KlineReader interface {
 	// GetKline 使用 protocol.TypeKline* 周期，start 从最新端偏移，count 为 1..800。
-	// 单页保留报文时间。按 Count + Skipped 推进偏移，两者均为零时已读到空页。
+	// 单页保留报文顺序，日内时分按市场声明换算。按 Count + Skipped 推进偏移，两者均为零时已读到空页。
 	// 标准指数日内 K 线的成交量不可用，Volume 为 0，原始字段保留在 Standard。
 	GetKline(category uint8, code string, start, count uint16) (*KlineResp, error)
 }
@@ -40,14 +40,16 @@ type CommonClient interface {
 	// GetCode 按指定市场内的偏移分页；start 从 0 开始，count 为 1..1000。
 	// 扩展市场先扫描全局品种列表，再过滤和分页；沪深 start 不得超过 65535。
 	GetCode(exchange protocol.Exchange, start uint32, count uint16) (*CodeResp, error)
-	// GetCodeAll 获取指定市场的品种列表。扩展市场按 GetInstruments 过滤。
+	// GetCodeAll 获取指定市场的品种列表。沪深按实际返回条数翻页，空页结束。扩展市场按 GetInstruments 过滤。
 	// 北交所在有效通达信报表后追加 bj/index 中间件补充的缺失指数，空报表返回错误。
 	GetCodeAll(exchange protocol.Exchange) (*CodeResp, error)
 	// GetCount 返回指定市场的品种数，扩展市场的数量按完整列表过滤统计。
 	GetCount(exchange protocol.Exchange) (int, error)
 	// GetHistoryMinute 获取指定日期的分时数据，date 格式为 YYYYMMDD。
+	// 声明 SourceTimeZone 的扩展市场返回市场当地时分，原始分钟编号保留在 Extended。
 	GetHistoryMinute(date, code string) (*MinuteResp, error)
 	// GetHistoryTrade 获取指定日期的一页分笔；start 从最新端偏移，count 为 1..2000。
+	// 声明 SourceTimeZone 的扩展市场按当地时分返回，Date 保留请求日期。
 	// 查询前检查该日期日线，无对应日线时返回空列表，检查失败则返回错误。
 	GetHistoryTrade(date, code string, start, count uint16) (*TradeResp, error)
 	// GetHistoryTradeBefore 从最早可用月线所在月份起，按日历读取到 before 的整日分笔。
@@ -59,25 +61,25 @@ type CommonClient interface {
 	GetHistoryTradeFull(code string, calendar TradingCalendar) (*TradeResp, error)
 	// GetKline15Minute 获取十五分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline15Minute(code string, start, count uint16) (*KlineResp, error)
-	// GetKline15MinuteAll 分页读取全部可用十五分钟 K 线，返回时间升序。
+	// GetKline15MinuteAll 分页读取全部可用十五分钟 K 线，排序同 GetKlineUntil。
 	GetKline15MinuteAll(code string) (*KlineResp, error)
 	// GetKline15MinuteUntil 读取十五分钟 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKline15MinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKline30Minute 获取三十分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline30Minute(code string, start, count uint16) (*KlineResp, error)
-	// GetKline30MinuteAll 分页读取全部可用三十分钟 K 线，返回时间升序。
+	// GetKline30MinuteAll 分页读取全部可用三十分钟 K 线，排序同 GetKlineUntil。
 	GetKline30MinuteAll(code string) (*KlineResp, error)
 	// GetKline30MinuteUntil 读取三十分钟 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKline30MinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKline5Minute 获取五分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline5Minute(code string, start, count uint16) (*KlineResp, error)
-	// GetKline5MinuteAll 分页读取全部可用五分钟 K 线，返回时间升序。
+	// GetKline5MinuteAll 分页读取全部可用五分钟 K 线，排序同 GetKlineUntil。
 	GetKline5MinuteAll(code string) (*KlineResp, error)
 	// GetKline5MinuteUntil 读取五分钟 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKline5MinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKline60Minute 获取六十分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKline60Minute(code string, start, count uint16) (*KlineResp, error)
-	// GetKline60MinuteAll 分页读取全部可用六十分钟 K 线，返回时间升序。
+	// GetKline60MinuteAll 分页读取全部可用六十分钟 K 线，排序同 GetKlineUntil。
 	GetKline60MinuteAll(code string) (*KlineResp, error)
 	// GetKline60MinuteUntil 读取六十分钟 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKline60MinuteUntil(code string, stop func(Kline) bool) (*KlineResp, error)
@@ -92,7 +94,7 @@ type CommonClient interface {
 	GetKlineDayUntil(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineMinute 获取一分钟 K 线的一页数据，分页参数同 GetKline。
 	GetKlineMinute(code string, start, count uint16) (*KlineResp, error)
-	// GetKlineMinuteAll 分页读取全部可用一分钟 K 线，按时间升序返回，不拆分集合竞价。
+	// GetKlineMinuteAll 分页读取全部可用一分钟 K 线，排序同 GetKlineUntil，不拆分集合竞价。
 	GetKlineMinuteAll(code string) (*KlineResp, error)
 	// GetKlineMinuteUntil 按交易日执行品种声明的分钟中间件，跳过仅供 pull 使用的分笔补线。
 	// stop 不能为空，检查中间件处理前的原生分钟。启用拆分时，命中首分钟仍保留拆出的两条记录。
@@ -112,14 +114,16 @@ type CommonClient interface {
 	// GetKlineQuarterUntil 读取季 K 线至 stop 命中，包含命中记录，语义同 GetKlineUntil。
 	GetKlineQuarterUntil(code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineRange 获取包含两端日期的一分钟线。日期为 YYYYMMDD，扩展原始字段在 RangeExtended。
-	// 标准行情的午休时间修正同 GetKlineUntil。
+	// 排序及标准行情的午休时间修正同 GetKlineUntil。
 	// 扩展行情续查响应首尾涉及的日期，按分钟去重。单日复核缺少已读分钟或请求失败时返回错误。
 	// 扩展区间查询在连接就绪后默认共用一分钟超时。请求上下文的显式截止时间也约束首次建连。
 	GetKlineRange(code, startDate, endDate string) (*KlineResp, error)
-	// GetKlineUntil 由近到远分页，页内按时间从新到旧调用非 nil 的 stop，直到首次命中。
+	// GetKlineUntil 由近到远分页，页内从新到旧调用非 nil 的 stop，直到首次命中。
 	// 自动分页在标准连接使用 uint16 偏移，扩展连接使用 uint32。超限返回错误。
-	// 同一时间仅检查偏移较小的页内最后一根。结果从命中记录开始，按时间严格升序。
-	// 回调使用报文时间和页内 Standard.Last。合页时仅在返回结果中衔接前收，回调保留的页内昨收不变。
+	// 同一时间仅检查偏移较小的页内最后一根。结果从命中记录开始，按交易顺序返回。
+	// 声明 MinuteClockWrap 的市场按报文顺序返回日内线，同一日期内的时分可跨午夜。其他周期和市场按 Time 升序。
+	// 扩展行情回调使用按市场声明换算的 Time。标准行情回调使用报文时间和页内 Standard.Last。
+	// 合页时仅在返回结果中衔接前收，回调保留的页内昨收不变。
 	// 沪深北日内合页结果中，前后相邻记录能确认午休错标时，将 13:00 修正为 11:30。
 	GetKlineUntil(category uint8, code string, stop func(Kline) bool) (*KlineResp, error)
 	// GetKlineWeek 获取周 K 线的一页数据，分页参数同 GetKline。
@@ -137,13 +141,14 @@ type CommonClient interface {
 	// GetMarkets 获取市场表；MarketClient 合并标准内置市场和扩展发现结果，单协议连接仅返回对应协议市场。
 	// 发现市场不代表该市场已支持统一行情查询，扩展发现失败时返回错误。
 	GetMarkets() ([]Exchange, error)
-	// GetMinute 获取当日分时数据；时间保留源数据，不推断夜盘所属日期。
+	// GetMinute 获取当日分时数据。没有交易日期，返回源时区的 HH:MM，不推断夜盘所属日期。
 	GetMinute(code string) (*MinuteResp, error)
 	// GetQuote 获取行情摘要及可用五档，保持输入顺序及重复代码；任一请求失败不返回部分结果。
 	// 标准报价的 Standard.Kline.Time 为零值，不能用来判断报价新鲜度。
 	GetQuote(codes ...string) ([]Quote, error)
 	// GetTrade 获取一页实时分笔。start 从最新端偏移，count 为 1..1800。
 	// Date 为空，Time 只含时分秒。休市时可能读到之前的成交。
+	// 扩展实时分笔保留源时区的时分，市场分笔编码不含秒时补 00。
 	// 扩展分笔的公共 Price 按市场换算，原始价格保留在 Extended.Price。
 	GetTrade(code string, start, count uint16) (*TradeResp, error)
 	// GetTradeAll 分页读取全部可用实时分笔，时间约定同 GetTrade。旧页在前，中途失败不返回部分结果。

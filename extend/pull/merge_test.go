@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/injoyai/tdx/v2/extend/model"
+	"github.com/injoyai/tdx/v2/protocol"
 )
 
 func mkDay(value string, open, close float64, vol int64) *model.KlineDay {
@@ -98,7 +99,8 @@ func TestMinuteMergeNativeZeroAndUnknownAmount(t *testing.T) {
 	}
 	// 即使周期大到换算为秒会溢出，两种分组也应得到同一根。
 	for _, n := range []int{5, math.MaxInt/2 + 1} {
-		aligned, err := MinuteToSessions(ks, n, []TradingSession{{570, 690}})
+		stock := protocol.Instrument{Exchange: protocol.ExchangeSZ, Code: "000001"}
+		aligned, err := MinuteToSessions(stock, ks, n, []TradingSession{{570, 690}})
 		if err != nil {
 			t.Fatal(err)
 		}

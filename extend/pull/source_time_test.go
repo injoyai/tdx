@@ -82,7 +82,8 @@ func TestCalendarUsesSourceDate(t *testing.T) {
 		if err != nil || len(week) != 2 || week[0].Volume != 1 || week[1].Volume != 2 {
 			t.Fatal(week, err)
 		}
-		night, err := MinuteToSessions(minutes, 240, []TradingSession{{1260, 150}})
+		stock := protocol.Instrument{Exchange: protocol.ExchangeSZ, Code: "000001"}
+		night, err := MinuteToSessions(stock, minutes, 240, []TradingSession{{1260, 150}})
 		if err != nil || len(night) != 1 || night[0].Volume != 3 || night[0].Time != "2026-01-03 00:01" {
 			t.Fatal(night, err)
 		}

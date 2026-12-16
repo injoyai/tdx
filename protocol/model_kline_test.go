@@ -139,6 +139,51 @@ func TestKlineWireVolumePreserved(t *testing.T) {
 	}
 }
 
+func TestKlineDecodeVolumeAndAmountBounds(t *testing.T) {
+	// 首根为合法零量零额，第二根异常时不能返回部分结果。
+	decode := func(kind string, volume, amount float32) (*KlineResp, error) {
+		b := Bytes(uint16(2))
+		add := func(date uint32, vol, amt float32) {
+			b = append(b, Bytes(date)...)
+			b = append(b, 0, 0, 0, 0)
+			b = append(b, Bytes(math.Float32bits(vol))...)
+			b = append(b, Bytes(math.Float32bits(amt))...)
+			if kind == KindIndex {
+				b = append(b, 0, 0, 0, 0)
+			}
+		}
+		add(20250102, 0, 0)
+		add(20250103, volume, amount)
+		return MKline.Decode(b, KlineCache{Type: TypeKlineDay, Kind: kind})
+	}
+	reject := func(kind string, volume, amount float32, field string) {
+		t.Helper()
+		got, err := decode(kind, volume, amount)
+		if err == nil || got != nil || !strings.Contains(err.Error(), "K线记录 1: "+field) {
+			t.Errorf("%s volume=%v amount=%v: got %v, %v", kind, volume, amount, got, err)
+		}
+	}
+	for _, bad := range []float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), -0.5} {
+		reject(KindStock, 1, bad, "成交额")
+		reject(KindStock, bad, 1, "成交量")
+	}
+	for _, bad := range []float32{1.5, 1 << 63, math.MaxFloat32} {
+		reject(KindStock, bad, 1, "成交量")
+	}
+	// 2^62 可以转成 int64，但指数乘以 100 会回绕成零。
+	reject(KindIndex, 1<<62, 1, "成交量")
+	max := math.Nextafter32(1<<63, 0)
+	got, err := decode(KindStock, max, 12.5)
+	if err != nil || got == nil || len(got.List) != 2 || got.List[1].WireVolume() != int64(max) || got.List[1].Amount != 12.5 {
+		t.Fatalf("valid boundary: got %v, %v", got, err)
+	}
+	limit := math.Nextafter32(float32(math.MaxInt64/SharesPerLot), 0)
+	got, err = decode(KindIndex, limit, math.MaxFloat32)
+	if err != nil || got == nil || len(got.List) != 2 || got.List[1].Volume != int64(limit)*SharesPerLot || got.List[1].Amount != math.MaxFloat32 {
+		t.Fatalf("valid index boundary: got %v, %v", got, err)
+	}
+}
+
 func TestKlineDecodePreservesLunchTime(t *testing.T) {
 	now := time.Now().In(Location())
 	ymd := uint16((now.Year()-2004)*2048 + int(now.Month())*100 + now.Day())

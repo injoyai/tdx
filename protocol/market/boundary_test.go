@@ -24,6 +24,8 @@ func TestRulesBoundary(t *testing.T) {
 		{"sh.600000", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
 		{"sz.000001", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
 		{"bj.920001", SecurityStock, ProtocolStandard, 100, 100, 100, true, 1, TradeNeutral, true, true, true},
+		{"sh.900901", SecurityBShare, ProtocolStandard, 100, 100, 100, false, 10, TradeNeutral, true, true, true},
+		{"sz.200012", SecurityBShare, ProtocolStandard, 100, 100, 100, false, 1, TradeNeutral, true, true, true},
 		{"sh.000001", SecurityIndex, ProtocolStandard, 100, 0, 100, false, 1, TradeNeutral, true, true, true},
 		{"sh.510300", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
 		{"sz.159915", SecurityFund, ProtocolStandard, 100, 100, 100, true, 10, TradeNeutral, true, true, true},
@@ -126,9 +128,22 @@ func TestRouteReturnsIsolatedReport(t *testing.T) {
 	}
 }
 
+func TestBShareCodes(t *testing.T) {
+	for _, code := range []string{"sh.900901", "sz.200012"} {
+		if AddPrefix(code[3:]) != code || IsStock(code) {
+			t.Fatalf("unexpected B share classification for %s", code)
+		}
+	}
+	for _, code := range []string{"900901", "200012", "sh/stock.900901", "sz/stock.200012", "sh/bshare.600000", "sz/bshare.900901"} {
+		if _, err := ParseInstrument(code); err == nil {
+			t.Errorf("unexpectedly accepted %s", code)
+		}
+	}
+}
+
 func TestProductRegistration(t *testing.T) {
 	info, ok := MarketSH.Info()
-	if !ok || len(info.Products) != 5 || len(info.Routes) != 1 {
+	if !ok || len(info.Products) != 6 || len(info.Routes) != 1 {
 		t.Fatalf("SH products or routes: %+v", info)
 	}
 	first := info.Products[0]
@@ -148,11 +163,13 @@ func TestProductRegistration(t *testing.T) {
 		code string
 	}{
 		{"sh/stock", ExchangeSH, SecurityStock, "600000"},
+		{"sh/bshare", ExchangeSH, SecurityBShare, "900901"},
 		{"sh/index", ExchangeSH, SecurityIndex, "000001"},
 		{"sh/fund", ExchangeSH, SecurityFund, "510300"},
 		{"sh/bond", ExchangeSH, SecurityBond, "110075"},
 		{"sh/block", ExchangeSH, SecurityBlock, "880001"},
 		{"sz/stock", ExchangeSZ, SecurityStock, "000001"},
+		{"sz/bshare", ExchangeSZ, SecurityBShare, "200012"},
 		{"sz/index", ExchangeSZ, SecurityIndex, "399001"},
 		{"sz/fund", ExchangeSZ, SecurityFund, "159915"},
 		{"sz/bond", ExchangeSZ, SecurityBond, "123126"},
@@ -179,13 +196,14 @@ func TestProductRegistration(t *testing.T) {
 			t.Fatalf("%s: instrument %+v, err %v", tc.id, i, err)
 		}
 		rules, ok := i.Rules()
-		if !ok || rules.Security != tc.kind || rules.MinuteClockWraps() != (tc.kind == SecurityFuture) {
+		wantWrap := tc.kind == SecurityFuture || tc.ex == ExchangeWI || tc.ex == ExchangeQHZ
+		if !ok || rules.Security != tc.kind || rules.MinuteClockWraps() != wantWrap {
 			t.Fatalf("%s: unexpected rules %+v", tc.id, rules)
 		}
 	}
 	us, err := MarketUS.ParseInstrument("AAPL")
 	rules, ok := us.Rules()
-	if _, product := MarketUS.Product(); product || err != nil || !ok || rules.Security != SecurityOther || !rules.MinuteClockWraps() {
+	if _, product := MarketUS.Product(); product || err != nil || !ok || rules.Security != SecurityOther || rules.MinuteClockWraps() {
 		t.Fatalf("mixed US route: %+v, err %v", rules, err)
 	}
 }

@@ -52,7 +52,7 @@ func (u *exUnit) Codes(s *Service) ([]model.Code, error) {
 }
 
 // bars 复用客户端分页；过滤 Until 包含的界外停止记录。
-func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) ([]tdx.Kline, error) {
+func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string, known map[string]struct{}) ([]tdx.Kline, error) {
 	if code.Market != u.name {
 		return nil, fmt.Errorf("pull: 证券 %s 不属于市场 %s", code.Key(), u.name)
 	}
@@ -64,9 +64,8 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 	if err != nil {
 		return nil, err
 	}
-	// 午夜所在页之后可能还有同一源日期的记录，读到更早日期才可停页。
 	rules, _ := i.Rules()
-	wholeDay := protocol.IsIntraday(category) && rules.MinuteClockWraps()
+	wrap := protocol.IsIntraday(category) && rules.MinuteClockWraps()
 	var out []tdx.Kline
 	err = p.DoContext(s.Context(), func(c tdx.ExClient) error {
 		var parseErr error
@@ -80,7 +79,15 @@ func (u *exUnit) bars(s *Service, code model.Code, category uint8, from string) 
 			if err == nil && at.Format(layout) != k.Time {
 				parseErr = fmt.Errorf("无效源时间 %q", k.Time)
 			}
-			return parseErr != nil || k.Time < from || (!wholeDay && k.Time == from)
+			if parseErr != nil || k.Time < from {
+				return true
+			}
+			if wrap {
+				// 从新到旧遇到的第一根已存分钟就是本次衔接点，包含它以接收更正。
+				_, found := known[k.Time]
+				return found
+			}
+			return k.Time == from
 		}
 		var r *tdx.KlineResp
 		var err error
@@ -127,9 +134,12 @@ func (u *exUnit) FetchDayResult(s *Service, code model.Code) (FetchResult, error
 	if err != nil {
 		return FetchResult{Known: true}, err
 	}
-	info, _ := i.Rules()
+	category, err := dayCategory(i)
+	if err != nil {
+		return FetchResult{Known: true}, err
+	}
 	return pullDaysResult(s, code, func(from string) ([]tdx.Kline, error) {
-		return u.bars(s, code, info.Day.Category, from)
+		return u.bars(s, code, category, from, nil)
 	})
 }
 
@@ -148,7 +158,7 @@ func (u *exUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, er
 		return FetchResult{Known: true}, err
 	}
 	info, _ := i.Rules()
-	return pullMinutesResult(s, code, time.Now(), func(from string) ([]*model.KlineMinute, error) {
+	return pullMinuteBatch(s, code, time.Now(), func(from string, known map[string]struct{}) ([]*model.KlineMinute, error) {
 		if !s.end.IsZero() {
 			pool, err := u.pool(s)
 			if err != nil {
@@ -156,7 +166,7 @@ func (u *exUnit) FetchMinuteResult(s *Service, code model.Code) (FetchResult, er
 			}
 			return fetchMinuteRange(s, pool, i, info, nil)
 		}
-		bars, err := u.bars(s, code, info.Minute.Category, from)
+		bars, err := u.bars(s, code, protocol.TypeKlineMinute, from, known)
 		if err != nil {
 			return nil, err
 		}

@@ -23,8 +23,8 @@ func (qhzIndex) Rules(i Instrument) (InstrumentRules, error) {
 	if err := checkExchange(i.Exchange, ExchangeQHZ); err != nil {
 		return InstrumentRules{}, err
 	}
+	// 期货类指数的夜盘、凌晨和日盘也可能共用源日期。
 	rules := futuresRules(SecurityIndex)
-	rules.MinuteClockWrap = false
 	rules.Trade.PriceDivisor = 0
 	rules.Trade.Fields.Price = false
 	return rules, nil

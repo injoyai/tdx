@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestRegisterDefinition(t *testing.T) {
@@ -20,6 +21,10 @@ func TestRegisterDefinition(t *testing.T) {
 		func(d *Definition) { d.CodePattern = "[" },
 		func(d *Definition) { d.DayVolumeScale = -1 },
 		func(d *Definition) { d.AmountScale = math.NaN() },
+		func(d *Definition) { d.SourceTimeZone = "UTC" },
+		func(d *Definition) { d.TimeZone, d.CloseTime, d.SourceTimeZone = "UTC", "16:00", "Local" },
+		func(d *Definition) { d.TimeZone, d.CloseTime, d.SourceTimeZone = "UTC", "16:00", "Invalid/Clock" },
+		func(d *Definition) { d.TimeZone, d.CloseTime, d.SourceTimeZone = "Invalid/Market", "16:00", "UTC" },
 	} {
 		bad := def
 		mutate(&bad)
@@ -70,6 +75,84 @@ func TestRegisterDefinition(t *testing.T) {
 	again, _ := def.Key.Info()
 	if again.Routes[0].Name == "changed" {
 		t.Fatal("definition was mutated through a returned value")
+	}
+}
+
+func TestSourceTimeZoneDeclaration(t *testing.T) {
+	def := Definition{Key: "testclock", Exchange: 207, CodePattern: "[A-Z]+",
+		TimeZone: "Asia/Tokyo", CloseTime: "16:00", SourceTimeZone: "UTC"}
+	if _, ok := def.Key.Exchange(); !ok {
+		if err := registerDef(def); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, ok := def.Key.Info()
+	if !ok || info.SourceTimeZone != def.SourceTimeZone || info.TimeZone != def.TimeZone {
+		t.Fatalf("clock declaration: %+v", info)
+	}
+	for _, change := range []struct {
+		zone, clock, close string
+		same               bool
+	}{
+		{"Asia/Tokyo", "UTC", "17:00", true},
+		{"Asia/Tokyo", "Asia/Shanghai", "16:00", false},
+		{"Asia/Shanghai", "UTC", "16:00", false},
+	} {
+		other := def
+		other.TimeZone, other.SourceTimeZone, other.CloseTime = change.zone, change.clock, change.close
+		m, err := New(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, _, err := collectMarkets([]Market{m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (applicationIdentity(changed, []Market{m}) == def.Key.Identity()) != change.same {
+			t.Errorf("unexpected identity for %+v", other)
+		}
+		// 手写市场同样依赖共享的时区声明，不一定包含配置对象。
+		custom := []Market{namedMarket{Market: m, info: m.Info()}}
+		if (applicationIdentity(changed, custom) == applicationIdentity(info, custom)) != change.same {
+			t.Errorf("unexpected manual market identity for %+v", other)
+		}
+	}
+	for _, tc := range []struct {
+		code, raw, want string
+		category        uint8
+	}{
+		{"testclock.A", "2026-01-01 23:30", "2026-01-01 08:30", TypeKline5Minute},
+		{"us.AAPL", "2025-12-31 00:00", "2025-12-31 11:00", TypeKline60Minute},
+		{"us.AAPL", "2026-10-30", "2026-10-30", TypeKlineDay},
+		{"hk.HSI", "2026-10-30 09:31", "2026-10-30 09:31", TypeKlineMinute},
+		{"shf.cu2609", "2026-01-05 23:59", "2026-01-05 23:59", TypeKlineMinute},
+		{"us.AAPL", "2026-03-08 12:30", "", TypeKlineMinute},
+		{"us.AAPL", "2026-11-01 12:30", "", TypeKlineMinute},
+	} {
+		i, err := ParseInstrument(tc.code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, ok := i.Rules()
+		got, err := rules.KlineTime(tc.category, tc.raw)
+		if !ok || got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%s %s got %q err=%v, want %q", tc.code, tc.raw, got, err, tc.want)
+		}
+		if !IsIntraday(tc.category) {
+			continue
+		}
+		label, err := time.Parse("2006-01-02 15:04", tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if tc.want != "" {
+			want = tc.want[11:] + ":31"
+		}
+		got, err = rules.TradeTime(label, label.Hour(), label.Minute(), 31)
+		if got != want || (err != nil) != (want == "") {
+			t.Errorf("%s %s trade got %q err=%v, want %q", tc.code, tc.raw, got, err, want)
+		}
 	}
 }
 
@@ -295,24 +378,27 @@ func TestKindKeyRegistrationIsAtomic(t *testing.T) {
 }
 
 func TestDefinitionMinuteClockIdentity(t *testing.T) {
-	// v2.0.4-beta.2 的单对象期货隐式跨午夜，之后同一标识也曾表示不跨午夜。
-	const ambiguous = `{"Key":"testfuture","Exchange":211,"CodePattern":"[A-Z]+","Security":"future","DayVolumeScale":0,"MinuteVolumeScale":0,"AmountScale":0}`
 	for _, kind := range []SecurityKind{SecurityFuture, SecurityStock} {
+		var previous string
 		for _, wrap := range []bool{false, true} {
 			def := Definition{Key: "testfuture", Exchange: 211, CodePattern: "[A-Z]+", Security: kind, MinuteClockWrap: wrap}
 			m, err := New(def)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := applicationIdentity(MarketInfo{}, []Market{m})
-			if got == ambiguous {
-				t.Fatalf("wrap=%t 沿用含义不明确的旧标识 %s", wrap, got)
+			info, _, err := collectMarkets([]Market{m})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if want, _ := json.Marshal(def); (kind != SecurityFuture || wrap) && got != string(want) {
-				t.Fatalf("不应改变已有明确含义的标识 %s，得到 %s", want, got)
+			got := applicationIdentity(info, []Market{m})
+			if got == previous {
+				t.Fatalf("%s 跨午夜规则未计入定义标识 %s", kind, got)
 			}
-			var saved Definition
-			if err := json.Unmarshal([]byte(got), &saved); err != nil || saved != def {
+			previous = got
+			var saved struct {
+				Definitions []Definition
+			}
+			if err := json.Unmarshal([]byte(got), &saved); err != nil || len(saved.Definitions) != 1 || saved.Definitions[0] != def {
 				t.Fatalf("定义标识未保留配置 %s: %v", got, err)
 			}
 		}

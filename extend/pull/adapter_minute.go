@@ -34,18 +34,18 @@ func pullMinutes(s *Service, code model.Code, now time.Time,
 }
 
 func pullMinutesResult(s *Service, code model.Code, now time.Time,
-	fetch func(string) ([]*model.KlineMinute, error), supplement *minuteFallback) (result FetchResult, err error) {
+	fetch func(string) ([]*model.KlineMinute, error), supplement *minuteFallback) (FetchResult, error) {
+	return pullMinuteBatch(s, code, now, func(from string, _ map[string]struct{}) ([]*model.KlineMinute, error) {
+		return fetch(from)
+	}, supplement)
+}
+
+func pullMinuteBatch(s *Service, code model.Code, now time.Time,
+	fetch func(string, map[string]struct{}) ([]*model.KlineMinute, error), supplement *minuteFallback) (result FetchResult, err error) {
 	result = FetchResult{Known: true}
 	start := s.Start()
 	startValue := start.Format(protocol.TimeLayout)
 	now = now.In(start.Location())
-	ex, known := code.Market.Exchange()
-	info, _ := ex.Route()
-	if start.After(now) && known && info.Protocol == protocol.ProtocolStandard {
-		result.SkipReason = SkipFuture
-		return result, nil
-	}
-	historyBefore := now.Year()
 	i, err := code.Instrument()
 	if err != nil {
 		return result, err
@@ -54,17 +54,28 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	if !ok {
 		return result, fmt.Errorf("pull: %s 缺少品种规则", code.Key())
 	}
-	wholeDay := rules.MinuteClockWraps()
+	bounded := !s.end.IsZero()
+	if !rules.Kline(protocol.TypeKlineMinute, protocol.KlinePage).Supported &&
+		!(bounded && rules.Kline(protocol.TypeKlineMinute, protocol.KlineRange).Supported) {
+		return result, fmt.Errorf("pull: %s 不支持所请求的一分钟 K 线", i.QueryCode())
+	}
+	info, _ := i.Exchange.Route()
+	if start.After(now) && info.Protocol == protocol.ProtocolStandard {
+		result.SkipReason = SkipFuture
+		return result, nil
+	}
+	historyBefore := now.Year()
+	wrap := rules.MinuteClockWraps()
 	if info.Protocol == protocol.ProtocolExtended {
 		// 扩展源时区未知。等最晚进入新年的 UTC−12 也跨年后，才认证上一年。
 		historyBefore = now.UTC().Add(-12 * time.Hour).Year()
 	}
 	resume := func(year int) (string, error) {
 		last, err := s.LastMinuteTime(code, year)
-		if err != nil || !wholeDay || last == "" {
+		if err != nil || !wrap || last == "" {
 			return last, err
 		}
-		// 同一源日期跨午夜时，随后到达的凌晨记录会排在库内最大键之前。
+		// 最大键只能确定日期。快照覆盖当天，实际分页边界由报文顺序确定。
 		if err := model.ValidateSourceTime(last, protocol.TimeLayout); err != nil {
 			return "", err
 		}
@@ -73,7 +84,6 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 	var targets []minuteTarget
 	var earliest string
 	rangeStore, _ := s.store.(storage.MinuteRangeStore)
-	bounded := !s.end.IsZero()
 	replaceRange := bounded || (supplement == nil && rangeStore != nil)
 	auctionPair := rules.SupportsAuction(info.Session)
 	lastYear := max(start.Year(), now.Year())
@@ -186,7 +196,24 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			}
 		}
 	}
-	ks, err := fetch(earliest)
+	var known map[string]struct{}
+	// 只有最早待扫日期能提前结束分页，不能因碰到新年份的数据而跳过旧年。
+	if wrap && !bounded && !targets[0].historical {
+		rows := targets[0].previous
+		if !replaceRange {
+			rows, err = s.QueryMinute(code, earliest, earliest[:10]+" 23:59")
+			if err != nil {
+				return result, err
+			}
+		}
+		known = make(map[string]struct{}, len(rows))
+		for _, row := range rows {
+			if strings.HasPrefix(row.Time, earliest[:11]) {
+				known[row.Time] = struct{}{}
+			}
+		}
+	}
+	ks, err := fetch(earliest, known)
 	if err != nil {
 		return result, err
 	}
@@ -223,7 +250,9 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			planned[year] = true
 		}
 		byYear[year] = append(byYear[year], k)
-		result.LatestTime = max(result.LatestTime, k.Time)
+		if wrap || k.Time > result.LatestTime {
+			result.LatestTime = k.Time
+		}
 	}
 	if supplement != nil {
 		// 各年份独立处理，但日线候选只请求一次。
@@ -302,7 +331,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 		}
 		complete := false
 		writeFrom := firstMinuteTime(out)
-		if replaceRange || target.historical || wholeDay || (auctionPair && strings.HasSuffix(target.from, " "+fallbackMinutes[0])) {
+		if replaceRange || target.historical || wrap || (auctionPair && strings.HasSuffix(target.from, " "+fallbackMinutes[0])) {
 			// 回读时保留本次响应未返回的本地分钟。
 			if !replaceRange {
 				target.previous, err = s.QueryMinute(code, target.from, fmt.Sprintf("%04d-12-31 23:59", target.year))
@@ -342,7 +371,7 @@ func pullMinutesResult(s *Service, code model.Code, now time.Time,
 			return result, err
 		}
 		// 普通增量只统计实际覆盖的尾部。未返回的前缀仅参与快照核对。
-		if replaceRange && !wholeDay && !bounded {
+		if replaceRange && !wrap && !bounded {
 			for len(out) > 0 && out[0].Time < writeFrom {
 				out = out[1:]
 			}
@@ -438,6 +467,10 @@ func checkAuctionOverlap(local, native []*model.KlineMinute, keepDay map[string]
 func mergeNativeMinutes(local, native []*model.KlineMinute, keepPrefix bool,
 	rules protocol.InstrumentRules, session protocol.TradingSession) ([]*model.KlineMinute, bool, error) {
 	if len(local) == 0 {
+		if rules.MinuteClockWraps() {
+			// 存储范围以时间键升序提交，不能改变 SDK 停止位置和末根统计。
+			sort.Slice(native, func(i, j int) bool { return native[i].Time < native[j].Time })
+		}
 		return native, true, nil
 	}
 	incoming := make(map[string]bool, len(native))

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/injoyai/tdx/v2"
@@ -25,6 +26,56 @@ type rangeClient struct {
 func (c *rangeClient) GetKlineRange(code, from, to string) (*tdx.KlineResp, error) {
 	c.calls = append(c.calls, [3]string{code, from, to})
 	return &tdx.KlineResp{List: c.rows, Count: len(c.rows)}, c.err
+}
+
+type clockRangeClient struct {
+	rangeClient
+	history []string
+	live    int
+}
+
+func (c *clockRangeClient) GetTradeAll(string) (*tdx.TradeResp, error) {
+	c.live++
+	return &tdx.TradeResp{Count: 1, List: []tdx.Trade{{Time: "22:31:00"}}}, nil
+}
+
+func (c *clockRangeClient) GetHistoryTradeDay(date, code string) (*tdx.TradeResp, error) {
+	c.history = append(c.history, date)
+	return &tdx.TradeResp{Date: date, Count: 1, List: []tdx.Trade{{Date: date, Time: "09:31:00"}}}, nil
+}
+
+func TestMinuteRangeTradeClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i, err := protocol.ParseInstrument("us.AAPL")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, _ := i.Rules()
+		rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+			ticks, err := day.Trades()
+			if err != nil {
+				return err
+			}
+			if len(ticks) != 1 || ticks[0].Time != "09:31:00" {
+				t.Errorf("%s: unexpected trades %+v", day.Date, ticks)
+			}
+			return nil
+		})}
+		start := time.Date(2026, 12, 14, 0, 0, 0, 0, protocol.Location())
+		s := &Service{start: start, end: start, cfg: &Config{EndAt: "20261214"}}
+		c := &clockRangeClient{}
+		c.rows = []tdx.Kline{{Time: "2026-12-14 09:31"}}
+		// 北京 23:00 和次日 01:00 同属纽约 14 日，次日 14:00 才已跨过纽约午夜。
+		for _, hours := range []int{23, 25, 38} {
+			time.Sleep(time.Until(start.Add(time.Duration(hours) * time.Hour)))
+			if _, err := fetchMinuteRange(s, fixedPool[tdx.ExClient]{c}, i, rules, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.live != 2 || !reflect.DeepEqual(c.history, []string{"20261214"}) {
+			t.Errorf("live=%d history=%v", c.live, c.history)
+		}
+	})
 }
 
 func TestMinuteRangeConfig(t *testing.T) {
@@ -122,6 +173,29 @@ func TestMinuteRangeBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+func TestMinuteRangeFillsGapBeforeLastBar(t *testing.T) {
+	c := &rangeClient{rows: []tdx.Kline{
+		{Time: "2025-01-06 14:59", Close: 10},
+		{Time: "2025-01-06 15:00", Close: 11},
+	}}
+	s := minuteTestService(t, Config{
+		Codes: []string{"sh.880741"}, Pool: fixedPool[tdx.StClient]{c},
+		Minute: true, StartAt: "20250106", EndAt: "20250106",
+	})
+	code := model.Code{Market: protocol.MarketSH, Code: "sh880741"}
+	last := minuteRow(c.rows[1])
+	if err := s.SaveMinute(code, 2025, "", []*model.KlineMinute{last}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateWithOptions(t.Context(), UpdateOptions{AllowEarly: true, Recheck: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QueryMinute(code, "", "")
+	if err != nil || !reflect.DeepEqual(got, []*model.KlineMinute{minuteRow(c.rows[0]), last}) {
+		t.Fatalf("回补后应同时保留 14:59 和 15:00，得到 %v，错误 %v", got, err)
+	}
 }
 
 func TestMinuteRangeSnapshot(t *testing.T) {

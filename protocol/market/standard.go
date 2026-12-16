@@ -7,6 +7,7 @@ type SecurityKind string
 
 const (
 	SecurityStock  SecurityKind = "stock"
+	SecurityBShare SecurityKind = "bshare"
 	SecurityIndex  SecurityKind = "index"
 	SecurityFund   SecurityKind = "fund"
 	SecurityBond   SecurityKind = "bond"

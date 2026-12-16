@@ -93,11 +93,14 @@ func TestCodeListsAndReports(t *testing.T) {
 			raw := archive.Load().([]byte)
 			return append(protocol.Bytes(uint32(len(raw))), raw...)
 		case protocol.TypeCode:
+			if protocol.Uint16(b[2:]) != 0 {
+				return []byte{0, 0}
+			}
 			ex := binary.LittleEndian.Uint16(b)
 			exchanges <- ex
-			codes := []string{"600000", "510300", "000001", "880001"}
+			codes := []string{"600000", "510300", "000001", "880001", "900901"}
 			if ex == 0 {
-				codes = []string{"000001", "159001", "399001"}
+				codes = []string{"000001", "159001", "399001", "200012"}
 			}
 			data := make([]byte, 2+29*len(codes))
 			binary.LittleEndian.PutUint16(data, uint16(len(codes)))
@@ -547,6 +550,64 @@ func testMarketTable() []byte {
 	return b
 }
 
+func TestStandardCodeAllShortPages(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pages   []int
+		want    int
+		wantErr bool
+	}{
+		{"empty", []int{0}, 0, false},
+		{"short", []int{2, 1, 0}, 3, false},
+		{"fullThenShort", []int{1000, 2, 1, 0}, 1003, false},
+		{"truncatedAfterShort", []int{2, -1}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			start := 0
+			c := respondingStConn(t, func(h, b []byte) []byte {
+				i := int(calls.Add(1)) - 1
+				if i >= len(tc.pages) || protocol.Uint16(h[10:]) != protocol.TypeCode || int(protocol.Uint16(b[2:])) != start {
+					t.Errorf("unexpected request %d at expected offset %d: %x %x", i, start, h, b)
+					return []byte{0, 0}
+				}
+				n := tc.pages[i]
+				if n < 0 {
+					return []byte{1, 0} // 声明一条记录但缺少记录内容。
+				}
+				data := make([]byte, 2+29*n)
+				binary.LittleEndian.PutUint16(data, uint16(n))
+				for j := range n {
+					copy(data[2+29*j:], fmt.Sprintf("%06d", start+j+1))
+				}
+				start += n
+				return data
+			})
+			got, err := c.GetCodeAll(protocol.ExchangeSZ)
+			if int(calls.Load()) != len(tc.pages) {
+				t.Errorf("requests = %d, want %d", calls.Load(), len(tc.pages))
+			}
+			if tc.wantErr {
+				if err == nil || got != nil {
+					t.Fatalf("expected failure without partial results, got %v, %v", got, err)
+				}
+				return
+			}
+			if err != nil || got == nil {
+				t.Fatal(got, err)
+			}
+			if got.Count != tc.want || len(got.List) != tc.want {
+				t.Fatalf("count = %d, len = %d, want %d", got.Count, len(got.List), tc.want)
+			}
+			for i, row := range got.List {
+				if row.Instrument.Code != fmt.Sprintf("%06d", i+1) {
+					t.Fatalf("unexpected code at %d: %s", i, row.Instrument.Code)
+				}
+			}
+		})
+	}
+}
+
 func TestClientUnifiedCodes(t *testing.T) {
 	for _, ex := range []bool{false, true} {
 		t.Run(map[bool]string{false: "standard", true: "extended"}[ex], func(t *testing.T) {
@@ -653,6 +714,127 @@ func TestBlockDownloadIntegrity(t *testing.T) {
 				t.Fatal("incomplete download reported success", len(bs), err)
 			} else if mode != "oversized" && !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatal("expected unexpected EOF", err)
+			}
+		})
+	}
+}
+
+func TestExtendedTradeClock(t *testing.T) {
+	for _, tc := range []struct {
+		code             string
+		day              uint32
+		nature           uint16
+		live, historical [2]string
+	}{
+		{"us.AAPL", 20261030, 1, [2]string{"23:59:00", "00:00:00"}, [2]string{"11:59:00", "12:00:00"}},
+		{"us.AAPL", 20261214, 2, [2]string{"23:59:00", "00:00:00"}, [2]string{"10:59:00", "11:00:00"}},
+		{"shf.SC2701", 20261214, 10031, [2]string{"23:59:31", "00:00:31"}, [2]string{"23:59:31", "00:00:31"}},
+	} {
+		c := respondingExConn(t, func(h, _ []byte) []byte {
+			if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBars {
+				return testExtendedBar(tc.day)
+			}
+			b := make([]byte, 48)
+			b[14] = 2
+			binary.LittleEndian.PutUint16(b[16:], 1439)
+			binary.LittleEndian.PutUint16(b[30:], tc.nature)
+			binary.LittleEndian.PutUint16(b[46:], tc.nature)
+			return b
+		})
+		for _, date := range []string{"", fmt.Sprint(tc.day)} {
+			var r *TradeResp
+			var err error
+			want := tc.live
+			if date == "" {
+				r, err = c.GetTrade(tc.code, 0, 2)
+			} else {
+				want = tc.historical
+				r, err = c.GetHistoryTrade(date, tc.code, 0, 2)
+			}
+			if err != nil || r.Date != date || len(r.List) != 2 {
+				t.Fatal(tc.code, date, r, err)
+			}
+			for j, k := range r.List {
+				if k.Date != date || k.Time != want[j] || k.Extended == nil || k.Extended.Nature != tc.nature ||
+					k.Extended.Hour*60+k.Extended.Minute != []int{1439, 0}[j] {
+					t.Errorf("%s %q tick %d: %+v, want %s", tc.code, date, j, k, want[j])
+				}
+			}
+		}
+	}
+}
+
+func TestHistoryTradeClockAcrossPages(t *testing.T) {
+	c := respondingExConn(t, func(h, req []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBars {
+			return testExtendedBar(20261214)
+		}
+		// 最新一页的源时分全为 00:00，上一页的最后一笔为 23:59。
+		if binary.LittleEndian.Uint32(req[14:]) == 0 {
+			n := binary.LittleEndian.Uint16(req[18:])
+			b := make([]byte, 16+16*int(n))
+			binary.LittleEndian.PutUint16(b[14:], n)
+			return b
+		}
+		b := make([]byte, 32)
+		b[14] = 1
+		binary.LittleEndian.PutUint16(b[16:], 1439)
+		return b
+	})
+	r, err := c.GetHistoryTradeDay("20261214", "us.AAPL")
+	if err != nil || r.Count != 2001 || len(r.List) != r.Count {
+		t.Fatal(r, err)
+	}
+	for j, k := range r.List {
+		want := "11:00:00"
+		if j == 0 {
+			want = "10:59:00"
+		}
+		if k.Date != "20261214" || k.Time != want {
+			t.Fatalf("tick %d: %s %s, want 20261214 %s", j, k.Date, k.Time, want)
+		}
+	}
+}
+
+func TestExtendedMinuteClock(t *testing.T) {
+	for _, tc := range []struct {
+		code, date string
+		clocks     []uint16
+		want       []string
+	}{
+		{"us.AAPL", "20261030", []uint16{1290, 1439, 1440, 1679}, []string{"09:30", "11:59", "12:00", "15:59"}},
+		{"us.AAPL", "20261214", []uint16{1350, 1439, 1440, 1739}, []string{"09:30", "10:59", "11:00", "15:59"}},
+		{"us.AAPL", "", []uint16{1439, 1440}, []string{"23:59", "00:00"}},
+		{"shf.SC2701", "20261214", []uint16{1260, 1439, 1440, 2339}, []string{"21:00", "23:59", "00:00", "14:59"}},
+		{"hk/stock.00700", "20261214", []uint16{570}, []string{"09:30"}},
+	} {
+		t.Run(tc.code+"/"+tc.date, func(t *testing.T) {
+			c := respondingExConn(t, func(h, _ []byte) []byte {
+				header := 12
+				if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExHistMinute {
+					header = 20
+				}
+				b := make([]byte, header+18*len(tc.clocks))
+				binary.LittleEndian.PutUint16(b[header-2:], uint16(len(tc.clocks)))
+				for j, clock := range tc.clocks {
+					binary.LittleEndian.PutUint16(b[header+18*j:], clock)
+				}
+				return b
+			})
+			var r *MinuteResp
+			var err error
+			if tc.date == "" {
+				r, err = c.GetMinute(tc.code)
+			} else {
+				r, err = c.GetHistoryMinute(tc.date, tc.code)
+			}
+			if err != nil || r.Date != tc.date || r.Count != len(tc.want) || len(r.List) != r.Count {
+				t.Fatal(r, err)
+			}
+			for j, k := range r.List {
+				if k.Time != tc.want[j] || k.Extended == nil || k.Extended.Hour*60+k.Extended.Minute != int(tc.clocks[j]) {
+					t.Fatalf("row %d: %+v, want %s and raw %d", j, k, tc.want[j], tc.clocks[j])
+				}
 			}
 		})
 	}

@@ -131,8 +131,8 @@ func TestOnlyFiveMinutePeriod(t *testing.T) {
 		t.Fatalf("wrong five-minute fields: %+v", got)
 	}
 	for _, category := range []uint8{TypeKlineDay, TypeKlineDay2, TypeKlineMinute, TypeKlineMinute2} {
-		if r.Kline(category, KlinePage).Supported {
-			t.Fatalf("category %d incorrectly mapped to five minutes", category)
+		if got := r.Kline(category, KlinePage); got.Supported || got.Category != category {
+			t.Errorf("unsupported category %d incorrectly mapped to %+v", category, got)
 		}
 	}
 }

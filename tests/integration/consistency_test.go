@@ -238,6 +238,43 @@ func TestConsistencyHongKongFundStorage(t *testing.T) {
 	}
 }
 
+func TestSQLiteOvernightMinuteAggregation(t *testing.T) {
+	store, err := sqlite.NewPull(t.TempDir(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	code := model.Code{Market: protocol.MarketSHF, Code: "SC2701"}
+	instrument, err := code.Instrument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const date = "2026-12-14 "
+	rows := []*model.KlineMinute{
+		{Time: date + "23:59", Open: 10, High: 12, Low: 9, Close: 11, Volume: 2},
+		{Time: date + "00:00", Open: 11, High: 14, Low: 10, Close: 13, Volume: 3},
+		{Time: date + "09:01", Open: 15, High: 15, Low: 15, Close: 15, Volume: 1},
+	}
+	if err := store.SaveMinute(code, 2026, "", rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := store.QueryMinute(code, date+"00:00", date+"23:59")
+	if err != nil || len(ms) != 3 || ms[0].Time != date+"00:00" || ms[2].Time != date+"23:59" {
+		t.Fatalf("SQLite 分钟顺序异常: %v, %v", ms, err)
+	}
+	got, err := pull.MinuteToSessions(instrument, ms, 5, []pull.TradingSession{
+		{StartMinute: 21 * 60, EndMinute: 2*60 + 30},
+		{StartMinute: 9 * 60, EndMinute: 10*60 + 15},
+	})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("跨午夜聚合得到 %d 根，期望 2 根: %v", len(got), err)
+	}
+	night := model.KlineMinute{Time: date + "00:00", Open: 10, High: 14, Low: 9, Close: 13, Volume: 5}
+	if *got[0] != night || *got[1] != *rows[2] {
+		t.Fatalf("夜盘与日盘聚合结果异常: %+v %+v", *got[0], *got[1])
+	}
+}
+
 func TestConsistencyMinuteAggregation(t *testing.T) {
 	// 前五分钟无已知价格，第二组只有一笔成交，第三组沿用成交价。
 	bars, err := (protocol.Trades{{Time: "09:37", Price: 10, Volume: 1, Number: 2}}).Klines("20260105")
@@ -256,7 +293,8 @@ func TestConsistencyMinuteAggregation(t *testing.T) {
 	if err != nil || len(grid) != 49 {
 		t.Fatalf("Merge241 got %d bars, %v", len(grid), err)
 	}
-	sessions, err := pull.MinuteToSessions(minutes, 5, []pull.TradingSession{{StartMinute: 570, EndMinute: 690}})
+	stock := protocol.Instrument{Exchange: protocol.ExchangeSZ, Code: "000001"}
+	sessions, err := pull.MinuteToSessions(stock, minutes, 5, []pull.TradingSession{{StartMinute: 570, EndMinute: 690}})
 	if err != nil {
 		t.Fatal(err)
 	}

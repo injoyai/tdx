@@ -228,10 +228,63 @@ func TestDeclaredVolumeScales(t *testing.T) {
 	}
 }
 
+func TestBShareUnits(t *testing.T) {
+	c := marketTestClient(t, func(h, b []byte) []byte {
+		switch binary.LittleEndian.Uint16(h[10:12]) {
+		case protocol.TypeQuote:
+			return testQuoteResponse(b)
+		case protocol.TypeHistoryMinute:
+			return []byte{1, 0, 0, 0, 0, 0, 0xa8, 0x0f, 0, 2}
+		case protocol.TypeTrade:
+			return []byte{1, 0, 0x3a, 2, 0xa8, 0x0f, 2, 1, 0, 0}
+		case protocol.TypeHistoryTrade:
+			return []byte{1, 0, 0, 0, 0, 0, 0x3a, 2, 0xa8, 0x0f, 2, 0, 0}
+		case protocol.TypeKline:
+			if protocol.IsIntraday(b[8]) {
+				return completionStandardBars([]uint32{20261009}, []uint16{571}, false)
+			}
+		}
+		return testStandardBar(false)
+	}, nil)
+	q, err := c.GetQuote("sh.600000", "sh/bshare.900901", "sz200012")
+	if err != nil || len(q) != 3 || q[0].Price != 10 || q[1].Price != 1 || q[2].Price != 10 {
+		t.Fatal(q, err)
+	}
+	for code, price := range map[string]float64{"sh.900901": 1, "sz/bshare.200012": 10} {
+		for category, volume := range map[uint8]int64{protocol.TypeKlineDay: 10000, protocol.TypeKlineWeek: 10000, protocol.TypeKlineMinute: 100} {
+			r, err := c.GetKline(category, code, 0, 1)
+			if err != nil || r.Count != 1 || r.List[0].Volume != volume || r.List[0].Close != 10 {
+				t.Fatal(code, category, r, err)
+			}
+		}
+		for _, fetch := range []func() (*MinuteResp, error){
+			func() (*MinuteResp, error) { return c.GetMinute(code) },
+			func() (*MinuteResp, error) { return c.GetHistoryMinute("20261009", code) },
+		} {
+			r, err := fetch()
+			if err != nil || r.Count != 1 || r.List[0].Price != price || r.List[0].Volume != 200 {
+				t.Fatal(code, r, err)
+			}
+		}
+		for _, fetch := range []func() (*TradeResp, error){
+			func() (*TradeResp, error) { return c.GetTrade(code, 0, 1) },
+			func() (*TradeResp, error) { return c.GetHistoryTrade("20261009", code, 0, 1) },
+		} {
+			r, err := fetch()
+			if err != nil || r.Count != 1 || r.List[0].Price == nil || *r.List[0].Price != price || r.List[0].Volume != 200 {
+				t.Fatal(code, r, err)
+			}
+		}
+	}
+}
+
 func TestConvertibleBondUnits(t *testing.T) {
 	c := marketTestClient(t, func(h, b []byte) []byte {
 		switch binary.LittleEndian.Uint16(h[10:12]) {
 		case protocol.TypeCode:
+			if protocol.Uint16(b[2:]) != 0 {
+				return []byte{0, 0}
+			}
 			data := make([]byte, 31)
 			binary.LittleEndian.PutUint16(data, 1)
 			code := "113052"

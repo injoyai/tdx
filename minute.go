@@ -35,7 +35,8 @@ func (d *MinuteDay) Run(fill func(*protocol.MinuteContext, func(int64) (protocol
 		}
 		rules = &current
 	}
-	if _, err := time.Parse(time.DateOnly, d.Date); err != nil {
+	day, err := time.Parse(time.DateOnly, d.Date)
+	if err != nil {
 		return err
 	}
 	for _, bar := range d.Bars {
@@ -43,7 +44,7 @@ func (d *MinuteDay) Run(fill func(*protocol.MinuteContext, func(int64) (protocol
 			return fmt.Errorf("分钟 %s 不属于 %s", bar.Time, d.Date)
 		}
 	}
-	date := strings.ReplaceAll(d.Date, "-", "")
+	date := day.Format("20060102")
 	load := sync.OnceValues(func() (*TradeResp, error) {
 		if d.LoadTrades == nil {
 			return nil, errors.New("分笔查询不能为空")
@@ -56,7 +57,7 @@ func (d *MinuteDay) Run(fill func(*protocol.MinuteContext, func(int64) (protocol
 			return nil, errors.New("分笔响应为空")
 		}
 		// 实时分笔没有交易日，历史分笔必须与请求日一致。
-		if r.Date == "" && date == time.Now().In(protocol.Location()).Format("20060102") {
+		if r.Date == "" && date == time.Now().In(rules.MinuteLocation(protocol.Location())).Format("20060102") {
 			return r, r.checkTradeDay("")
 		}
 		if err := r.checkTradeDay(date); err != nil {
@@ -71,8 +72,20 @@ func (d *MinuteDay) Run(fill func(*protocol.MinuteContext, func(int64) (protocol
 			return nil, err
 		}
 		out := make([]protocol.MinuteTrade, len(resp.List))
+		// 历史分笔已经按请求日换算。实时分笔只在中间件副本上借用分钟日期。
+		convert := resp.Date == "" && rules.MinuteLocation(nil) != nil
 		for j, tr := range resp.List {
 			out[j] = protocol.MinuteTrade{Time: tr.Time, Volume: tr.Volume}
+			if convert {
+				at, err := time.Parse(time.TimeOnly, tr.Time)
+				if err != nil {
+					return nil, fmt.Errorf("第 %d 条实时分笔: %w", j+1, err)
+				}
+				out[j].Time, err = rules.TradeTime(day, at.Hour(), at.Minute(), at.Second())
+				if err != nil {
+					return nil, fmt.Errorf("第 %d 条实时分笔: %w", j+1, err)
+				}
+			}
 			if tr.Price != nil {
 				price := *tr.Price
 				out[j].Price = &price

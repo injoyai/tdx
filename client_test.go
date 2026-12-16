@@ -185,6 +185,9 @@ func TestMarketClientMixedQuotesAndMetadata(t *testing.T) {
 	var codeRequests atomic.Int32
 	c := marketTestClient(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:12]) == protocol.TypeCode {
+			if protocol.Uint16(b[2:]) != 0 {
+				return []byte{0, 0}
+			}
 			codeRequests.Add(1)
 			data := make([]byte, 31)
 			binary.LittleEndian.PutUint16(data, 1)
@@ -230,6 +233,9 @@ func TestQuotePrecisionCacheAcrossExchanges(t *testing.T) {
 	c := marketTestClient(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:12]) != protocol.TypeCode {
 			return testQuoteResponse(b)
+		}
+		if protocol.Uint16(b[2:]) != 0 {
+			return []byte{0, 0}
 		}
 		ex := protocol.Exchange(b[0])
 		requests[int(ex)].Add(1)
@@ -1484,6 +1490,9 @@ func TestStandardQuotePreservesWireRoute(t *testing.T) {
 	c := marketTestClient(t, func(h, b []byte) []byte {
 		switch binary.LittleEndian.Uint16(h[10:12]) {
 		case protocol.TypeCode:
+			if protocol.Uint16(b[2:]) != 0 {
+				return []byte{0, 0}
+			}
 			codeRequests.Add(1)
 			payload := make([]byte, 31)
 			payload[0] = 1

@@ -10,8 +10,8 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-func minuteTrades(c tdx.CommonClient, code, date string) (*tdx.TradeResp, error) {
-	if date == time.Now().In(protocol.Location()).Format("20060102") {
+func minuteTrades(c tdx.CommonClient, code, date string, loc *time.Location) (*tdx.TradeResp, error) {
+	if date == time.Now().In(loc).Format("20060102") {
 		return c.GetTradeAll(code)
 	}
 	return c.GetHistoryTradeDay(date, code)
@@ -48,7 +48,7 @@ func fetchMinuteRange[T tdx.CommonClient](s *Service, pool tdx.ClientPool[T], i 
 			}
 			date, _, _ := strings.Cut(rest[0].Time, " ")
 			day := tdx.MinuteDay{Instrument: i, Rules: &rules, Date: date, LoadTrades: func() (*tdx.TradeResp, error) {
-				return minuteTrades(c, query, strings.ReplaceAll(date, "-", ""))
+				return minuteTrades(c, query, strings.ReplaceAll(date, "-", ""), rules.MinuteLocation(protocol.Location()))
 			}}
 			for len(rest) > 0 {
 				k := &rest[0]

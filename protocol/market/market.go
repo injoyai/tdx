@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 )
 
 // ID is a stable market key for configuration and storage.
@@ -31,6 +32,7 @@ type Market interface {
 type MarketSpec struct {
 	Prefix, Name        string
 	TimeZone, CloseTime string
+	SourceTimeZone      string `json:",omitempty"` // 扩展日内 K 线、历史分时及历史分笔的来源时区。留空保留源钟面。
 	Version             string // 自定义代码归属或量价规则变化时同步更新。
 	Route               RouteInfo
 }
@@ -41,14 +43,15 @@ type allCodes struct{}
 func (allCodes) Match(string) bool { return true }
 
 // MarketInfo describes a logical market. Routes are in order of precedence,
-// with the default route first. Schedule fields do not interpret source timestamps.
+// with the default route first.
 type MarketInfo struct {
-	Prefix    string
-	Name      string
-	TimeZone  string
-	CloseTime string
-	Routes    []RouteInfo
-	Products  []ProductInfo
+	Prefix         string
+	Name           string
+	TimeZone       string
+	CloseTime      string
+	SourceTimeZone string `json:",omitempty"`
+	Routes         []RouteInfo
+	Products       []ProductInfo
 
 	// Version identifies the Resolve and Rules contract of an application market.
 	// Change it when symbol assignment or the meaning of market data changes.
@@ -153,6 +156,7 @@ type registeredMarket struct {
 type marketGroup struct {
 	info     MarketInfo
 	identity string
+	clock    *marketClock
 }
 
 var (
@@ -190,12 +194,16 @@ func collectMarkets(objects []Market) (MarketInfo, map[Exchange]registeredRoute,
 		}
 		spec := m.Info()
 		if n == 0 {
-			info = MarketInfo{Prefix: spec.Prefix, Name: spec.Name, TimeZone: spec.TimeZone, CloseTime: spec.CloseTime, Version: spec.Version}
+			info = MarketInfo{Prefix: spec.Prefix, Name: spec.Name, TimeZone: spec.TimeZone,
+				CloseTime: spec.CloseTime, SourceTimeZone: spec.SourceTimeZone, Version: spec.Version}
 		} else if spec.Prefix != info.Prefix || spec.Name != info.Name || spec.TimeZone != info.TimeZone ||
-			spec.CloseTime != info.CloseTime || spec.Version != info.Version {
+			spec.CloseTime != info.CloseTime || spec.SourceTimeZone != info.SourceTimeZone || spec.Version != info.Version {
 			return info, nil, fmt.Errorf("市场 %s 的共享信息不一致", info.Prefix)
 		}
 		route := cloneRoute(spec.Route)
+		if info.SourceTimeZone != "" && route.Protocol != ProtocolExtended {
+			return info, nil, fmt.Errorf("市场 %s 仅扩展行情可声明报文来源时区", info.Prefix)
+		}
 		ex := route.Exchange
 		group, known := routes[ex]
 		if known {
@@ -259,6 +267,20 @@ func register(external bool, objects []Market) error {
 		}
 	}
 	entry := &marketGroup{info: info}
+	if info.SourceTimeZone != "" {
+		if info.TimeZone == "" || info.TimeZone == "Local" || info.SourceTimeZone == "Local" {
+			return fmt.Errorf("市场 %s 须明确声明市场时区和报文来源时区", info.Prefix)
+		}
+		source, err := time.LoadLocation(info.SourceTimeZone)
+		if err != nil {
+			return fmt.Errorf("市场 %s 的报文来源时区无效: %w", info.Prefix, err)
+		}
+		local, err := time.LoadLocation(info.TimeZone)
+		if err != nil {
+			return fmt.Errorf("市场 %s 的市场时区无效: %w", info.Prefix, err)
+		}
+		entry.clock = &marketClock{source: source, local: local}
+	}
 	if external {
 		entry.identity = applicationIdentity(info, objects)
 	}

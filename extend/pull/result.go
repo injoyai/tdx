@@ -37,7 +37,7 @@ const (
 // Saved counts successfully saved rows, including replacements and fallback rows.
 // A local prefix retained only for the incremental snapshot check is excluded.
 // Partial saves survive errors.
-// LatestTime is the latest primary source time, without timezone conversion.
+// LatestTime is the latest SDK time in trading order, which may cross midnight.
 type FetchResult struct {
 	Known      bool
 	Fetched    int

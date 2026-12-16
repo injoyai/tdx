@@ -54,12 +54,58 @@ func writeLocalFixture(t *testing.T, dir, code, sub, ext string, data []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filename := filepath.Join(dir, "vipdoc", i.Exchange.String(), sub, i.StorageCode()+ext)
+	prefix := i.Exchange.String()
+	filename := filepath.Join(dir, "vipdoc", prefix, sub, prefix+i.Code+ext)
 	if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filename, data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCSIFileVolume(t *testing.T) {
+	for _, format := range []struct {
+		sub, ext string
+		write    func(string, protocol.Klines) ([]byte, error)
+		read     func(string, string) (protocol.Klines, error)
+	}{
+		{"lday", ".day", WriteDay, ReadDay},
+		{"minline", ".lc1", WriteMinute1, ReadMinute1},
+		{"fzline", ".lc5", WriteMinute5, ReadMinute5},
+	} {
+		for _, code := range []string{"csi.000300", "csi/index.000300", "CSI.h30533"} {
+			t.Run(code+format.ext, func(t *testing.T) {
+				at := time.Date(2026, 12, 14, 13, 5, 0, 0, protocol.Location())
+				data, err := format.write(code, protocol.Klines{{Time: at, Volume: 140_000}})
+				if err != nil || len(data) != 32 {
+					t.Fatalf("写入 %d 字节，错误 %v", len(data), err)
+				}
+				if got := binary.LittleEndian.Uint32(data[24:28]); got != 140_000 {
+					t.Errorf("文件成交量 = %d，期望 140000 手", got)
+				}
+				// 独立设置读入值，避免读写两次相反的错误换算互相抵消。
+				binary.LittleEndian.PutUint32(data[24:28], 140_001)
+				dir := t.TempDir()
+				writeLocalFixture(t, dir, code, format.sub, format.ext, data)
+				rows, err := format.read(dir, code)
+				if err != nil || len(rows) != 1 || rows[0].Volume != 140_001 {
+					t.Fatalf("期望读出 140001 手，得到 %v，错误 %v", rows, err)
+				}
+			})
+		}
+	}
+}
+
+func TestCSIDayVolumeLimit(t *testing.T) {
+	row := &protocol.Kline{Time: time.Date(2026, 12, 14, 0, 0, 0, 0, protocol.Location()), Volume: math.MaxUint32}
+	data, err := WriteDay("csi.000905", protocol.Klines{row})
+	if err != nil || len(data) != 32 || binary.LittleEndian.Uint32(data[24:28]) != math.MaxUint32 {
+		t.Fatal("指数成交量上限应按手校验", data, err)
+	}
+	row.Volume++
+	if data, err := WriteDay("csi.000905", protocol.Klines{row}); err == nil || data != nil {
+		t.Fatal("写入了超出 uint32 的成交量")
 	}
 }
 

@@ -15,7 +15,8 @@ type usOther struct{ allCodes }
 func (usOther) Info() MarketSpec {
 	return MarketSpec{
 		Prefix: "us", Name: "美国股票", TimeZone: "America/New_York", CloseTime: "20:00",
-		Route: RouteInfo{ID: MarketUS, Exchange: ExchangeUS, Name: "美国股票", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
+		SourceTimeZone: "Asia/Shanghai",
+		Route:          RouteInfo{ID: MarketUS, Exchange: ExchangeUS, Name: "美国股票", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
 	}
 }
 
@@ -34,7 +35,6 @@ func (usOther) Rules(i Instrument) (InstrumentRules, error) {
 		return InstrumentRules{}, err
 	}
 	rules := equityRules(SecurityOther, 1, 100)
-	rules.MinuteClockWrap = true
 	rules.Quote.NoDepth = true
 	return rules, nil
 }

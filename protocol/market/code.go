@@ -5,7 +5,7 @@ import "fmt"
 // DecodeCode 解析协议市场编号和证券代码主体。
 // 对尚未接入统一 Client 的原始协议市场，也接受市场.代码格式。
 func DecodeCode(code string) (Exchange, string, error) {
-	i, err := parseInstrument(code, true)
+	i, err := parseInstrument(code, true, InstrumentSnapshot{})
 	return i.Exchange, i.Code, err
 }
 
@@ -99,7 +99,7 @@ func IsIndex(code string) bool {
 	return kind == SecurityIndex || kind == SecurityBlock
 }
 
-// AddPrefix 可为股票、基金、指数、板块和可转债推断市场前缀。BareStock 仅匹配股票。
+// AddPrefix 可为 A 股、B 股、基金、指数、板块和可转债推断市场前缀。BareStock 仅匹配 A 股。
 func AddPrefix(code string) string {
 	if len(code) != 6 || !isDigits(code) {
 		return code

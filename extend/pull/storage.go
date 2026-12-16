@@ -40,6 +40,9 @@ func (s *Service) QueryDay(code model.Code, start, end string) ([]*model.KlineDa
 	}
 	return s.store.QueryDay(code, start, end)
 }
+
+// QueryMinute 按源日期时分查询闭区间。SQLite 按时间键升序返回，同一源日期内凌晨排在夜盘之前。
+// 聚合跨午夜品种时，请查全所需时段，再用 MinuteToSessions 按交易顺序合并。
 func (s *Service) QueryMinute(code model.Code, start, end string) ([]*model.KlineMinute, error) {
 	if err := s.checkOpen(); err != nil {
 		return nil, err

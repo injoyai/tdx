@@ -97,4 +97,18 @@ func (shStock) Rules(Instrument) (InstrumentRules, error) {
 	return StockRules().withLunchFix(), nil
 }
 
-func init() { registerDomestic(shBlock{}, shFund{}, shIndex{}, shBond{}, shStock{}) }
+type shBShare struct{ sh }
+
+func (shBShare) Match(code string) bool {
+	return len(code) == 6 && strings.HasPrefix(code, "900")
+}
+
+func (shBShare) Rules(Instrument) (InstrumentRules, error) {
+	rules := standardBaseRules(SecurityBShare)
+	// 沪市 B 股报价、分时和分笔按千分之一美元编码，K 线已是原币价格。
+	rules.Quote.PriceDecimals = 3
+	rules.TimeShare.PriceDivisor, rules.Trade.PriceDivisor = 10, 10
+	return rules.withLunchFix(), nil
+}
+
+func init() { registerDomestic(shBlock{}, shFund{}, shIndex{}, shBond{}, shStock{}, shBShare{}) }

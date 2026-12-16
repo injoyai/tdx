@@ -143,6 +143,7 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 	var pages [][]Kline
 	var boundary string
 	var seen map[string]struct{}
+	var wireOrder bool
 	var repeated bool
 	var skipped int
 	for start := uint64(0); ; {
@@ -159,6 +160,14 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 		if out == nil {
 			out = &KlineResp{Instrument: r.Instrument, Category: r.Category}
 			code = pinInstrumentCode(code, r.Instrument)
+			if protocol.IsIntraday(r.Category) {
+				rules, _ := r.Instrument.Rules()
+				wireOrder = rules.MinuteClockWraps()
+				if wireOrder {
+					// 跨午夜时不能用页首尾的钟面值判断两页是否重叠。
+					seen = make(map[string]struct{})
+				}
+			}
 		}
 		count := len(r.List) + r.Skipped
 		// 服务端可能返回非末页的短页，读到空页才确认历史耗尽。
@@ -176,7 +185,7 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 			continue
 		}
 		skipped = 0
-		if !slices.IsSortedFunc(bars, compareKlineTime) {
+		if !wireOrder && !slices.IsSortedFunc(bars, compareKlineTime) {
 			slices.SortStableFunc(bars, compareKlineTime)
 		}
 		newest := bars[len(bars)-1].Time
@@ -212,6 +221,10 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 			}
 			if stop != nil && boundary == "" && stop(bar) {
 				boundary = bar.Time
+				// 按报文位置截断，保留命中记录之后的凌晨和日盘。
+				if wireOrder {
+					break
+				}
 			}
 		}
 		if first < len(bars) {
@@ -231,7 +244,7 @@ func (q *queries) readKlinePages(category uint8, code string, stop func(Kline) b
 	if from != "" {
 		boundary = from
 	}
-	out.List = mergeKlinePages(pages, boundary)
+	out.List = mergeKlinePages(pages, boundary, wireOrder)
 	out.fixKlineTimes()
 	out.Count = len(out.List)
 	return out, nil
@@ -268,14 +281,17 @@ func (r *KlineResp) fixKlineTimes() {
 
 func compareKlineTime(a, b Kline) int { return strings.Compare(a.Time, b.Time) }
 
-func mergeKlinePages(pages [][]Kline, boundary string) []Kline {
-	// 从旧页到新页只拼接一次。正常分页拼接后已经严格升序。
+func mergeKlinePages(pages [][]Kline, boundary string, wireOrder bool) []Kline {
+	// 从旧页到新页只拼接一次。跨午夜的扩展日内线已按报文顺序去重和裁剪。
 	var list []Kline
 	if len(pages) == 1 {
 		list = pages[0]
 	} else {
 		slices.Reverse(pages)
 		list = slices.Concat(pages...)
+	}
+	if wireOrder {
+		return list
 	}
 	if !slices.IsSortedFunc(list, compareKlineTime) {
 		slices.SortFunc(list, compareKlineTime)
@@ -549,7 +565,7 @@ func (q *queries) GetKlineMinuteUntil(code string, stop func(Kline) bool) (*Klin
 		rows := rest[:n]
 		rest = rest[n:]
 		day := MinuteDay{Instrument: resp.Instrument, Rules: &rules, Date: date, Bars: make([]protocol.MinuteBar, n, n+1), LoadTrades: func() (*TradeResp, error) {
-			if date == time.Now().In(protocol.Location()).Format(time.DateOnly) {
+			if date == time.Now().In(rules.MinuteLocation(protocol.Location())).Format(time.DateOnly) {
 				return q.GetTradeAll(code)
 			}
 			return q.GetHistoryTradeDay(strings.ReplaceAll(date, "-", ""), code)

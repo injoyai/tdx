@@ -67,7 +67,7 @@ err := service.UpdateWithOptions(ctx, pull.UpdateOptions{
 | `Result.Known` | 是否提供计数；旧 Unit 为 false |
 | `Result.Fetched` | 最后一次尝试的主行情扫描向保存流程返回的记录数，保存范围过滤之前；不统计协议分页流量和兜底分笔／合成数据 |
 | `Result.Saved` | 最后一次尝试中成功保存的行数，含覆盖和分笔合成。普通分钟增量中仅用于快照核对的本地前缀不计入。阶段失败时可能已有其他年份成功提交 |
-| `Result.LatestTime` | 本次主行情扫描返回的最新源时间；未返回则为空，不是库中最新时间 |
+| `Result.LatestTime` | 本次主行情扫描按交易顺序返回的最新时间，未返回则为空。跨午夜时可小于库内最大的时间键 |
 | `skipped` | Reason 明确：before_close、completed、empty_universe、covered、future_start、day_failed |
 | `no_data` | 指标已知，阶段无错误、无跳过，Fetched 和 Saved 均为零；不表示永久无数据 |
 | `success` | 阶段无错误且不属于上述状态；旧 Unit 成功但计数未知也属此状态。市场 success 表示本轮完成标记已保存 |

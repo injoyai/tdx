@@ -1434,9 +1434,142 @@ func BenchmarkKlineLongPagination(b *testing.B) {
 	}
 }
 
+func TestExtendedOvernightOrder(t *testing.T) {
+	const day = "2026-12-14 "
+	want := []string{day + "23:59", day + "00:00", day + "00:01"}
+	for _, code := range []string{"wi.A_NDX", "qhz.IMCI", "shf.SC2701"} {
+		t.Run(code, func(t *testing.T) {
+			c := respondingTestClient(t, true, func(h, b []byte) []byte {
+				header := 20
+				var clocks []uint16
+				switch binary.LittleEndian.Uint16(h[10:]) {
+				case protocol.TypeExBars:
+					switch binary.LittleEndian.Uint32(b[14:]) {
+					case 0:
+						clocks = []uint16{0, 0, 1}
+					case 3:
+						clocks = []uint16{1438, 1439, 0}
+					default:
+						t.Error("continued past stop")
+					}
+				case protocol.TypeExBarsRange:
+					header = 14
+					from, to := binary.LittleEndian.Uint32(b[12:]), binary.LittleEndian.Uint32(b[16:])
+					switch {
+					case from != to:
+						clocks = []uint16{0, 1} // 宽区间仅含凌晨尾段。
+					case from == 20261214:
+						clocks = []uint16{1439, 0, 1}
+					}
+				}
+				data := make([]byte, header+32*len(clocks))
+				binary.LittleEndian.PutUint16(data[header-2:], uint16(len(clocks)))
+				for j, clock := range clocks {
+					row := data[header+j*32:]
+					copy(row, completionRange()[14:])
+					binary.LittleEndian.PutUint16(row, (2026-2004)*2048+1214)
+					binary.LittleEndian.PutUint16(row[2:], clock)
+					binary.LittleEndian.PutUint32(row[16:], math.Float32bits(float32(10+j)))
+				}
+				return data
+			})
+			var visited []string
+			page, err := c.GetKlineMinuteUntil(code, func(k Kline) bool {
+				visited = append(visited, k.Time)
+				return k.Time == want[0]
+			})
+			slices.Reverse(visited)
+			if err != nil || !slices.Equal(visited, want) {
+				t.Fatalf("visited %v, err %v", visited, err)
+			}
+			interval, err := c.GetKlineRange(code, "20261213", "20261214")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range []*KlineResp{page, interval} {
+				if r.Count != len(want) || len(r.List) != r.Count {
+					t.Fatalf("got %+v", r)
+				}
+				for j, k := range r.List {
+					if k.Time != want[j] {
+						t.Fatalf("row %d: %s, want %s", j, k.Time, want[j])
+					}
+				}
+				if r.List[1].Close != 11 {
+					t.Fatal("lost preferred midnight version", r.List[1])
+				}
+			}
+		})
+	}
+}
+
+func TestExtendedKlineMarketTime(t *testing.T) {
+	for _, tc := range []struct {
+		date       string
+		raw, local []string
+	}{
+		{"2026-10-30", []string{"21:31", "23:59", "00:00", "04:00"}, []string{"09:31", "11:59", "12:00", "16:00"}},
+		{"2026-12-14", []string{"22:31", "23:59", "00:00", "05:00"}, []string{"09:31", "10:59", "11:00", "16:00"}},
+	} {
+		t.Run(tc.date, func(t *testing.T) {
+			date, err := time.Parse(time.DateOnly, tc.date)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := respondingTestClient(t, true, func(h, b []byte) []byte {
+				header := 20
+				if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBarsRange {
+					header = 14
+				} else if binary.LittleEndian.Uint32(b[14:]) != 0 {
+					return make([]byte, header)
+				}
+				data := make([]byte, header+32*len(tc.raw))
+				binary.LittleEndian.PutUint16(data[header-2:], uint16(len(tc.raw)))
+				for j, raw := range tc.raw {
+					at, _ := time.Parse("15:04", raw)
+					row := data[header+j*32:]
+					copy(row, completionRange()[14:])
+					binary.LittleEndian.PutUint16(row, uint16((date.Year()-2004)*2048+int(date.Month())*100+date.Day()))
+					binary.LittleEndian.PutUint16(row[2:], uint16(at.Hour()*60+at.Minute()))
+				}
+				return data
+			})
+			check := func(r *KlineResp, err error, first int, isRange bool) {
+				t.Helper()
+				if err != nil || r.Count != len(tc.raw)-first || len(r.List) != r.Count {
+					t.Fatalf("response=%+v, err=%v", r, err)
+				}
+				for j, row := range r.List {
+					var raw string
+					if isRange {
+						raw = row.RangeExtended.Datetime
+					} else {
+						raw = row.Extended.Datetime
+					}
+					if raw != tc.date+" "+tc.raw[j+first] || row.Time != tc.date+" "+tc.local[j+first] {
+						t.Fatalf("row %d: raw %s, SDK %s", j, raw, row.Time)
+					}
+				}
+			}
+			const code = "us.MSFT"
+			r, err := c.GetKlineMinute(code, 0, 4)
+			check(r, err, 0, false)
+			d := date.Format("20060102")
+			r, err = c.GetKlineRange(code, d, d)
+			check(r, err, 0, true)
+			r, err = c.GetKlineMinuteUntil(code, func(k Kline) bool { return k.Time <= tc.date+" "+tc.local[1] })
+			check(r, err, 1, false)
+		})
+	}
+}
+
 func TestExtendedMinuteWideOffset(t *testing.T) {
 	const total = 65805
-	oldest := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldest := time.Date(2025, 1, 1, 0, 0, 0, 0, ny)
 	for _, mode := range []string{"all", "until", "error"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests atomic.Int32
@@ -1459,7 +1592,8 @@ func TestExtendedMinuteWideOffset(t *testing.T) {
 					at := oldest.Add(time.Duration(end-n+j) * time.Minute)
 					row := data[20+j*32:]
 					binary.LittleEndian.PutUint16(row, uint16((at.Year()-2004)*2048+int(at.Month())*100+at.Day()))
-					binary.LittleEndian.PutUint16(row[2:], uint16(at.Hour()*60+at.Minute()))
+					clock := at.In(protocol.Location())
+					binary.LittleEndian.PutUint16(row[2:], uint16(clock.Hour()*60+clock.Minute()))
 					binary.LittleEndian.PutUint32(row[16:], math.Float32bits(10.5))
 					binary.LittleEndian.PutUint32(row[24:], uint32(end-n+j+1))
 				}

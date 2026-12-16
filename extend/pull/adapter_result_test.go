@@ -141,7 +141,7 @@ func TestMinuteAuctionResume(t *testing.T) {
 		{"bj.920001", 100, 0, first, 2},
 		{"sh.000001", 100, 100, first, 1},
 		{"hk/stock.00700", 100, 100, first, 1},
-		{"us.AAPL", 100, 100, "2026-01-05 00:00", 2},
+		{"us.AAPL", 100, 100, first, 1},
 	} {
 		t.Run(fmt.Sprintf("%s/%d-to-%d", tc.input, tc.old, tc.next), func(t *testing.T) {
 			c, err := ParseCode(tc.input)

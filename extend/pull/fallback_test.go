@@ -52,7 +52,8 @@ func TestMinuteMergedSource(t *testing.T) {
 	if len(merged) != 1 || merged[0].Source != model.MinuteSourceTrade {
 		t.Fatal("固定周期丢失合成来源", merged)
 	}
-	merged, err := MinuteToSessions(rows, 5, []TradingSession{{StartMinute: 570, EndMinute: 690}})
+	stock := protocol.Instrument{Exchange: protocol.ExchangeSZ, Code: "000001"}
+	merged, err := MinuteToSessions(stock, rows, 5, []TradingSession{{StartMinute: 570, EndMinute: 690}})
 	if err != nil || len(merged) != 1 || merged[0].Source != model.MinuteSourceTrade {
 		t.Fatal("交易时段聚合丢失合成来源", merged, err)
 	}

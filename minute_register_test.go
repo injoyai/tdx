@@ -3,10 +3,56 @@ package tdx
 import (
 	"encoding/binary"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/injoyai/tdx/v2/internal/markettest"
 	"github.com/injoyai/tdx/v2/protocol"
 )
+
+type liveMinuteSource struct {
+	marketMinuteSource
+	ticks []Trade
+	loads int
+}
+
+func (s *liveMinuteSource) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
+	return instrumentInfo(code)
+}
+
+func (s *liveMinuteSource) tradePage(date, code string, start, count uint16) (*TradeResp, error) {
+	s.loads++
+	return &TradeResp{Date: date, Count: len(s.ticks), List: s.ticks}, nil
+}
+
+func TestMinuteTradesAcrossSourceMidnight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Cleanup(markettest.SnapshotMinutes())
+		// 纽约 10 月 9 日仍在交易，北京已跨日。
+		time.Sleep(time.Date(2026, 10, 10, 0, 1, 0, 0, protocol.Location()).Sub(time.Now()))
+		src := &liveMinuteSource{ticks: []Trade{{Time: "23:59:30"}, {Time: "00:00:15"}}}
+		q := queries{source: src}
+		err := protocol.MarketUS.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
+			for range 2 {
+				ticks, err := day.Trades()
+				if err != nil {
+					return err
+				}
+				if len(ticks) != 2 || ticks[0].Time != "11:59:30" || ticks[1].Time != "12:00:15" {
+					t.Fatalf("unexpected local trades: %+v", ticks)
+				}
+			}
+			return nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = q.GetKlineMinuteUntil("us.AAPL", func(Kline) bool { return true })
+		if err != nil || src.loads != 1 || src.ticks[0].Time != "23:59:30" || src.ticks[1].Time != "00:00:15" {
+			t.Fatal(err, src.loads, src.ticks)
+		}
+	})
+}
 
 func TestMinuteRegistrationSnapshot(t *testing.T) {
 	const id = protocol.MarketSH
