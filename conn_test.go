@@ -309,6 +309,86 @@ func TestConcurrentWritesDuringReconnect(t *testing.T) {
 	}
 }
 
+func TestReconnectWaitsForConnectCallbacks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var first net.Conn
+		dial := func(context.Context) (ios.ReadWriteCloser, string, error) {
+			a, b := net.Pipe()
+			go func() {
+				defer b.Close()
+				io.Copy(io.Discard, b)
+			}()
+			if first == nil {
+				first = b
+				return a, "first", nil
+			}
+			return a, "next", nil
+		}
+		entered, resume := make(chan struct{}), make(chan struct{})
+		c, err := DialWith(dial, WithRedial(), WithDebug(false), client.WithConnect(func(c *client.Client) {
+			if c.Key() == "next" {
+				close(entered)
+				<-resume
+			}
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		first.Close()
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			close(resume)
+			t.Fatal("reconnect callback did not run")
+		}
+		written := make(chan error, 1)
+		go func() {
+			_, err := c.Write(protocol.MCount.Frame(protocol.ExchangeSZ).Bytes())
+			written <- err
+		}()
+		synctest.Wait()
+		if len(written) != 0 {
+			t.Error("business frame sent before the reconnect callback returned")
+		}
+		close(resume)
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestBlockInfoDoesNotShareMessageBuffer(t *testing.T) {
+	observed := make(chan []byte, 1)
+	c := pipeTestClient(t, false, func(s net.Conn) {
+		readTestFrame(s) // 握手
+		if h, _, err := readTestFrame(s); err == nil {
+			writeTestResponse(s, h, []byte{3, 0, 0, 0, 'A', 'B', 'C'})
+		}
+	}, client.WithDealMessage(func(_ *client.Client, msg ios.Acker) {
+		raw := msg.Bytes()
+		raw[len(raw)-1] = 'X'
+		observed <- raw
+	}))
+	result, err := c.SendFrame(protocol.MBlock.FrameInfo(0, 3, "sample"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case raw := <-observed:
+		data := result.(*protocol.BlockInfoResp).Data
+		if string(data) != "ABC" {
+			t.Fatalf("message callback changed block data to %q", data)
+		}
+		data[0] = 'Z'
+		if got := string(raw[len(raw)-3:]); got != "ABX" {
+			t.Errorf("caller changed the original message to %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("message callback did not run")
+	}
+}
+
 func TestInitialHandshakeFailure(t *testing.T) {
 	for _, ex := range []bool{false, true} {
 		t.Run(map[bool]string{false: "standard", true: "extended"}[ex], func(t *testing.T) {

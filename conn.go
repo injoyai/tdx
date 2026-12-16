@@ -53,7 +53,6 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 	// 启动 Run 前切换到连接生命周期，此后的失败只关闭当次传输。
 	handshakeCtx := connectCtx
 	c.OnConnected(func(c *client.Client) {
-		defer func() { <-cli.writeGate }()
 		w := cli.wrapWriter(c)
 		cli.waitMu.Lock()
 		timeout := cli.waitTimeout
@@ -67,6 +66,8 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		cli.goHeartbeat(w, heartbeat().Bytes())
 	})
 	c.SetOption(op...)
+	// ios 按注册顺序执行连接回调。回调可能读取写入统计，全部返回后才能放行业务帧和心跳。
+	c.OnConnected(func(*client.Client) { <-cli.writeGate })
 	err := c.Dial(connectCtx)
 	if err == nil {
 		// 传输关闭失败会跳过断开回调。Run 尚未启动，收到关闭信号后

@@ -83,6 +83,9 @@ func GetSinaFactor(code string, adjustment string) (Factors, error) {
 	if err := json.Unmarshal(body, data); err != nil {
 		return nil, err
 	}
+	if data.Total != nil && *data.Total != len(data.Data) {
+		return nil, fmt.Errorf("%s 新浪 %s 复权因子数量不符，声明 %d 条，实际 %d 条", code, adjustment, *data.Total, len(data.Data))
+	}
 
 	res := make([]*Factor, len(data.Data))
 	for i, v := range data.Data {
@@ -111,7 +114,7 @@ func GetSinaFactor(code string, adjustment string) (Factors, error) {
 }
 
 type sinaFactor struct {
-	Total int               `json:"total"`
+	Total *int              `json:"total"`
 	Data  []*sinaFactorData `json:"data"`
 }
 

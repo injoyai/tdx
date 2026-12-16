@@ -80,11 +80,14 @@ func (s TradingSession) MinuteGrid() []int {
 	return out
 }
 
-const domesticClose = 15 * 60
+const (
+	domesticAuctionStart = 9*60 + 25
+	domesticClose        = 15 * 60
+)
 
 // TradeMinute 将 09:25 起的竞价和盘中分笔归入分钟表，午休和收盘边界不向后跨。
 func (s TradingSession) TradeMinute(minute int) (int, bool) {
-	if !s.AuctionMinute() || minute < 9*60+25 || minute > domesticClose {
+	if !s.AuctionMinute() || minute < domesticAuctionStart || minute > domesticClose {
 		return 0, false
 	}
 	if minute <= s.LunchStart {

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -221,7 +222,8 @@ func (block) DecodeInfo(bs []byte) (*BlockInfoResp, error) {
 	if int(size) != len(bs)-4 {
 		return nil, fmt.Errorf("文件分块长度 %d，实际 %d", size, len(bs)-4)
 	}
-	return &BlockInfoResp{Data: bs[4:]}, nil
+	// 未压缩分块与消息回调共享原始帧，交给请求方前复制有效载荷。
+	return &BlockInfoResp{Data: bytes.Clone(bs[4:])}, nil
 }
 
 // TdxHy 一只股票的行业归属（来自 tdxhy.cfg）。

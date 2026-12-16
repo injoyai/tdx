@@ -67,12 +67,41 @@ func extractZIP(zipName, filePath, required string) error {
 	return nil
 }
 
-func publishZIPFiles(root *os.Root, stage string) error {
-	staged, err := fs.Sub(root.FS(), stage)
+type cacheEntry struct {
+	src    string // 空表示需要创建目录
+	dst    string
+	backup string // 仅替换已有普通文件时使用
+}
+
+func prepareZIPFiles(root *os.Root, tmp, stage string) ([]cacheEntry, error) {
+	files := filepath.Join(stage, "files")
+	staged, err := fs.Sub(root.FS(), filepath.ToSlash(files))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return fs.WalkDir(staged, ".", func(name string, entry fs.DirEntry, err error) error {
+	var entries []cacheEntry
+	// 按父目录在前的顺序逐级检查，拒绝跟随已有符号链接。
+	add := func(src, dst, backupDir string) error {
+		e := cacheEntry{src: src, dst: dst}
+		info, err := root.Lstat(dst)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return err
+		case src == "" && info.IsDir():
+			return nil
+		case src == "" || !info.Mode().IsRegular():
+			return fmt.Errorf("gbbq: conflicting cache path %q", dst)
+		default:
+			if err := root.Chmod(src, info.Mode().Perm()); err != nil {
+				return err
+			}
+			e.backup = filepath.Join(backupDir, fmt.Sprintf("old-%d", len(entries)))
+		}
+		entries = append(entries, e)
+		return nil
+	}
+	err = fs.WalkDir(staged, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -83,9 +112,55 @@ func publishZIPFiles(root *os.Root, stage string) error {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			return root.MkdirAll(local, os.ModePerm)
+		var src string
+		if !entry.IsDir() {
+			src = filepath.Join(files, local)
 		}
-		return root.Rename(filepath.Join(stage, local), local)
+		return add(src, filepath.Join("gbbq", local), stage)
 	})
+	if err != nil {
+		return nil, err
+	}
+	// 股本文件最后发布。备份与各自的暂存文件放在同一文件系统。
+	if err := add(filepath.Join(tmp, "gbbq.zip"), "gbbq.zip", tmp); err != nil {
+		return nil, err
+	}
+	if err := add(filepath.Join(files, "gbbq"), filepath.Join("gbbq", "gbbq"), stage); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func publishZIPFiles(root *os.Root, entries []cacheEntry) (err, rollbackErr error) {
+	for i, e := range entries {
+		moved := false
+		if e.src == "" {
+			err = root.Mkdir(e.dst, os.ModePerm)
+		} else {
+			// 硬链接允许单文件原子替换。不支持时先将原文件移入备份。
+			if e.backup != "" && root.Link(e.dst, e.backup) != nil {
+				err = root.Rename(e.dst, e.backup)
+				moved = err == nil
+			}
+			if err == nil {
+				err = root.Rename(e.src, e.dst)
+			}
+		}
+		if err == nil {
+			continue
+		}
+		if !moved {
+			i--
+		}
+		for ; i >= 0; i-- {
+			prev := entries[i]
+			if prev.backup != "" {
+				rollbackErr = errors.Join(rollbackErr, root.Rename(prev.backup, prev.dst))
+			} else {
+				rollbackErr = errors.Join(rollbackErr, root.Remove(prev.dst))
+			}
+		}
+		return err, rollbackErr
+	}
+	return nil, nil
 }

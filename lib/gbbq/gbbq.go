@@ -67,7 +67,14 @@ func download(dir string) (string, GBBQs, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	defer os.RemoveAll(tmp)
+	var rollbackErr error
+	cleanup := func(path string) {
+		// 回滚自身失败时保留备份，错误中带有恢复路径。
+		if rollbackErr == nil {
+			os.RemoveAll(path)
+		}
+	}
+	defer cleanup(tmp)
 	w, err := os.Create(filepath.Join(tmp, "gbbq.zip"))
 	if err != nil {
 		return "", nil, err
@@ -80,15 +87,21 @@ func download(dir string) (string, GBBQs, error) {
 	if err := os.MkdirAll(decodeDir, os.ModePerm); err != nil {
 		return "", nil, err
 	}
+	if info, err := os.Lstat(decodeDir); err != nil {
+		return "", nil, err
+	} else if !info.IsDir() {
+		return "", nil, fmt.Errorf("gbbq: expected directory %q", decodeDir)
+	}
 	stage, err := os.MkdirTemp(decodeDir, ".gbbq-")
 	if err != nil {
 		return "", nil, err
 	}
-	defer os.RemoveAll(stage)
-	if err := extractZIP(w.Name(), stage, "gbbq"); err != nil {
+	defer cleanup(stage)
+	files := filepath.Join(stage, "files")
+	if err := extractZIP(w.Name(), files, "gbbq"); err != nil {
 		return "", nil, err
 	}
-	bs, err := os.ReadFile(filepath.Join(stage, "gbbq"))
+	bs, err := os.ReadFile(filepath.Join(files, "gbbq"))
 	if err != nil {
 		return "", nil, err
 	}
@@ -96,7 +109,7 @@ func download(dir string) (string, GBBQs, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	root, err := os.OpenRoot(decodeDir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", nil, err
 	}
@@ -104,15 +117,12 @@ func download(dir string) (string, GBBQs, error) {
 	// 只串行替换文件，避免同目录并发下载时混用不同归档的成员。
 	publishMu.Lock()
 	defer publishMu.Unlock()
-	if err := publishZIPFiles(root, filepath.Base(stage)); err != nil {
+	entries, err := prepareZIPFiles(root, filepath.Base(tmp), filepath.Join("gbbq", filepath.Base(stage)))
+	if err != nil {
 		return "", nil, err
 	}
-	if err := os.Rename(w.Name(), filepath.Join(dir, "gbbq.zip")); err != nil {
-		return "", nil, err
-	}
-	// 最后替换股本文件，前面任一步骤失败时仍保留原数据。
-	if err := root.Rename(filepath.Join(filepath.Base(stage), "gbbq"), "gbbq"); err != nil {
-		return "", nil, err
+	if err, rollbackErr = publishZIPFiles(root, entries); err != nil {
+		return "", nil, errors.Join(err, rollbackErr)
 	}
 	return filepath.Join(decodeDir, "gbbq"), rows, nil
 }

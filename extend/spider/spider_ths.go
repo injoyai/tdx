@@ -183,31 +183,26 @@ func getTHSDayKline(inst protocol.Instrument, adjustment uint8) (protocol.Klines
 		return nil, fmt.Errorf("total=%d prices=%d dates=%d volumns=%d", total, len(prices), len(dates), len(volumes))
 	}
 
-	mYear := make(map[int][]string)
-	index := 0
-	for i, v := range sortYears {
-		if ls := conv.Ints(v); len(ls) == 2 {
-			year := conv.Int(ls[0])
-			length := conv.Int(ls[1])
-			if length < 0 || index > len(dates) || (i != len(sortYears)-1 && length > len(dates)-index) {
-				return nil, fmt.Errorf("同花顺 sortYear 长度无效")
-			}
-			if i == len(sortYears)-1 {
-				mYear[year] = dates[index:]
-				break
-			}
-			mYear[year] = dates[index : index+length]
-			index += length
-		} else {
-			return nil, fmt.Errorf("同花顺 sortYear 格式错误")
-		}
-	}
-
-	ls := protocol.Klines(nil)
+	// 日期、价格和成交量共用原始下标，组装完整日线后再排序。
+	ls := make(protocol.Klines, 0, total)
 	i := 0
 	nowYear := time.Now().In(protocol.Location()).Year()
-	for year := 1990; year <= nowYear; year++ {
-		for _, d := range mYear[year] {
+	for n, v := range sortYears {
+		group := conv.Ints(v)
+		if len(group) != 2 {
+			return nil, fmt.Errorf("同花顺 sortYear 格式错误")
+		}
+		year, length := group[0], group[1]
+		if year < 1990 || year > nowYear {
+			return nil, fmt.Errorf("同花顺 sortYear 年份无效: %d", year)
+		}
+		if length < 0 || (n != len(sortYears)-1 && length > total-i) {
+			return nil, fmt.Errorf("同花顺 sortYear 长度无效")
+		}
+		if n == len(sortYears)-1 {
+			length = total - i
+		}
+		for _, d := range dates[i : i+length] {
 			x, err := time.ParseInLocation("20060102", strconv.Itoa(year)+d, protocol.Location())
 			if err != nil {
 				return nil, err
@@ -240,7 +235,12 @@ func getTHSDayKline(inst protocol.Instrument, adjustment uint8) (protocol.Klines
 	if i != total {
 		return nil, fmt.Errorf("同花顺年份记录数量不符: %d != %d", i, total)
 	}
-
+	ls.Sort()
+	for i := 1; i < len(ls); i++ {
+		if ls[i].Time.Equal(ls[i-1].Time) {
+			return nil, fmt.Errorf("同花顺交易日重复 %s", ls[i].Time.Format(time.DateOnly))
+		}
+	}
 	return ls, nil
 }
 

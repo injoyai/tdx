@@ -64,7 +64,9 @@ type AuctionTrade struct {
 	Amount *float64
 }
 
-// Split 按时间顺序核对首分钟，返回竞价和连续成交。无法核对时保留原生记录。
+var auctionStartTime = fmt.Sprintf("%02d:%02d:00", domesticAuctionStart/60, domesticAuctionStart%60)
+
+// Split 从 09:25 起按时间顺序核对首分钟，返回竞价和连续成交。无法核对时保留原生记录。
 func (a *AuctionRule) Split(v AuctionBar, trades iter.Seq[AuctionTrade]) (AuctionBar, AuctionBar) {
 	zero := 0.0
 	empty := AuctionBar{Amount: &zero}
@@ -75,6 +77,9 @@ func (a *AuctionRule) Split(v AuctionBar, trades iter.Seq[AuctionTrade]) (Auctio
 	var flat bool
 	open, first := a.open+":00", a.first+":00"
 	for trade := range trades {
+		if trade.Time < auctionStartTime {
+			continue
+		}
 		if trade.Time >= first {
 			break
 		}

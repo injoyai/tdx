@@ -5,6 +5,30 @@ import (
 	"testing"
 )
 
+func TestAuctionSplitTradeStart(t *testing.T) {
+	rules := StockRules()
+	rules.MinuteMiddlewares = []MinuteMiddleware{SplitAuction}
+	rule, err := rules.Auction(ExchangeSH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	price, amount := 10.0, 2000.0
+	first := AuctionBar{Open: price, High: price, Low: price, Close: price, Volume: 200, Amount: &amount}
+	early := AuctionTrade{Time: "09:24:59", Price: &price, Volume: 100}
+	valid := AuctionTrade{Time: "09:25:00", Price: &price, Volume: 100}
+	open := AuctionTrade{Time: "09:30:00", Price: &price, Volume: 100}
+
+	auction, rest := rule.Split(first, slices.Values([]AuctionTrade{early, open}))
+	if auction.Volume != 0 || auction.Amount == nil || *auction.Amount != 0 || rest != first {
+		t.Errorf("竞价前分笔改变原生首分钟: %+v %+v", auction, rest)
+	}
+	auction, rest = rule.Split(first, slices.Values([]AuctionTrade{early, valid, open}))
+	if auction.Volume != 100 || auction.Amount == nil || *auction.Amount != 1000 ||
+		rest.Volume != 100 || rest.Amount == nil || *rest.Amount != 1000 {
+		t.Fatalf("竞价前分笔干扰有效拆分: %+v %+v", auction, rest)
+	}
+}
+
 func TestMinuteGrid(t *testing.T) {
 	s := DomesticSession
 	grid := s.MinuteGrid()

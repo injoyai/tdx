@@ -92,6 +92,108 @@ func TestDownloadPreservesFileOnInvalidArchive(t *testing.T) {
 	}
 }
 
+func cachePerm(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func TestDownloadPreservesPermissions(t *testing.T) {
+	dir := t.TempDir()
+	serveArchive(t, writeArchive(t, t.TempDir(),
+		archiveEntry{"gbbq", 0600, emptyGBBQ},
+		archiveEntry{"nested/a.txt", 0600, "old"},
+	))
+	if _, err := Download(dir); err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]os.FileMode{"gbbq.zip": 0600, "gbbq/gbbq": 0600, "gbbq/nested/a.txt": 0640}
+	for name, mode := range modes {
+		path := filepath.Join(dir, name)
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		modes[name] = cachePerm(t, path)
+	}
+	serveArchive(t, writeArchive(t, t.TempDir(),
+		archiveEntry{"gbbq", 0600, emptyGBBQ},
+		archiveEntry{"nested/a.txt", 0600, "new"},
+	))
+	if _, err := DownloadAndDecode(dir); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range modes {
+		if got := cachePerm(t, filepath.Join(dir, name)); got != want {
+			t.Errorf("%s: mode = %04o, want %04o", name, got, want)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "gbbq/nested/a.txt")); err != nil || string(b) != "new" {
+		t.Fatalf("replacement = %q, %v", b, err)
+	}
+}
+
+func TestDownloadRejectsConflictingTargets(t *testing.T) {
+	for _, conflict := range []string{"gbbq/z.txt", "gbbq/gbbq", "gbbq.zip", "gbbq/link"} {
+		t.Run(conflict, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "gbbq"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(dir, conflict)
+			switch conflict {
+			case "gbbq/link":
+				if err := os.Symlink("a.txt", target); err != nil {
+					t.Skip("symlink unavailable:", err)
+				}
+			case "gbbq/z.txt":
+				if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.Mkdir(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var originals []string
+			for _, name := range []string{"gbbq.zip", "gbbq/gbbq", "gbbq/a.txt", "gbbq/user.txt"} {
+				if name != conflict {
+					path := filepath.Join(dir, name)
+					if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					originals = append(originals, path)
+				}
+			}
+			serveArchive(t, writeArchive(t, t.TempDir(),
+				archiveEntry{"gbbq", 0600, emptyGBBQ},
+				archiveEntry{"a.txt", 0600, "new"},
+				archiveEntry{"b/c/new", 0600, "new"},
+				archiveEntry{"link", 0600, "new"},
+				archiveEntry{"z.txt/foo", 0600, "new"},
+			))
+			if name, err := Download(dir); err == nil || name != "" {
+				t.Errorf("Download returned %q, %v", name, err)
+			}
+			for _, path := range originals {
+				if b, err := os.ReadFile(path); err != nil || string(b) != "old" {
+					t.Errorf("changed %s: %.16q, %v", path, b, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "gbbq/b")); !os.IsNotExist(err) {
+				t.Errorf("left a new subdirectory: %v", err)
+			}
+			if conflict == "gbbq/link" {
+				if got, err := os.Readlink(target); err != nil || got != "a.txt" {
+					t.Errorf("changed symlink: %q, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestDownloadTimeout(t *testing.T) {
 	previous := downloadClient
 	if previous.Timeout <= 0 {

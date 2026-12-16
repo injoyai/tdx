@@ -172,7 +172,9 @@ CSV 保留原表头、UTF-8 BOM 和列顺序，分钟合成保留沪深 241 根�
 | 原生连接事件 | 使用 `client.WithConnect(func(c *client.Client) { … })`，回调不再返回错误。重连间隔用 `c.OnReconnect(fn)` 设置 |
 | 原生连接标识及消息 | 使用 `c.Key()` 和 `msg.Bytes()`。tdx 连接仍提供 `GetKey()` |
 
-首次握手失败会由拨号函数或触发建连的查询返回。已启用重连时，重连握手失败只关闭当次传输，后续继续重试。原生 `WithConnect` 和 `WithDealMessage` 回调会追加执行，请及时返回，保留 SDK 的协议分包和握手逻辑。握手失败时也可能触发 `WithConnect`，请以拨号或查询结果判断是否成功。
+首次握手失败会由拨号函数或触发建连的查询返回。已启用重连时，重连握手失败只关闭当次传输，后续继续重试。握手失败时也可能触发 `WithConnect`，请以拨号或查询结果判断是否成功。
+
+原生 `WithConnect` 和 `WithDealMessage` 回调会追加执行。SDK 在同步连接回调全部返回后才放行业务写入和心跳。请及时返回，避免在回调内同步等待同一连接的请求。报表和板块文件的 `BlockInfoResp.Data` 与消息回调收到的原始帧各自持有独立数据。
 
 ios v2.0.16 会忽略 `client.WithWriteWith` 转换函数返回的错误。若要在写入前拒绝发送，请通过 `c.OnWrite(func(write func() error) error { … })` 返回错误，只在允许发送时调用 `write()`。
 

@@ -48,6 +48,7 @@ func TestTHSResponseValidation(t *testing.T) {
 		ok         bool
 	}{
 		{"valid", valid, 200, true},
+		{"extra total and final year count", strings.NewReplacer(`"total":1`, `"total":2`, "[2026,1]", "[2026,2]").Replace(valid), 200, true},
 		{"non-leap year", strings.NewReplacer("2026", "2025", "0105", "0229").Replace(valid), 200, false},
 		{"bad price", strings.Replace(valid, "1000,1", "bad,1", 1), 200, false},
 		{"nonfinite price", strings.Replace(valid, "1,2,3", "1,2,NaN", 1), 200, false},
@@ -80,6 +81,27 @@ func TestTHSResponseValidation(t *testing.T) {
 				t.Fatal("valid payload changed", got)
 			}
 		})
+	}
+}
+
+func TestTHSDayOrder(t *testing.T) {
+	previous := dataHTTPClient
+	t.Cleanup(func() { dataHTTPClient = previous })
+	body := `callback({"total":2,"sortYear":[[2025,1],[2024,1]],"priceFactor":1,"price":"25,0,0,0,24,0,0,0","dates":"0102,0103","volumn":"2500,2400"});`
+	dataHTTPClient = &http.Client{Transport: dataRoundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	got, err := GetTHSDayKline("sz.000001", THSQFQ)
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+	if got[0].Time.Format(time.DateOnly) != "2024-01-03" || got[0].Close != 24 || got[0].Volume != 24 ||
+		got[1].Time.Format(time.DateOnly) != "2025-01-02" || got[1].Close != 25 || got[1].Volume != 25 {
+		t.Error("prices and volumes must follow their dates", got[0], got[1])
+	}
+	body = strings.NewReplacer("[2025,1],[2024,1]", "[2025,2]", "0102,0103", "0102,0102").Replace(body)
+	if got, err := GetTHSDayKline("sz.000001", THSQFQ); err == nil || got != nil {
+		t.Error("accepted duplicate trading day", got, err)
 	}
 }
 
@@ -150,21 +172,30 @@ func TestSinaFactorJoin(t *testing.T) {
 	previous := dataHTTPClient
 	t.Cleanup(func() { dataHTTPClient = previous })
 	const q = `{"data":[{"d":"2026-01-05","f":"1.25"}]}`
-	for _, h := range []string{q, strings.Replace(q, "01-05", "01-06", 1), `{"data":[]}`} {
+	const empty = `{"total":0,"data":[]}`
+	const missing = `{"total":1,"data":[]}`
+	for _, tc := range []struct{ q, h string }{
+		{q, q}, {q, strings.Replace(q, "01-05", "01-06", 1)}, {q, `{"data":[]}`},
+		{missing, missing}, {empty, missing}, {empty, empty},
+	} {
 		dataHTTPClient = &http.Client{Transport: dataRoundTrip(func(r *http.Request) (*http.Response, error) {
-			body := q
+			body := tc.q
 			if strings.HasSuffix(r.URL.Path, "hfq.js") {
-				body = h
+				body = tc.h
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
 		got, err := GetSinaFactorFull("sz.000001")
-		if h == q {
+		if tc.q == q && tc.h == q {
 			if err != nil || len(got) != 1 || got[0].QFactor != 1.25 || got[0].HFactor != 1.25 {
 				t.Fatal("matched dates changed", got, err)
 			}
+		} else if tc.q == empty && tc.h == empty {
+			if err != nil || len(got) != 0 {
+				t.Error("valid empty factors rejected", got, err)
+			}
 		} else if err == nil || got != nil {
-			t.Error("unmatched dates accepted", got, err)
+			t.Error("accepted missing or mismatched factors", tc, got, err)
 		}
 	}
 }
@@ -177,6 +208,8 @@ func TestSinaFactorValidation(t *testing.T) {
 		ok         bool
 	}{
 		{"valid", `{"data":[{"d":"2026-01-05","f":"1.23456789"}]}`, true},
+		{"matching total", `{"total":1,"data":[{"d":"2026-01-05","f":"1.23456789"}]}`, true},
+		{"zero total with data", `{"total":0,"data":[{"d":"2026-01-05","f":"1.23456789"}]}`, false},
 		{"wrapped", `var sz000001qfq={"data":[{"d":"2026-01-05","f":"1.23456789"}]}/* comment */`, true},
 		{"null", `{"data":[null]}`, false},
 		{"broken", `{"data":[{"d":"2026-01-05","f":"broken"}]}`, false},
