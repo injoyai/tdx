@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/ios"
+	"github.com/injoyai/ios/v2"
 	"github.com/injoyai/tdx/v2"
 	"github.com/injoyai/tdx/v2/protocol"
 )

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -24,18 +24,18 @@ var liveLimit struct {
 }
 
 // 所有真实测试共用写入限流，包含内部分页、握手和心跳。
-func liveWrite(bs []byte) ([]byte, error) {
+func liveWrite(write func() error) error {
 	liveLimit.Lock()
 	defer liveLimit.Unlock()
 	if liveLimit.count >= 1000 {
-		return nil, errors.New("live test request budget exhausted")
+		return errors.New("live test request budget exhausted")
 	}
 	if delay := time.Until(liveLimit.next); delay > 0 {
 		time.Sleep(delay)
 	}
 	liveLimit.next = time.Now().Add(time.Second)
 	liveLimit.count++
-	return bs, nil
+	return write()
 }
 
 func liveTestClient(t *testing.T, ex, redial bool) *testClient {
@@ -80,10 +80,11 @@ func liveTestClient(t *testing.T, ex, redial bool) *testClient {
 		}
 		return nil, "", last
 	}
-	op := []client.Option{WithRedial(redial), WithDebug(false), client.WithWriteWith(liveWrite), func(c *client.Client) {
-		c.OnReconnect = func(int) (time.Duration, error) {
+	op := []client.Option{WithRedial(redial), WithDebug(false), func(c *client.Client) {
+		c.OnWrite(liveWrite)
+		c.OnReconnect(func(int) (time.Duration, error) {
 			return 0, errors.New("live test stops after failed dial")
-		}
+		})
 	}}
 	var c *testClient
 	var err error

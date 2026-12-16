@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 

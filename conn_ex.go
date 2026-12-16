@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 

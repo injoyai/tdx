@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 )
 
 func localDialListener(t *testing.T) net.Listener {

@@ -8,18 +8,19 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/injoyai/ios/client"
-	"github.com/injoyai/ios/module/common"
+	"github.com/injoyai/ios/v2/client"
+	"github.com/injoyai/ios/v2/module/common"
 )
 
+// 通讯日志级别保留 tdx 的数值和读写区分，独立于 ios 的日志级别。
 const (
-	LevelNone  = common.LevelNone
-	LevelDebug = common.LevelDebug
-	LevelWrite = common.LevelWrite
-	LevelRead  = common.LevelRead
-	LevelInfo  = common.LevelInfo
-	LevelError = common.LevelError
-	LevelAll   = common.LevelAll
+	LevelNone  = 0
+	LevelDebug = 2
+	LevelWrite = 3
+	LevelRead  = 4
+	LevelInfo  = 5
+	LevelError = 7
+	LevelAll   = 999
 )
 
 // WithLogger 为连接设置日志；nil 使用 slog.Default，不修改应用的全局配置。
@@ -37,12 +38,30 @@ func WithLogger(logger *slog.Logger) client.Option {
 
 // WithDebug 控制通讯日志开关；响应解析错误仍通过连接的 slog.Logger 报告。
 func WithDebug(b ...bool) client.Option {
-	return func(c *client.Client) { c.Logger.Debug(b...) }
+	return client.WithDebug(b...)
 }
 
 // WithLevel 设置通讯日志过滤；读写帧还须由 slog Handler 启用 Debug 级别。
 func WithLevel(level int) client.Option {
-	return func(c *client.Client) { c.Logger.SetLevel(level) }
+	return func(c *client.Client) {
+		if l, ok := c.Logger.(*connectionLogger); ok {
+			l.setLevel(level)
+			return
+		}
+		// 外部 ios 日志只有一个读写级别。
+		switch {
+		case level == LevelAll:
+			c.Logger.SetLevel(common.LevelAll)
+		case level == LevelNone || level > LevelError:
+			c.Logger.SetLevel(common.LevelNone)
+		case level <= LevelRead:
+			c.Logger.SetLevel(common.LevelDebug)
+		case level <= LevelInfo:
+			c.Logger.SetLevel(common.LevelInfo)
+		default:
+			c.Logger.SetLevel(common.LevelError)
+		}
+	}
 }
 
 // connectionLogger 适配 ios 的日志接口，保留通讯过滤与编码设置。
@@ -121,13 +140,27 @@ func (l *connectionLogger) SetEncode(encode func([]byte) string) {
 func (l *connectionLogger) WithUTF8() { l.SetEncode(func(p []byte) string { return string(p) }) }
 func (l *connectionLogger) WithHEX()  { l.SetEncode(hex.EncodeToString) }
 
-func (l *connectionLogger) Debug(b ...bool) {
+func (l *connectionLogger) Enable(b ...bool) {
 	l.mu.Lock()
 	l.debug = len(b) == 0 || b[0]
 	l.mu.Unlock()
 }
 
+// SetLevel 接收 ios 原生选项 client.WithLevel 传入的级别。
 func (l *connectionLogger) SetLevel(level int) {
+	switch {
+	case level <= common.LevelDebug:
+		l.setLevel(LevelDebug)
+	case level == common.LevelInfo:
+		l.setLevel(LevelInfo)
+	case level == common.LevelError:
+		l.setLevel(LevelError)
+	default:
+		l.setLevel(LevelNone)
+	}
+}
+
+func (l *connectionLogger) setLevel(level int) {
 	l.mu.Lock()
 	l.level = level
 	l.mu.Unlock()

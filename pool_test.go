@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2/client"
 )
 
 func TestPoolContextCancellation(t *testing.T) {

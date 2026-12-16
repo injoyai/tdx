@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/injoyai/ios"
+	"github.com/injoyai/ios/v2"
 )
 
 // NewTCPDial 连接指定的完整 TCP 地址，不补端口。

@@ -11,31 +11,26 @@ import (
 
 	"github.com/injoyai/base/maps/wait"
 	"github.com/injoyai/conv"
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
 // WithRedial 断线重连
 func WithRedial(b ...bool) client.Option {
-	return func(c *client.Client) {
-		c.SetRedial(b...)
-	}
+	return client.WithRedial(b...)
 }
 
 // DefaultDialTimeout bounds initial connection attempts, including retries and setup.
 const DefaultDialTimeout = 30 * time.Second
 
-func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, timeout time.Duration, setup, heartbeat func() *protocol.Frame, decode func(*protocol.Response, any) (any, error), op ...client.Option) (cli *conn, err error) {
-	ctx := lifecycle
-	ctx, cancel := context.WithCancel(ctx)
+func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, timeout time.Duration, setup, heartbeat func() *protocol.Frame, decode func(*protocol.Response, any) (any, error), op ...client.Option) (*conn, error) {
+	ctx, cancel := context.WithCancel(lifecycle)
 	connectCtx, stopConnect := context.WithTimeout(initial, DefaultDialTimeout)
 	stopLifecycle := context.AfterFunc(ctx, stopConnect)
 	defer stopConnect()
 	defer stopLifecycle()
-	var connecting atomic.Bool
-	connecting.Store(true)
-	cli = &conn{
+	cli := &conn{
 		wait:        wait.New(timeout),
 		waitTimeout: timeout,
 		decode:      decode,
@@ -44,46 +39,44 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		closing:     ctx.Done(),
 	}
 
-	cli.native, err = client.DialContext(connectCtx, cli.cancelableDial(dial), func(c *client.Client) {
-		c.Logger = newConnectionLogger(nil)
-		c.SetOption(op...)                        //自定义选项
-		c.Event.OnReadFrom = protocol.ReadFrom    //分包
-		c.Event.OnDealMessage = cli.handleMessage //解析数据并处理
-		disconnect := c.Event.OnDisconnect
-		c.Event.OnDisconnect = func(c *client.Client, err error) {
-			cli.waitMu.Lock()
-			cli.writer.err = err
-			cli.waitMu.Unlock()
-			if disconnect != nil {
-				disconnect(c, err)
-			}
-		}
-		c.Event.OnConnected = func(c *client.Client) error {
-			defer func() { <-cli.writeGate }()
-			w := cli.wrapWriter(c)
-			cli.waitMu.Lock()
-			timeout := cli.waitTimeout
-			cli.waitMu.Unlock()
-			parent := ctx
-			first := connecting.Load()
-			if first {
-				parent = connectCtx
-			}
-			handshake, stop := context.WithTimeout(parent, timeout)
-			defer stop()
-			// 初始化仍持有门控，握手直接写当次连接，完成后才允许业务帧。
-			if _, err := w.writeLocked(handshake, setup().Bytes()); err != nil {
-				_ = c.CloseWithErr(err)
-				if first || ctx.Err() != nil {
-					return err
-				}
-				// 重连回调返回错误会终止 ios.Run。只结束当次连接，由原循环退避重连。
-				return nil
-			}
-			cli.goHeartbeat(w, heartbeat().Bytes())
-			return nil
-		}
+	c := client.New(cli.cancelableDial(dial))
+	cli.native = c
+	c.Logger = newConnectionLogger(nil)
+	c.OnDealMessage(cli.handleMessage)
+	c.OnDisconnect(func(_ *client.Client, err error) {
+		cli.waitMu.Lock()
+		cli.writer.err = err
+		cli.waitMu.Unlock()
 	})
+
+	// ios v2 同步执行连接回调，但不返回回调错误。首次握手沿用建连期限，
+	// 启动 Run 前切换到连接生命周期，此后的失败只关闭当次传输。
+	handshakeCtx := connectCtx
+	c.OnConnected(func(c *client.Client) {
+		defer func() { <-cli.writeGate }()
+		w := cli.wrapWriter(c)
+		cli.waitMu.Lock()
+		timeout := cli.waitTimeout
+		cli.waitMu.Unlock()
+		handshake, stop := context.WithTimeout(handshakeCtx, timeout)
+		defer stop()
+		if _, err := w.writeLocked(handshake, setup().Bytes()); err != nil {
+			_ = c.CloseWithErr(err)
+			return
+		}
+		cli.goHeartbeat(w, heartbeat().Bytes())
+	})
+	c.SetOption(op...)
+	err := c.Dial(connectCtx)
+	if err == nil {
+		// 传输关闭失败会跳过断开回调。Run 尚未启动，收到关闭信号后
+		// 可直接读取当次握手的原始错误，不会与重连重置 Closer 竞争。
+		select {
+		case <-c.Closer.Done():
+			err = c.Closer.Err()
+		default:
+		}
+	}
 	if err != nil {
 		// 两个父上下文可能同时结束；生命周期回调不能把请求的截止错误降为普通取消。
 		if initial.Err() != nil {
@@ -97,8 +90,8 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		return nil, err
 	}
 
-	connecting.Store(false)
-	go cli.native.Run(ctx)
+	handshakeCtx = ctx
+	go c.Run(ctx)
 
 	return cli, nil
 }
@@ -174,7 +167,7 @@ func (cn *conn) handleMessage(c *client.Client, msg ios.Acker) {
 		}
 	}()
 
-	payload := msg.Payload()
+	payload := msg.Bytes()
 	f, err := protocol.Decode(payload)
 	if err != nil {
 		cn.logger().Error("解析响应帧失败", "err", err)

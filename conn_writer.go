@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -86,7 +86,7 @@ func (cn *conn) wrapWriter(native *client.Client) *frameWriter {
 	// 底层 Close 会立即归还读缓存；独立缓存避免尚未退出的读取与缓存复用竞争。
 	if r, ok := native.Origin().(io.Reader); ok {
 		reader := bufio.NewReader(r)
-		native.Event.OnReadFrom = func(io.Reader) ([]byte, error) { return protocol.ReadFrom(reader) }
+		native.OnReadFrom(func(*bufio.Reader) ([]byte, error) { return protocol.ReadFrom(reader) })
 	}
 	cn.waitMu.Lock()
 	if cn.writeGate == nil {
@@ -94,11 +94,11 @@ func (cn *conn) wrapWriter(native *client.Client) *frameWriter {
 	}
 	w := &frameWriter{
 		writer: native.MoreWriter, conn: native.Origin(), gate: cn.writeGate,
-		server: native.GetKey(), done: native.Closer.Done(),
+		server: native.Key(), done: native.Closer.Done(),
 	}
 	cn.writer = w
 	if cn.output == nil {
-		outer := ios.NewMoreWrite(ios.WriteFunc(func(bs []byte) (int, error) {
+		cn.output = ios.NewMoreWrite(ios.WriteFunc(func(bs []byte) (int, error) {
 			cn.waitMu.Lock()
 			timeout := cn.waitTimeout
 			w := cn.writer
@@ -107,8 +107,6 @@ func (cn *conn) wrapWriter(native *client.Client) *frameWriter {
 			defer cancel()
 			return w.write(ctx, bs)
 		}))
-		outer.OnWrite = func(write func() error) error { return write() }
-		cn.output = outer
 	}
 	cn.waitMu.Unlock()
 	return w

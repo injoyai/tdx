@@ -15,8 +15,8 @@ import (
 
 	"github.com/injoyai/base/maps/wait"
 	"github.com/injoyai/conv"
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -309,6 +309,29 @@ func TestConcurrentWritesDuringReconnect(t *testing.T) {
 	}
 }
 
+func TestInitialHandshakeFailure(t *testing.T) {
+	for _, ex := range []bool{false, true} {
+		t.Run(map[bool]string{false: "standard", true: "extended"}[ex], func(t *testing.T) {
+			var attempts atomic.Int32
+			dial := func(context.Context) (ios.ReadWriteCloser, string, error) {
+				attempts.Add(1)
+				a, b := net.Pipe()
+				b.Close()
+				// 自定义传输重复关闭会报错，不能掩盖握手写入的原始错误。
+				return struct{ io.ReadWriteCloser }{&strictCloseConn{Conn: a}}, "offline", nil
+			}
+			c, err := testDialWith(dial, ex, WithRedial(), WithDebug(false))
+			if c != nil {
+				c.Close()
+				t.Fatal("failed setup returned a client")
+			}
+			if !errors.Is(err, io.ErrClosedPipe) || attempts.Load() != 1 {
+				t.Fatalf("handshake error=%v, attempts=%d", err, attempts.Load())
+			}
+		})
+	}
+}
+
 func TestReconnectAfterHandshakeFailure(t *testing.T) {
 	for _, mode := range []string{"enabled", "disabled", "close"} {
 		t.Run(mode, func(t *testing.T) {
@@ -519,7 +542,11 @@ func TestDialProtocolDefaults(t *testing.T) {
 			if extended {
 				want, timeout = protocol.MEx.FrameSetup().Bytes(), 10*time.Second
 			}
-			c, err := testDialWith(dial, extended, WithRedial(false), WithLevel(LevelNone), WithDebug(false))
+			var writesAtConnect []int64
+			observe := client.WithConnect(func(c *client.Client) {
+				writesAtConnect = append(writesAtConnect, c.Info.WriteCount)
+			})
+			c, err := testDialWith(dial, extended, WithRedial(false), WithLevel(LevelNone), WithDebug(false), observe)
 			if err != nil {
 				a.Close()
 				b.Close()
@@ -527,6 +554,9 @@ func TestDialProtocolDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { c.Close(); <-done }()
+			if len(writesAtConnect) != 1 || writesAtConnect[0] != 1 {
+				t.Fatalf("expected one callback after setup, writes=%v", writesAtConnect)
+			}
 			if got := <-frames; !bytes.Equal(got, want) {
 				t.Fatalf("handshake changed: got %x, want %x", got, want)
 			}
@@ -596,15 +626,13 @@ func TestSendFrameLifecycle(t *testing.T) {
 func TestSendFrameConcurrentImmediateResponses(t *testing.T) {
 	c := &conn{native: client.New(nil), wait: wait.New(time.Second), pending: make(map[string]pendingRequest)}
 	c.SetTimeout(time.Second)
-	writer := ios.NewMoreWrite(frameTestWriter(func(data []byte) (int, error) {
+	c.native.MoreWriter = ios.NewMoreWrite(frameTestWriter(func(data []byte) (int, error) {
 		id := binary.LittleEndian.Uint32(data[1:5])
 		c.waitMu.Lock()
 		c.wait.Done(conv.String(id), id)
 		c.waitMu.Unlock()
 		return len(data), nil
 	}))
-	writer.OnWrite = func(write func() error) error { return write() }
-	c.native.MoreWriter = writer
 	c.wrapWriter(c.native)
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {

@@ -11,7 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2/client"
+	"github.com/injoyai/ios/v2/module/common"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -30,23 +31,32 @@ func readLogRecords(t *testing.T, data []byte) []map[string]any {
 }
 
 func TestConnectionLoggerLevels(t *testing.T) {
+	got := [...]int{LevelNone, LevelDebug, LevelWrite, LevelRead, LevelInfo, LevelError, LevelAll}
+	if got != [...]int{0, 2, 3, 4, 5, 7, 999} {
+		t.Fatalf("tdx log levels changed: %v", got)
+	}
 	for _, tc := range []struct {
 		name  string
-		level int
+		level client.Option
 		want  []string
 	}{
-		{"none", LevelNone, nil},
-		{"all", LevelAll, []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
-		{"debug", LevelDebug, []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
-		{"write", LevelWrite, []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
-		{"read", LevelRead, []string{"DEBUG", "INFO", "ERROR"}},
-		{"info", LevelInfo, []string{"INFO", "ERROR"}},
-		{"error", LevelError, []string{"ERROR"}},
+		{"none", WithLevel(LevelNone), nil},
+		{"all", WithLevel(LevelAll), []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
+		{"debug", WithLevel(LevelDebug), []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
+		{"write", WithLevel(LevelWrite), []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
+		{"read", WithLevel(LevelRead), []string{"DEBUG", "INFO", "ERROR"}},
+		{"info", WithLevel(LevelInfo), []string{"INFO", "ERROR"}},
+		{"error", WithLevel(LevelError), []string{"ERROR"}},
+		{"ios none", client.WithLevel(common.LevelNone), nil},
+		{"ios all", client.WithLevel(common.LevelAll), []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
+		{"ios debug", client.WithLevel(common.LevelDebug), []string{"DEBUG", "DEBUG", "INFO", "ERROR"}},
+		{"ios info", client.WithLevel(common.LevelInfo), []string{"INFO", "ERROR"}},
+		{"ios error", client.WithLevel(common.LevelError), []string{"ERROR"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			logger := newConnectionLogger(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-			logger.SetLevel(tc.level)
+			tc.level(&client.Client{Logger: logger})
 			logger.Writeln("peer", []byte{0, 16, 255})
 			logger.Readln("peer", []byte{0, 16, 255})
 			logger.Infof("connected %d\n", 1)
@@ -106,7 +116,7 @@ func TestWithLoggerPreservesCommunicationOptions(t *testing.T) {
 func TestConnectionLoggerSkipsDisabledEncoding(t *testing.T) {
 	var encoded atomic.Int32
 	logger := newConnectionLogger(slog.New(slog.NewJSONHandler(io.Discard, nil)))
-	logger.SetLevel(LevelAll)
+	WithLevel(LevelAll)(&client.Client{Logger: logger})
 	logger.SetEncode(func(p []byte) string { encoded.Add(1); return string(p) })
 	logger.Readln("peer", []byte("hidden at slog Info level"))
 	if encoded.Load() != 0 {
@@ -130,11 +140,11 @@ func TestConnectionLoggerConcurrentOptions(t *testing.T) {
 	})
 	wg.Go(func() {
 		for i := 0; i < 200; i++ {
-			logger.Debug(i%2 == 0)
-			logger.SetLevel(LevelNone)
+			WithDebug(i%2 == 0)(c)
+			WithLevel(LevelNone)(c)
 			logger.WithHEX()
 			WithLogger(b)(c)
-			logger.SetLevel(LevelAll)
+			WithLevel(LevelAll)(c)
 			logger.WithUTF8()
 			WithLogger(a)(c)
 		}

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/ios"
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2"
+	"github.com/injoyai/ios/v2/client"
 )
 
 // transport is available only to tests that inspect the shared connection core.
@@ -85,7 +85,7 @@ func pipeTestClient(t *testing.T, ex bool, serve func(net.Conn), options ...clie
 		b.Close()
 		t.Fatal(err)
 	}
-	c.native.Logger.Debug(false)
+	c.native.Logger.Enable(false)
 	c.SetTimeout(time.Second)
 	t.Cleanup(func() {
 		c.Close()

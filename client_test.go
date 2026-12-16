@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/injoyai/ios/client"
+	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -1203,10 +1203,10 @@ func TestMarketClientCloseCancelsInitialRetry(t *testing.T) {
 			started := make(chan struct{})
 			var once sync.Once
 			c := newMarketClient(func(native *client.Client) {
-				native.Event.OnReconnect = func(int) (time.Duration, error) {
+				native.OnReconnect(func(int) (time.Duration, error) {
 					once.Do(func() { close(started) })
 					return time.Hour, nil
-				}
+				})
 			}, WithDebug(false), WithLevel(LevelNone))
 			queryDone := make(chan error, 1)
 			go func() { _, err := c.connection(exchange); queryDone <- err }()

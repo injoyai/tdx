@@ -81,11 +81,11 @@ c := tdx.NewClient(
 defer c.Close()
 ```
 
-WithLogger(nil) 使用 slog.Default，不影响其他连接或全局日志。通讯读写记录使用 Debug 级别，包含 prefix 和 data 字段，默认 HEX 编码；必须同时通过 WithLevel 和 slog Handler 的过滤才能输出。日志编码仍可通过构造选项配置，例如传入 func(c *client.Client) { c.Logger.WithUTF8() }；具体连接不再暴露 Logger 字段。
+WithLogger(nil) 使用 slog.Default，不影响其他连接或全局日志。通讯读写记录使用 Debug 级别，包含 prefix 和 data 字段，默认 HEX 编码。必须同时通过 WithLevel 和 slog Handler 的过滤才能输出。需要 UTF-8 编码时，可向 `tdx.NewClient` 传入 `client.WithUTF8()`，其中 `client` 来自 `github.com/injoyai/ios/v2/client`。
 
 WithLevel(LevelNone) 关闭通讯日志，LevelAll 允许全部通讯记录，Info／Error 过滤保留。WithDebug(false) 关闭通讯及连接事件日志；响应解析错误仍以 Error 写入该连接的 Logger，并保留错误传播和异常堆栈。自定义 slog Handler 的级别继续决定这些 Error 是否输出。
 
-项目已移除直接 logs 调用；ios 仍依赖旧日志模块，go.mod 中保留其 indirect 依赖，不修改上游代码。迁移的输出变化见 [v2 迁移指南](v2-migration.md#日志改为标准库)。
+使用 `tdx.WithLevel(tdx.LevelRead)` 可记录收包并过滤发包。ios v2 原生日志将读写合并为 Debug，级别数值与 tdx 不同。自定义选项见 [ios v2 迁移说明](v2-migration.md#连接依赖升级到-ios-v2)。
 
 ## 协议实现
 

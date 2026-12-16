@@ -161,6 +161,21 @@ CSV 保留原表头、UTF-8 BOM 和列顺序，分钟合成保留沪深 241 根�
 
 只获取元数据时配置 Pool 即可。需要持久化的调用方在 Fetch 成功后显式调用 SQLite 的 ReplaceCodes、ReplaceGbbq、SaveWorkdays，或使用自己的保存方式。标准证券自动发现改为 ListCodes(ctx)，指定 Codes 时可省略。SQLite 元数据文件、事务和范围替换规则不变；不删除或迁移已有数据。
 
+## 连接依赖升级到 ios v2
+
+使用 `tdx.NewClient`、`tdx.Dial*` 和 `tdx.With*` 的常规调用方式不变。显式引用 ios 的调用方需要改用 `github.com/injoyai/ios/v2 v2.0.16`，v1 和 v2 的函数类型不能混用。
+
+| 自定义代码 | 迁移方式 |
+| --- | --- |
+| `ios.DialFunc`、`ios.ReadWriteCloser` | 从 `github.com/injoyai/ios/v2` 导入，适用于 `tdx.DialWith` 和 `tdx.DialExWith` |
+| `client.Option`、`*client.Client` | 从 `github.com/injoyai/ios/v2/client` 导入 |
+| 原生连接事件 | 使用 `client.WithConnect(func(c *client.Client) { … })`，回调不再返回错误。重连间隔用 `c.OnReconnect(fn)` 设置 |
+| 原生连接标识及消息 | 使用 `c.Key()` 和 `msg.Bytes()`。tdx 连接仍提供 `GetKey()` |
+
+首次握手失败会由拨号函数或触发建连的查询返回。已启用重连时，重连握手失败只关闭当次传输，后续继续重试。原生 `WithConnect` 和 `WithDealMessage` 回调会追加执行，请及时返回，保留 SDK 的协议分包和握手逻辑。握手失败时也可能触发 `WithConnect`，请以拨号或查询结果判断是否成功。
+
+ios v2.0.16 会忽略 `client.WithWriteWith` 转换函数返回的错误。若要在写入前拒绝发送，请通过 `c.OnWrite(func(write func() error) error { … })` 返回错误，只在允许发送时调用 `write()`。
+
 ## 日志改为标准库
 
 tdx、扩展包和定时任务使用 log/slog，默认日志跟随应用的 slog.Default。新增 WithLogger(*slog.Logger) 设置独立连接日志；nil 回到默认日志，SDK 不修改全局配置。不新增日志接口或独立日志包。
@@ -169,7 +184,7 @@ tdx、扩展包和定时任务使用 log/slog，默认日志跟随应用的 slog
 
 示例查询结果使用 fmt 输出到 stdout，诊断通过 slog 输出，默认到 stderr；结果不再带旧日志前缀或依赖 Debug 开关。示例自身的参数校验和执行错误以 exit 1 结束，替代原 panic／exit 2，资源在返回错误时先关闭，不再打印预期错误的 panic 堆栈。标准 flag 的语法错误仍返回 exit 2，-h 仍返回 0。协议数据、重试等待和错误传播不变。
 
-go.mod 将 github.com/injoyai/logs 标为 indirect：上游 ios 仍依赖它，本次不修改上游。连接配置见 [日志说明](unified-client.md#日志)。
+连接日志保留 tdx 的级别值和读写过滤。请将 `tdx.WithLevel` 与 `tdx.Level*` 配套使用。原生 `client.WithLevel` 使用 `github.com/injoyai/ios/v2/module/common` 的级别值，读写共用 Debug。连接配置见 [日志说明](unified-client.md#日志)。
 
 ## 移除通用工具与拨号函数类型
 
