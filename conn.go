@@ -22,11 +22,6 @@ func WithRedial(b ...bool) client.Option {
 	}
 }
 
-// dialWith 两类行情共用连接生命周期，仅握手、心跳与默认超时不同。
-func dialWith(ctx context.Context, dial ios.DialFunc, timeout time.Duration, setup, heartbeat func() *protocol.Frame, decode func(*protocol.Response, any) (any, error), op ...client.Option) (cli *conn, err error) {
-	return dialWithContexts(ctx, ctx, dial, timeout, setup, heartbeat, decode, op...)
-}
-
 // DefaultDialTimeout bounds initial connection attempts, including retries and setup.
 const DefaultDialTimeout = 30 * time.Second
 

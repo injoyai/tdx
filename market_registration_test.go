@@ -7,19 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/injoyai/ios"
 	"github.com/injoyai/tdx/v2"
-	"github.com/injoyai/tdx/v2/extend/model"
-	"github.com/injoyai/tdx/v2/extend/pull"
-	"github.com/injoyai/tdx/v2/extend/storage/sqlite"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -83,7 +77,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			t.Fatal("registration with a conflicting second route succeeded")
 		}
 		for _, id := range []protocol.MarketID{rejected, first.info.Route.ID} {
-			if _, ok := pull.Get(id.String()); ok || slices.Contains(protocol.Markets(), id) {
+			if slices.Contains(protocol.Markets(), id) {
 				t.Fatal("failed registration published a route", id)
 			}
 		}
@@ -116,68 +110,20 @@ func TestApplicationMarketRegistration(t *testing.T) {
 		if err != nil || i.Exchange != tc.ex || i.Code != tc.code {
 			t.Fatal(tc.input, i, err)
 		}
-		code, err := pull.ParseCode(tc.input)
-		if err != nil || code.Market != tc.id || code.Code != tc.code {
-			t.Fatal(tc.input, code, err)
+		if id, err := i.Market(); err != nil || id != tc.id {
+			t.Fatal(tc.input, id, err)
 		}
 	}
 	for _, input := range []string{"Aa12", "Bb34.TESTEX", "Bb34.251", "testexAa12", "testexBb34", "testex/fundBb34"} {
 		if _, err := protocol.ParseInstrument(input); err == nil {
 			t.Errorf("protocol accepted %q without a market separator", input)
 		}
-		if _, err := pull.ParseCode(input); err == nil {
-			t.Errorf("pull accepted %q without a market separator", input)
-		}
 	}
 	for _, input := range []string{"testex/cash.Bb34", "testex/stock.Bb34"} {
-		if _, err := pull.ParseCode(input); err == nil {
+		if _, err := protocol.ParseInstrument(input); err == nil {
 			t.Fatal("explicit route accepted an instrument from another route", input)
 		}
 	}
-
-	units := make(map[string]int)
-	for _, u := range pull.Units() {
-		units[u.Name()]++
-	}
-	for _, id := range []protocol.MarketID{testCash, testFund, protocol.MarketHK, protocol.MarketHKFund, protocol.MarketHKIndex, protocol.MarketCSI} {
-		u, ok := pull.Get(strings.ToUpper(id.String()))
-		if !ok || u.Name() != id.String() || units[id.String()] != 1 {
-			t.Fatalf("inconsistent route view for %s", id)
-		}
-	}
-
-	t.Run("reject old definition binding", func(t *testing.T) {
-		// v2.0.2-beta.4 对上面 testex 定义生成的绑定，包含已废弃的裸代码配置。
-		const oldToken int64 = -6394377140607064126
-		key := "pull:definition:" + testCash.String()
-		store, err := sqlite.NewPull(t.TempDir(), 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer store.Close()
-		if err := store.SaveUpdate(key, oldToken); err != nil {
-			t.Fatal(err)
-		}
-		code := model.Code{Market: testCash, Code: "Aa12"}
-		const date = "2026-01-05"
-		if err := store.SaveDay(code, date, []*model.KlineDay{{Time: date, Close: 42}}); err != nil {
-			t.Fatal(err)
-		}
-		s, err := pull.New(&pull.Config{Store: store, Codes: []string{code.Key()}, Day: true, StartAt: "20260101"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer s.Close()
-		if err := s.Update(true); err == nil || !strings.Contains(err.Error(), "定义指纹") {
-			t.Fatalf("expected definition mismatch before fetching, got %v", err)
-		}
-		if token, ok, err := store.LoadUpdate(key); err != nil || !ok || token != oldToken {
-			t.Fatal("old binding changed", token, ok, err)
-		}
-		if rows, err := store.QueryDay(code, "", ""); err != nil || len(rows) != 1 || rows[0].Time != date || rows[0].Close != 42 {
-			t.Fatal("old data changed", rows, err)
-		}
-	})
 
 	source := newMarketFixture(t)
 	for _, tc := range []struct {
@@ -198,7 +144,7 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			{protocol.TypeKlineDay, "2026-01-05", 4560, tc.day},
 			{protocol.TypeKlineMinute, "2026-01-05 09:31", 912, tc.min},
 		} {
-			resp, err := source.ex.GetKline(period.category, tc.input, 0, 1)
+			resp, err := source.GetKline(period.category, tc.input, 0, 1)
 			if err != nil || resp.Count != 1 || resp.List[0].Time != period.at ||
 				resp.List[0].Volume != period.volume || resp.List[0].Amount == nil || *resp.List[0].Amount != period.amount {
 				t.Fatal(tc.input, period, resp, err)
@@ -208,105 +154,14 @@ func TestApplicationMarketRegistration(t *testing.T) {
 			}
 		}
 	}
-
-	for _, mode := range []string{"discover", "explicit"} {
-		t.Run(mode, func(t *testing.T) {
-			// Keep SQLite fixtures under the project's ignored output directory.
-			if err := os.MkdirAll("output", 0o755); err != nil {
-				t.Fatal(err)
-			}
-			dir, err := os.MkdirTemp("output", "test-market-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { os.RemoveAll(dir) })
-			store, err := sqlite.NewPull(dir, 4)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer store.Close()
-			cfg := pull.Config{Store: store, ExPool: source, StartAt: "20260101", Goroutines: 1}
-			if mode == "explicit" {
-				cfg.Codes = []string{"testex/cash.Aa12", "testex.Bb34"}
-				cfg.Schedules = map[protocol.MarketID]pull.Schedule{testCash: {TimeZone: "Asia/Shanghai", CloseTime: "12:00"}}
-			}
-			s, err := pull.New(&cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			before := source.discoveries.Load()
-			if err := s.Update(true); err != nil {
-				t.Fatal(err)
-			}
-			wantReads := int32(0)
-			if mode == "discover" {
-				wantReads = 1
-			}
-			if got := source.discoveries.Load() - before; got != wantReads {
-				t.Fatalf("discovery reads = %d, want %d", got, wantReads)
-			}
-			requireStoredBars(t, store, model.Code{Market: testCash, Code: "Aa12"}, 4560, 912, 125, 25)
-			requireStoredBars(t, store, model.Code{Market: testFund, Code: "Bb34"}, 4560, 912, 5, 10)
-			if mode == "discover" {
-				requireStoredBars(t, store, model.Code{Market: testCash, Code: "Cc56"}, 4560, 912, 125, 25)
-				requireStoredBars(t, store, model.Code{Market: protocol.MarketHK, Code: "00700"}, 45600, 45600, 1.25, 1.25)
-				requireStoredBars(t, store, model.Code{Market: protocol.MarketHKFund, Code: "02800"}, 45600, 45600, 1.25, 1.25)
-				requireStoredBars(t, store, model.Code{Market: protocol.MarketHKIndex, Code: "HSI"}, 0, 0, 1250000, 1250000)
-				requireStoredBars(t, store, model.Code{Market: protocol.MarketCSI, Code: "931079"}, 456000000, 456000000, 1250000, 1250000)
-			} else if rows, err := store.QueryDay(model.Code{Market: testCash, Code: "Cc56"}, "", ""); err != nil || len(rows) != 0 {
-				t.Fatal("whitelist included a discovered code", rows, err)
-			}
-		})
-	}
 }
 
-func requireStoredBars(t *testing.T, s *sqlite.PullStore, code model.Code, dayVolume, minuteVolume int64, dayAmount, minuteAmount float64) {
+func newMarketFixture(t *testing.T) *tdx.ExConn {
 	t.Helper()
-	days, err := s.QueryDay(code, "", "")
-	if err != nil || len(days) != 1 || days[0].Time != "2026-01-05" || days[0].Volume != dayVolume ||
-		days[0].Amount == nil || *days[0].Amount != dayAmount {
-		t.Fatal(code, days, err)
-	}
-	minutes, err := s.QueryMinute(code, "", "")
-	if err != nil || len(minutes) != 1 || minutes[0].Time != "2026-01-05 09:31" || minutes[0].Volume != minuteVolume ||
-		minutes[0].Amount == nil || *minutes[0].Amount != minuteAmount {
-		t.Fatal(code, minutes, err)
-	}
-	if _, err := os.Stat(s.DayFile(code)); err != nil {
-		t.Fatal(code, err)
-	}
-	if _, err := os.Stat(s.MinuteFile(code, 2026)); err != nil {
-		t.Fatal(code, err)
-	}
-	if got := filepath.Dir(filepath.Dir(s.DayFile(code))); got != filepath.Join(s.Identity(), code.Market.String()) {
-		t.Fatal(code, "wrong storage partition", got)
-	}
-}
-
-type marketFixture struct {
-	ex          *tdx.ExConn
-	discoveries atomic.Int32
-}
-
-func (s *marketFixture) DoContext(ctx context.Context, f func(tdx.ExClient) error) error {
-	return f(tdx.WithContext(ctx, s.ex))
-}
-
-func newMarketFixture(t *testing.T) *marketFixture {
-	t.Helper()
-	s := &marketFixture{}
 	// Fixed 7727 payloads: one bar, OHLC 10.25/11.25/9.25/10.5, quantity 456, amount 1.25.
 	day, _ := hex.DecodeString("000000000000000000000000000000000000010009253501000024410000344100001441000028410000a03fc801000000002c41")
 	minute, _ := hex.DecodeString("000000000000000000000000000000000000010069b03b02000024410000344100001441000028410000a03fc801000000002c41")
-	items := []struct {
-		ex   protocol.Exchange
-		code string
-	}{
-		{252, "Aa12"}, {252, "Cc56"}, {251, "Bb34"},
-		{protocol.ExchangeHK, "00700"}, {protocol.ExchangeHKFund, "02800"}, {protocol.ExchangeHI, "HSI"},
-		{protocol.ExchangeCSI, "931079"},
-	}
+	routes := map[byte]string{252: "Aa12", 251: "Bb34"}
 	a, b := net.Pipe()
 	done := make(chan struct{})
 	go func() {
@@ -326,26 +181,9 @@ func newMarketFixture(t *testing.T) *marketFixture {
 			}
 			var payload []byte
 			switch typ := binary.LittleEndian.Uint16(header[10:12]); typ {
-			case protocol.TypeExCount:
-				s.discoveries.Add(1)
-				payload = make([]byte, 23)
-				binary.LittleEndian.PutUint32(payload[19:], uint32(len(items)))
-			case protocol.TypeExInstrument:
-				payload = make([]byte, 6+64*len(items))
-				binary.LittleEndian.PutUint16(payload[4:], uint16(len(items)))
-				for j, item := range items {
-					p := 6 + j*64
-					payload[p+1] = item.ex.Uint8()
-					copy(payload[p+5:p+14], item.code)
-				}
 			case protocol.TypeExBars:
 				symbol := strings.TrimRight(string(body[1:10]), "\x00")
-				if !slices.ContainsFunc(items, func(item struct {
-					ex   protocol.Exchange
-					code string
-				}) bool {
-					return item.ex.Uint8() == body[0] && item.code == symbol
-				}) {
+				if code, ok := routes[body[0]]; !ok || code != symbol {
 					t.Errorf("unexpected bar route %d/%s", body[0], symbol)
 					return
 				}
@@ -385,8 +223,7 @@ func newMarketFixture(t *testing.T) *marketFixture {
 	}
 	ex.SetTimeout(time.Second)
 	t.Cleanup(func() { ex.Close() })
-	s.ex = ex
-	return s
+	return ex
 }
 
 // Two application markets share one wire exchange and storage key.
@@ -455,12 +292,14 @@ func TestSnapshotRetriesOriginalRoute(t *testing.T) {
 		{"snapex/index.abc", []protocol.ExInstrument{a}, ""},
 		{"snapex/cash.abc", []protocol.ExInstrument{b}, ""},
 	} {
-		got, err := pull.ParseCodeWithSnapshot(tc.input, protocol.NewInstrumentSnapshot(tc.items))
+		got, err := protocol.ResolveInstrument(tc.input, func(protocol.InstrumentLookup) (protocol.InstrumentSnapshot, error) {
+			return protocol.NewInstrumentSnapshot(tc.items), nil
+		})
 		if tc.want == "" {
 			if err == nil {
 				t.Errorf("%s with %v unexpectedly resolved to %v", tc.input, tc.items, got)
 			}
-		} else if err != nil || got.Market != tc.want || got.Code != "ABC" {
+		} else if err != nil || got.QueryCode() != tc.want.String()+".ABC" {
 			t.Errorf("%s with %v: got %v, %v; want %s ABC", tc.input, tc.items, got, err, tc.want)
 		}
 		lookup, ok := protocol.LookupInstrument(tc.input)
@@ -516,30 +355,17 @@ func TestApplicationSharedKindKeys(t *testing.T) {
 	if snapshot, _ := id.Info(); snapshot.Products[0].Kind == protocol.SecurityOther {
 		t.Fatal("mutating the returned product list changed the registry")
 	}
-	var units []string
-	for _, u := range pull.Units() {
-		if u.Name() == id.String() || strings.HasPrefix(u.Name(), id.String()+"/") {
-			units = append(units, u.Name())
-		}
-	}
-	if !slices.Equal(units, []string{id.String()}) {
-		t.Fatalf("shared code list produced pull units %v", units)
-	}
 	for full, short := range map[string]string{"mixex/stock.ABC": "mixex.ABC", "mixex/index.IX": "mixex.IX"} {
 		i, err := protocol.ParseInstrument(short)
 		if err != nil || i.Exchange != 226 || i.CodeKey() != full {
 			t.Fatal(i, err)
 		}
-		c, err := pull.ParseCode(full)
-		if err != nil || c.Market != id || c.Code != i.Code {
-			t.Fatal(c, err)
-		}
-		if got, err := c.Instrument(); err != nil || got != i {
-			t.Fatalf("%s storage round-trip: %v, %v", full, got, err)
+		if got, err := protocol.ParseInstrument(full); err != nil || got != i {
+			t.Fatalf("%s code round-trip: %v, %v", full, got, err)
 		}
 	}
 	for _, input := range []string{"mixex/stock.IX", "mixex/index.ABC", "mixex/fund.IX", "mixex/other.ABC"} {
-		if _, err := pull.ParseCode(input); err == nil {
+		if _, err := protocol.ParseInstrument(input); err == nil {
 			t.Errorf("accepted %s", input)
 		}
 	}

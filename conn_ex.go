@@ -722,22 +722,17 @@ func DialExDefault(op ...client.Option) (*ExConn, error) {
 
 // DialEx 连接指定扩展行情服务器。
 func DialEx(addr string, op ...client.Option) (*ExConn, error) {
-	return dialExWith(NewTCPDial(withPort(addr, ExPort)), op...)
+	return DialExWith(NewTCPDial(withPort(addr, ExPort)), op...)
 }
 
 // DialExWith 通过自定义拨号函数建立扩展行情连接，供离线模拟报文使用。
 func DialExWith(dial ios.DialFunc, op ...client.Option) (*ExConn, error) {
-	return dialExWith(dial, op...)
+	return dialEx(context.Background(), dial, op...)
 }
 
 // DialExHosts 遍历扩展行情服务器，裸 IP 默认使用端口 7727。
 func DialExHosts(hosts []string, op ...client.Option) (*ExConn, error) {
-	return dialExWith(NewRangeDial(hostAddrs(hosts, ExHosts, ExPort)), op...)
-}
-
-// dialExWith 建立扩展行情连接:握手用 ExSetup,心跳用品种数量请求。
-func dialExWith(dial ios.DialFunc, op ...client.Option) (cli *ExConn, err error) {
-	return dialEx(context.Background(), dial, op...)
+	return DialExWith(NewRangeDial(hostAddrs(hosts, ExHosts, ExPort)), op...)
 }
 
 func dialEx(ctx context.Context, dial ios.DialFunc, op ...client.Option) (*ExConn, error) {

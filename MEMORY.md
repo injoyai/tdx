@@ -22,10 +22,11 @@
 
 ## 架构
 
-- `protocol/`：协议帧编解码与数据结构（`model_*.go`、`unit.go`、`frame.go`、`types.go`）。
+- `protocol/`：协议帧编解码与数据结构（`model_*.go`、`encoding.go`、`frame.go`、`types.go`）。
 - `conn.go`：内部传输；`conn_st.go` / `conn_ex.go`：协议业务连接；`query.go` / `conn_query.go`：共享业务算法及校验。
-- `extend/`：离线数据读取(`local/`)、行情拉取、爬虫、HTTP server；指标统一由 `protocol.Klines` 提供。
-- `lib/`：gbbq、update、zip 工具；SQLite/XORM 集中在 `extend/storage/sqlite`。
+- `extend/local` 读写通达信本地文件，`extend/spider` 提供新浪、同花顺数据源。指标由 `protocol.Klines` 提供。
+- `lib/gbbq` 负责原始股本文件下载、解压、解密和解析。
+- 行情同步、业务记录、元数据、SQLite 存储、导出和 HTTP 服务归独立仓库 `github.com/injoyai/tdx-pull`。SDK 不依赖该仓。任务调度由应用管理。两仓导入路径见[迁移指南](docs/v2-migration.md#独立模块-tdx-pull)。
 - `examples/`：每个典型示例直接放在 `examples/<示例名>/` 下，入口见 `examples/README.md`。
 
 ## 关键约定与决策记录
@@ -42,15 +43,15 @@
 10. **`DecodeCode` 通用代码解析**：已泛化支持多市场——A股(6位数字自动补前缀, 行为不变)、港股(5位纯数字如 `00700`/`hk00700`)、美股(纯字母如 `AAPL`/`usBRK.B`, 最长前缀匹配避免 `SHOP` 被误拆为 `sh`+`OP`)、期货(需显式前缀如 `cffIF2609`/`dceA2609`, 裸合约如 `IF2609` 因无法确定交易所而报错提示用前缀)。另支持带点后缀格式 `000001.SZ`/`600000.SH`/`00700.HK`/`AAPL.US`/`IF2609.CFF`(后缀=交易所缩写, 大小写均可; 美股点代码 `BRK.B` 因后缀 B 非交易所而按美股代码解析)。前缀支持小写缩写/大写/中文名(如 `上海600000`)。注意: 标准行情7709的 Frame(model_quote/model_kline 等)只接受 A股 6 位定长代码；统一业务入口使用 `protocol.ParseInstrument` 解析与路由，港股/美股/期货走扩展行情7727的同名 `Get*`，不使用标准行情帧。代码能解析不代表相应市场已接入行情路由。
 
 - **v2 指标与复权契约**：指标统一由 `protocol.Klines` 实现；VWAP 输入量为手、金额为元，pull 存储与标准行情指数日线的股数须先换算。复权使用仿射 Mul/Add 和 QFQPrice/HFQPrice，不再提供旧纯比例入口；第三方爬虫的比例模型独立保留。
-- **数据库支持边界**：行情通过 storage.BarStore 注入，默认后端由应用显式创建；SQLite 文件辅助能力归 storage/sqlite。元数据 Fetch 返回快照，应用自行决定持久化；不内置 MySQL，不自动迁移历史数据。行情数据与分钟覆盖状态必须原子提交，空增量不得删除已有数据。
-- **缓存迁移边界**：SQLite 合并后端把元数据写入指定数据集的 metadata.db，旧独立元数据库不自动搬迁；旧 workday 表也不自动改写成带市场和来源覆盖信息的新结构。迁移前保留原库，显式同步或转换。
-- **资源归属**：metadata.Codes/Gbbq/Workday 是内存查询对象，不联网、不调度、不需要 Close。pull.Service 不关闭注入的连接池和 Store；应用先取消并等待任务结束，再关闭 Service 和共享资源。sqlite.New 的连接由后端关闭，NewMetadata(db) 借用的引擎由调用方关闭。
+- **tdx-pull 数据库支持边界**：行情通过 storage.BarStore 注入，默认后端由应用显式创建；SQLite 文件辅助能力归 storage/sqlite。元数据 Fetch 返回快照，应用自行决定持久化；不内置 MySQL，不自动迁移历史数据。行情数据与分钟覆盖状态必须原子提交，空增量不得删除已有数据。
+- **tdx-pull 缓存迁移边界**：SQLite 合并后端把元数据写入指定数据集的 metadata.db，旧独立元数据库不自动搬迁；旧 workday 表也不自动改写成带市场和来源覆盖信息的新结构。迁移前保留原库，显式同步或转换。
+- **tdx-pull 资源归属**：metadata.Codes/Gbbq/Workday 是内存查询对象，不联网、不调度、不需要 Close。pull.Service 不关闭注入的连接池和 Store；应用先取消并等待任务结束，再关闭 Service 和共享资源。sqlite.New 的连接由后端关闭，NewMetadata(db) 借用的引擎由调用方关闭。
 
 - **请求等待依赖约束**：`base/maps/wait` 的等待注册与响应完成不能并发修改同一回调列表。内部 conn 在发送前完整注册异步回调，并由同一互斥锁保护注册/处理/清理；超时通过 `Client.SetTimeout` 配置，直接修改具体连接的 `Wait` 不调整请求计时器。
 
 - **统一行情 API 与连接边界**：单页行情消费者可依赖 KlineReader。NewClient 按市场懒建标准／扩展连接，Dial* 返回 StConn，DialEx* 返回 ExConn；具体连接不暴露可修改的 ios 协议回调。单协议连接不额外建立另一种协议连接。统一结果保留 Standard/Extended 原始字段；未知单位不推测换算，发现市场不代表行情路由已支持。接口与迁移以 docs/unified-client.md 和 docs/v2-migration.md 为准。
 
-- **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，应用可在启动时调用 `protocol.Register`；`pull.Register` 只注册拉取任务。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错。按市场查询分钟线与增量写入共用 `Instrument.Auction()` 的起点规则，分页停止条件仍检查拆分前的时间。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。内置市场的 `MinuteMiddlewares` 默认为空。市场中间件仅通过 `MarketID.Use` 注册，分钟步骤只能追加。注册表进程内共享，按市场、品种顺序应用。pull 是否补线只看该证券生效的中间件列表中是否包含 `protocol.TradeFallback`。按先拆竞价再补线的顺序注册时两步共用当日分笔，重试重新获取。标准分钟量按原量槽与倍率一次组合换算并保留余数。
+- **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，应用可在启动时调用 `protocol.Register`；独立仓库的 `pull.Register` 只注册拉取任务。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错。按市场查询分钟线与增量写入共用 `Instrument.Auction()` 的起点规则，分页停止条件仍检查拆分前的时间。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。内置市场的 `MinuteMiddlewares` 默认为空。市场中间件仅通过 `MarketID.Use` 注册，分钟步骤只能追加。注册表进程内共享，按市场、品种顺序应用。pull 是否补线只看该证券生效的中间件列表中是否包含 `protocol.TradeFallback`。按先拆竞价再补线的顺序注册时两步共用当日分笔，重试重新获取。标准分钟量按原量槽与倍率一次组合换算并保留余数。
 
 - **跨包验收夹具**：zzq（标准协议 200，六位数字）通过 `go test -overlay` 将 `tests/acceptance/_fixtures/zzq.go` 挂载为 `protocol/market/zzq.go`，pull 注册表按 `protocol.Markets()` 自动包含；香港基金倍率隔离用临时 overlay 只替换 `hk.go`。下划线目录与运行时 `t.Skip` 保证正常 `go test ./...` 不受影响。
 
@@ -58,7 +59,7 @@
 
 - **TCP 关闭依赖约束**：真实 TCP 重复 `Close` 返回错误，`ios` 遇到关闭错误会提前跳过断开回调和缓存清理；传输须用幂等关闭封装，`Origin()` 继续实现 `net.Conn`，但不保证具体类型为 `*net.TCPConn`。
 
-## 本地数据文件解析（extend/local.go，参考 pytdx TdxDailyBarReader/TdxLCMinBarReader 官方协议）
+## 本地数据文件解析（extend/local/local.go，参考 pytdx TdxDailyBarReader/TdxLCMinBarReader 官方协议）
 
 - 目录结构：`vipdoc/<sh|sz|bj>/lday|minline|fzline`
 - **`.day` 日线**：32字节/条
@@ -74,10 +75,12 @@
 - API：`ReadDay(dir, code)`、`ReadMinute1(dir, code)`、`ReadMinute5(dir, code)`；code 需带交易所前缀(如 `sz000001`)，本地文件名为 `sz000001.day` 格式。
 - **写入**：`WriteDay(code, ks) ([]byte, error)`、`WriteMinute1(code, ks)`、`WriteMinute5(code, ks)`（均 `([]byte, error)`），与读取格式对称，**只返回通达信格式字节流、不落盘**，由调用方自由决定如何写入/使用（如自行 `os.WriteFile` 到 `./output/lc1/vipdoc/...`）。code 需带交易所前缀用于判断指数/股票。均在 `extend/local.go`。
 
-## 同步、调度与数据契约
+## SDK 与 tdx-pull 的协作边界
 
-- **分层边界**：pull 负责获取快照与同步行情；metadata 查询内存数据；storage 只定义 BarStore，SQLite 负责具体事务、表与路径。应用负责组件组装、定时执行、快照发布及关闭；不恢复 Manage，也不把应用专用数据库适配放入 SDK。
 - **请求与生命周期分离**：tdx.WithContext 创建共享连接的独立请求视图，不能把请求 context 当作连接重连生命周期。Pool.DoContext 提供视图、归还原连接；借用方不得 Close。等待响应时取消清理请求并忽略迟到帧，发送中断可能留下半帧时必须关闭当次传输。自定义 Client 若不实现 WithContext，须有有限单次请求超时。
+
+以下约定适用于独立的 `tdx-pull` 仓库，维护时查阅该仓的 `docs/data-architecture.md` 和 `docs/storage.md`。
+
 - **任务去重**：按市场和数据任务配置保存已处理的更新窗口边界；只有非空证券范围的任务全部成功才标记。窗口在本轮开始时选定，不能用结束时间认证跨界后才出现的窗口。自动证券池变化时应用更新 UniverseVersion 并重建 Service，以允许同一更新窗口补拉；仅改名称不需要更新版本。显式 Codes 自带范围身份。Update(true) 仍保留市场级去重，收盘前拉取不阻止当天收盘后更新。
 - **自定义市场**：必须通过 Config.Schedules 或 Unit.Schedule() 明确当地更新时区、收盘边界和延迟；不能让未知市场隐式套用国内时间。调度时间不解释行情源时间。并发数、重试和进度展示不应改变数据任务身份。
 - **错误与输出**：pull 默认不打印终端进度，应用通过 OnProgress 展示。回调串行且不能同步重入 Update；Completed 包括最终失败项。确定性错误不重试；自定义瞬时错误可实现 Temporary() bool。退避可取消，市场失败不得记为成功。
@@ -85,7 +88,7 @@
 - **删尾重插**：SaveDay/SaveMinute 在事务中删除 Time>=from 再插入；拉取必须包含边界记录以修复未完成 K 线。空结果跳过写入；内置适配器按实际返回最早时间覆盖，保留服务器滚动窗口之外的本地前缀。分笔补分钟须先合并已有记录，只补缺少源时间，原生结果可替换合成值。
 - **历史分钟覆盖**：行情与覆盖状态原子提交；完成仅表示已处理服务器当前可提供的历史，不证明上市以来无缺失。空历史扫描有期限，不作永久完成；分笔兜底不能复用原生空扫描认证。
 - **存储实现约束**：按 Code.Market/Code.Code 隔离；SQLite 引擎缓存以引用计数保护在用查询，空闲引擎按最近使用顺序淘汰。库不存在的 Last/Query 不建空库。批量插入须遵守占位符预算并保持整个事务原子性。
-- **历史计算限制**：缺失历史股本应返回不可用，不能用当前股本回填历史。当前代码快照不能证明历史证券池完整，也不能消除幸存者偏差。详细数据与复权契约见 docs/data-architecture.md。
+- **历史计算限制**：缺失历史股本应返回不可用，不能用当前股本回填历史。当前代码快照不能证明历史证券池完整，也不能消除幸存者偏差。
 
 ## 踩坑记录
 
@@ -102,5 +105,5 @@
 - **扩展 `GetCode` 会全量扫描品种表**：无跨查询缓存，每次调用重新分页读取约 11 万条品种（约 141 次请求、2.5 分钟）。需要多市场代码时应在应用层缓存一次 `GetInstruments` 结果；服务端报告总数略高于可读条数（2026-11-20 为 110,953/110,895）属已知现象。
 - **美股日线与分时**　开盘前可能返回盘前临时日线或单点分时。跨源核对选已收盘交易日。样本中同一源日期的分钟钟面会从 23:59 回到 00:00，自动合页按源时间字符串排序。检查交易时段首尾时保留报文顺序，不能用市场调度时区改写源日期。已收盘样本也存在量额差异，见[美股专项](docs/market-data-audit.md#美股分钟量额)。
 - **复权事件按交易日生效**：gbbq 事件时间为 15:00，本地 `.day` 日线为 00:00，同一交易日必须视为同一阶段。`Factors` 用东八区交易日期比较（`tradeDay`），不能用完整时刻，也不能用 `Truncate(24*time.Hour)`。
-- **SQLite 查询错误传播**：内部文件检查只把 `os.ErrNotExist` 当作缺数据，其余 `os.Stat`/`os.ReadDir` 错误必须沿查询链返回；分钟文件枚举用 `os.ReadDir` 而非 `filepath.Glob`，以免吞掉目录读取错误。公开 `MinuteExists` 保持 bool 签名。
+- **tdx-pull SQLite 查询错误传播**：内部文件检查只把 `os.ErrNotExist` 当作缺数据，其余 `os.Stat`/`os.ReadDir` 错误必须沿查询链返回；分钟文件枚举用 `os.ReadDir` 而非 `filepath.Glob`，以免吞掉目录读取错误。公开 `MinuteExists` 保持 bool 签名。
 - **241 竞价金额**：拆分金额必须基于统一业务量（`Price × Volume`）或契约明确的 `Trade.Amount`，不能再套用 `Standard.Amount()` 的固定每手百股算法，否则非 100 倍市场（如验收市场 10 倍）金额放大。

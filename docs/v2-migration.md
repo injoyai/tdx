@@ -1,5 +1,36 @@
 # v2 迁移指南
 
+## 独立模块 tdx-pull
+
+SDK 模块路径仍为 `github.com/injoyai/tdx/v2`。行情连接、协议与市场规则、`extend/local`、`extend/spider` 和 `lib/gbbq` 继续使用原路径。下表中的同步、存储、元数据、导出和 HTTP 功能迁入 `github.com/injoyai/tdx-pull`。只使用 SDK 的应用无需增加依赖。
+
+| 原路径，相对 `github.com/injoyai/tdx/v2/` | 当前导入 |
+| --- | --- |
+| `extend/pull` | `pull "github.com/injoyai/tdx-pull"` |
+| `extend/model` | `"github.com/injoyai/tdx-pull/model"` |
+| `extend/export` | `"github.com/injoyai/tdx-pull/export"` |
+| `extend/metadata` | `"github.com/injoyai/tdx-pull/metadata"` |
+| `extend/metadata/httpclient` | `"github.com/injoyai/tdx-pull/metadata/httpclient"` |
+| `extend/httpserver` | `"github.com/injoyai/tdx-pull/httpserver"` |
+| `extend/storage` | `"github.com/injoyai/tdx-pull/storage"` |
+| `extend/storage/sqlite` | `"github.com/injoyai/tdx-pull/storage/sqlite"` |
+| `extend/storage/storagetest` | `"github.com/injoyai/tdx-pull/storage/storagetest"` |
+
+新模块目前仅在本地拆分，尚未对外发布。若 `tdx`、`tdx-pull` 和应用 `app` 为同级目录，可在上级目录执行 `go work init ./tdx ./tdx-pull ./app`。已有工作区时改用 `go work use ./tdx ./tdx-pull ./app`，路径按本地位置调整。`go.work` 仅用于联调，`tdx-pull/go.mod` 指定所需 SDK 版本。
+
+旧路径不提供转发。请同步更新应用、测试和自定义存储实现中的导入，避免混用不同包路径下的具名类型。仅变更包路径时，沿用已有 SQLite 文件、CSV 布局和 HTTP 路由。变更工作目录时请核对相对数据路径。下文还保留了早期 v2 的接口和数据格式迁移记录。
+
+以下文件路径相对 `tdx-pull` 仓库根目录。
+
+| 内容 | 位置 |
+| --- | --- |
+| 同步、收盘调度、分钟回补、历史分笔和自定义市场 | `README.md`、`examples/pull/main.go` |
+| 证券、股本、复权与日历 | `metadata/README.md`、`examples/GetQFQKline/main.go` |
+| HTTP 服务、元数据客户端与 CSV 导出 | `httpserver/README.md`、`metadata/httpclient/README.md`、`export/README.md` |
+| 数据职责、快照及资源归属 | `docs/data-architecture.md` |
+| 存储契约、SQLite 旧库及自定义后端测试 | `docs/storage.md`、`storage/storagetest/README.md` |
+| 公开接口、更新事件与历次升级 | `docs/public-contracts.md`、`docs/v2-migration.md` |
+
 ## 证券代码格式
 
 SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，规范查询输出使用小写市场键和点分隔符。沪深北默认启用 [`CompactCode` 和 `BareStock`](unified-client.md#市场中间件)，支持简称直拼六位数字，A 股还可省略市场前缀。`600000`、`SH600000`、`SH.600000` 和 `Sh/Stock.600000` 的 `QueryCode()` 均为 `sh.600000`。其他市场和完整市场键必须保留点。
@@ -41,7 +72,7 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 
 ## 查询与拉取边界
 
-- 自定义 `pull.Unit` 的名称须符合[命名规则](../extend/pull/README.md)。含点或使用保留字 `hi`、`unknown` 的名称会在注册时被拒绝。改名时同步调整代码前缀、存储键和调度配置。旧数据不会自动迁移。
+- 自定义 `pull.Unit` 的名称须符合 `tdx-pull/README.md` 中“实现自己的拉取流程”的命名规则。含点或使用保留字 `hi`、`unknown` 的名称会在注册时被拒绝。改名时同步调整代码前缀、存储键和调度配置。旧数据不会自动迁移。
 - `pull.Config.Schedules` 只接受与拉取任务同名的键。将 `sz/stock` 改成 `sz`，保留有独立路由的 `hk/fund`。普通分钟拉取期间规则变更会在 `Retry` 预算内按新规则重拉。
 - 标准行情的跨日历史分笔按固定东八区取交易日。沪深北历史分时超过 240 条、扩展分时记录超出当天范围时返回错误。独立的 09:30 集合竞价分钟不计入历史分时。
 - 扩展分笔按具体品种的 `Trade.Nature` 解码。`protocol.ExTradeCache` 新增可选的 `Nature`，按位置初始化的调用方请改用具名字段，如 `protocol.ExTradeCache{Market: 31}`。只传市场号时按市场默认编码解析。
@@ -76,8 +107,8 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 | 原用法 | 当前用法 |
 | --- | --- |
 | 直接访问具体连接的 Client／Wait／Logger／Event，调用 Reset／Restart／Read 等上游方法 | 内部字段已私有化；连接仅保留业务接口、SendFrame、Write 系列及 Done／Closed／Err／GetKey。协议与日志配置通过构造选项传入，关闭使用 Close |
-| StartTimer(spec, retry, updater) | StartTimer(spec, retry, func() error { return service.Update() })；普通更新函数可直接传入，nil 回调报错 |
-| protocol.Kline.RiseRate() 返回百分数 | 接收 (ratio, available)，0.01 表示 1%；需要百分数时显式乘 100。不可用和真实零区分，与 extend.Income 一致 |
+| `update.StartTimer` | 已移除。由应用安排定时任务，见[定时任务迁移](#定时任务迁移) |
+| protocol.Kline.RiseRate() 返回百分数 | 接收 (ratio, available)，0.01 表示 1%；需要百分数时显式乘 100。区分不可用和真实零涨跌 |
 | metadata.NewCodes(records)／index.Update(records) | 构造接收 (*Codes, error)，替换检查 error；输入须为规范且不重复的沪深北记录，失败保留旧索引，nil 列表有效 |
 | model.KlineDay／KlineMinute.Amount 为 float64 | 改为 *float64，未知为 nil，真实零传入零值地址；SQLite 保存为 NULL，原列名和表布局保留，不改写历史零值 |
 | 同花顺组合接口要求 tdx.Client | 改为 spider.DaySource，只需实现 GetKlineDayAll；完整 Client 仍可直接传入 |
@@ -96,7 +127,7 @@ SDK、HTTP、元数据查询和拉取配置中的市场键不区分大小写，�
 | local.ReadDay／ReadMinute1／ReadMinute5 | 截断、非法日期／时分、非有限值、股票零股无法无损转换为整数手时返回错误，不返回部分记录；合法量价和占位规则不变 |
 | SQLite Identity | 使用解析符号链接后的绝对根目录；目录别名身份一致。旧相对路径完成键可能触发一次增量复查，旧键保留 |
 
-路径限制与旧库边界见[存储说明](storage.md#文件与旧库)。
+路径限制与旧库边界见 `tdx-pull/docs/storage.md` 的“文件与旧库”。
 
 ## 遗留接口收敛
 
@@ -140,17 +171,30 @@ tdx、扩展包和定时任务使用 log/slog，默认日志跟随应用的 slog
 
 go.mod 将 github.com/injoyai/logs 标为 indirect：上游 ios 仍依赖它，本次不修改上游。连接配置见 [日志说明](unified-client.md#日志)。
 
-## 区间价格涨跌的返回值
+## 移除通用工具与拨号函数类型
 
-`extend.DoIncomes` 改为返回 `(extend.Incomes, error)`；调用方检查错误后再使用结果。输入必须按时间升序排列，nil 记录和非有限收盘价报错，不返回部分结果。偏移参数按 K 线条数计，0 为基准记录；负数及越界偏移仍忽略。固定东八区的起算日期规则保留。
+| 移除的入口 | 迁移方式 |
+| --- | --- |
+| `tdx.DialClientFunc` | 使用 `func() (tdx.Client, error)`。`tdx.NewPool` 仍可直接接收返回具体客户端类型的工厂函数。 |
+| `protocol.I64Sqrt` | 需要整数平方根时由调用方实现或使用 `math/big.Int.Sqrt`。旧函数对非正数返回 0，负数须先处理。 |
+| `protocol.FloatUnit` | 仅展示金额时可使用 `protocol.FloatUnitString`。需要分别取得数值和单位时，由调用方处理原有的万、亿两级缩放。 |
+| `lib/zip.Encode`、`lib/zip.Decode` | 通用 ZIP 操作可使用标准库 `archive/zip`。股本文件的 `gbbq.Download`、`gbbq.DownloadAndDecode` 仍自动解压。 |
 
-`(*extend.Income).RiseRate()` 改为返回 `(rate float64, available bool)`，不可计算与真实零涨跌分别为 `(0, false)`、`(0, true)`。基准收盘价为零时 Rise 的价差仍可计算，RiseRate 不可用。String 不再输出 NaN% 或 Inf%；不可计算显示“不可计算”，百分数超出显示范围时明确标注。Source、Current 现在保留完整 K 线，而非仅 OHLC。protocol.Kline.RiseRate 也采用相同的 (ratio, available) 契约；无昨收时仍以开盘价为基准。旧百分数调用改为先检查 available，再按显示需要乘 100；Kline.String 保留正常百分数显示，不可用时显示“不可计算”。
+## 移除区间收益计算
 
-完整用法见 [扩展功能说明](../extend/README.md#区间价格涨跌)。
+`extend.DoIncomes`、`extend.Income` 和 `extend.Incomes` 已移除。请删除根包 `github.com/injoyai/tdx/v2/extend` 的导入。需要区间收益时，由调用方选取基准日和目标日并计算。`extend/local` 和 `extend/spider` 的导入路径保持不变。
+
+单根 K 线的 `protocol.Kline.RiseRate()` 仍返回涨跌比例及可用性，以昨收为基准，缺少昨收时使用开盘价。显示百分数前先检查可用性，再将比例乘以 100。
+
+## 定时任务迁移
+
+`github.com/injoyai/tdx/v2/lib/update` 已移除。应用通过自己的调度器调用 `pull.Service.UpdateContext(ctx)`。`tdx-pull` 的 `Schedule` 仍按市场时区、收盘时间和延迟计算更新边界，不启动定时任务。
+
+如需延续旧行为，先校验带秒的东八区定时表达式，立即执行一次更新，成功后再开始调度。同一任务避免重叠执行，定时更新失败时按原尝试次数重试，间隔五分钟。停止时取消重试等待，并在正在执行的更新结束后释放资源。
 
 ## 完成标记统一存储
 
-`update.Store`、`update.Tracker`、`update.NewWithStore` 和 `pull.Config.Tracker` 已删除，不提供兼容包装。lib/update 只保留定时工具，StartTimer 仍立即执行一次再启动调度；第三个参数改为 func() error，不再提供 Updater 接口。
+`update.Store`、`update.Tracker`、`update.NewWithStore` 和 `pull.Config.Tracker` 已删除，不提供兼容包装。
 
 行情调用方只配置 `pull.Config.Store`。`storage.BarStore` 直接定义 `LoadUpdate(key) (unix int64, has bool, err error)` 和 `SaveUpdate(key, unix) error`，已有行情后端无需改方法签名。pull 按市场计算更新边界，读取完成时间并比较 `has && unix >= cutoff.Unix()`。市场任务全部成功后保存本轮开始时选定的窗口边界 `cutoff.Unix()`。读写错误继续返回，失败不会被视为完成。
 
@@ -160,23 +204,23 @@ go.mod 将 github.com/injoyai/logs 标为 indirect：上游 ios 仍依赖它，�
 
 ## 扩展能力目录
 
-根包和 protocol 负责 tdx SDK；基于 SDK 的业务模型、查询、同步、存储和 HTTP 服务归入 extend。
+早期 v2 曾将共享模型、查询和存储从 SDK 根目录移到 `extend` 下。现在可直接迁到[独立模块 tdx-pull](#独立模块-tdx-pull)，无需经由中间路径。
 
-| 原导入路径 | 当前导入路径 |
+| 早期导入路径 | 当前导入路径 |
 | --- | --- |
-| github.com/injoyai/tdx/v2/model | github.com/injoyai/tdx/v2/extend/model |
-| github.com/injoyai/tdx/v2/metadata | github.com/injoyai/tdx/v2/extend/metadata |
-| github.com/injoyai/tdx/v2/storage | github.com/injoyai/tdx/v2/extend/storage |
-| github.com/injoyai/tdx/v2/storage/sqlite | github.com/injoyai/tdx/v2/extend/storage/sqlite |
-| github.com/injoyai/tdx/v2/extend/metadatahttp | github.com/injoyai/tdx/v2/extend/metadata/httpclient |
+| `github.com/injoyai/tdx/v2/model` | `github.com/injoyai/tdx-pull/model` |
+| `github.com/injoyai/tdx/v2/metadata` | `github.com/injoyai/tdx-pull/metadata` |
+| `github.com/injoyai/tdx/v2/storage` | `github.com/injoyai/tdx-pull/storage` |
+| `github.com/injoyai/tdx/v2/storage/sqlite` | `github.com/injoyai/tdx-pull/storage/sqlite` |
+| `github.com/injoyai/tdx/v2/extend/metadatahttp` | `github.com/injoyai/tdx-pull/metadata/httpclient` |
 
-pull 保持 github.com/injoyai/tdx/v2/extend/pull，按协议注册表直接提供市场适配。HTTP 客户端包名从 metadatahttp 改为 httpclient，使用 New 和显式 FetchCodes/FetchGbbq。不保留旧路径转发。数据库文件、表结构、HTTP 路由和 JSON 格式不变；HTTP 元数据刷新改由应用调度。源码分组见 [目录说明](structure.md)。
+HTTP 客户端包名从 `metadatahttp` 改为 `httpclient`，使用 `New` 和显式 `FetchCodes/FetchGbbq`，应用负责安排刷新。SDK 源码分组见[目录说明](structure.md)。
 
 ## 统一同步、存储与纯内存查询
 
 这是公开接口重构，不保留旧自动更新构造和 manage。
 
-原 extend/codes、extend/gbbq、extend/workday 合并到extend/metadata，分别使用 metadata.Codes、metadata.Gbbq、metadata.Workday；三个对象仍独立构造，不提供旧导入路径或转发层。原 codes.Interface、gbbq.Interface 已移除，调用方按实际需求声明接口；HTTP 服务的最小代码查询接口为 httpserver.CodesSource。internal/gbbq 的计算已并入查询实现，lib/gbbq 继续独立负责文件下载、解密和解析。
+原 extend/codes、extend/gbbq、extend/workday 合并到 `github.com/injoyai/tdx-pull/metadata`，分别使用 metadata.Codes、metadata.Gbbq、metadata.Workday；三个对象仍独立构造，不提供旧导入路径或转发层。原 codes.Interface、gbbq.Interface 已移除，调用方按实际需求声明接口；HTTP 服务的最小代码查询接口为 httpserver.CodesSource。internal/gbbq 的计算已并入查询实现，lib/gbbq 继续独立负责文件下载、解密和解析。
 
 | 原入口 | 当前方式 |
 | --- | --- |
@@ -197,9 +241,9 @@ pull 保持 github.com/injoyai/tdx/v2/extend/pull，按协议注册表直接提�
 | GetTurnover 的标量返回 | Turnover 返回 (value, available)，区分未知与有效零 |
 | pull.Trade.CodeCache | CodeName func(string) string；Workday 接收 RangeYear 接口 |
 | update.NewSQLStore / update.Record | 行情通过 BarStore 读写完成标记；SQLite 标记实现为 PullStore 内部细节 |
-| 独立数据库模块 | 主模块 storage/sqlite，其他后端由应用实现接口 |
+| 独立数据库模块 | `github.com/injoyai/tdx-pull/storage/sqlite`，其他后端由应用实现接口 |
 
-`pull.New` 不启动定时任务。仅配置 `Pool` 获取元数据时，构造服务不联网。配置 `Store` 后，解析 `hk.00823` 等[指定代码](../extend/pull/README.md#代码自动路由)可能通过 `ExPool` 查询品种表，可用 `pull.NewContext` 限制查询时间。
+`pull.New` 不启动定时任务。仅配置 `Pool` 获取元数据时，构造服务不联网。配置 `Store` 后，解析 `hk.00823` 等指定代码可能通过 `ExPool` 查询品种表，可用 `pull.NewContext` 限制查询时间。
 
 显式调用 FetchCodes、FetchGbbq、FetchWorkdays 获取元数据，或 UpdateContext 同步行情。元数据获取成功返回经过完整性校验的快照，失败返回零值。应用决定是否持久化及何时发布。使用 SQLite 时显式调用 ReplaceCodes、ReplaceGbbq、SaveWorkdays，数据与刷新时间仍在单次事务中提交。
 
@@ -207,9 +251,9 @@ pull 保持 github.com/injoyai/tdx/v2/extend/pull，按协议注册表直接提�
 
 HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照，由应用监听和关闭。metadata/httpclient.New 不联网，FetchCodes(ctx)/FetchGbbq(ctx) 显式获取完整查询快照。股本响应须包含有效代码和日期，事件代码须与所在分组一致；通过 metadata.NewGbbq 完整校验后返回，由应用成功后发布。空对象或 null 仍表示空快照。
 
-完整用法见[数据架构](data-architecture.md)、[存储契约](storage.md)、[pull](../extend/pull/README.md)。
+接入方法、数据架构和存储契约见[独立模块文档索引](#独立模块-tdx-pull)。
 
-模块路径为 `github.com/injoyai/tdx/v2`，根包名仍为 `tdx`。下面的旧入口已移除，不再提供兼容别名。
+SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名仍为 `tdx`。下面的旧入口已移除，不再提供兼容别名。
 
 ## 市场默认时区与收盘后更新
 
@@ -217,7 +261,7 @@ HTTP 元数据服务通过 CodesHandler(index, equity) 接收现成查询快照�
 
 `MarketID.Info()` 返回 `(MarketInfo, bool)`，未知市场返回空资料及 `false`。国际指数市场 12 跨多个来源地区，`TimeZone` 和 `CloseTime` 留空。通过 pull 同步时为 `protocol.MarketInternationalIndex` 设置 `Config.Schedules`。
 
-`MarketInfo` 同时新增 `CloseTime string`（当地 `HH:MM`，不含延迟）：国内为 `15:30`，港股股票、基金及指数为 `16:10`，美股为 `20:00`（包含盘后）。pull 对香港市场默认延迟 20 分钟，其他有默认调度的市场延迟 5 分钟。若应用原来仅在 `16:15` 调用普通更新，请改在香港当地时间 `16:30` 或之后、当天午夜之前调用。显式配置的 `Config.Schedules` 仍优先。普通更新在允许时间前跳过请求，之后按市场每天成功一次。不再使用整体完成标记或固定东八区 15:01 边界。`Update(true)` 仍保留市场级去重，允许提前拉取；提前标记不阻止当天收盘后的更新。`pull.Config.Workday` 已移除，调用方删除该字段，不再按中国日历过滤跨市场更新；`pull.Trade` 的历史交易日历使用不变。详情见 [pull 收盘后更新](../extend/pull/README.md#收盘后更新)。
+`MarketInfo` 同时新增 `CloseTime string`（当地 `HH:MM`，不含延迟）：国内为 `15:30`，港股股票、基金及指数为 `16:10`，美股为 `20:00`（包含盘后）。pull 对香港市场默认延迟 20 分钟，其他有默认调度的市场延迟 5 分钟。若应用原来仅在 `16:15` 调用普通更新，请改在香港当地时间 `16:30` 或之后、当天午夜之前调用。显式配置的 `Config.Schedules` 仍优先。普通更新在允许时间前跳过请求，之后按市场每天成功一次。不再使用整体完成标记或固定东八区 15:01 边界。`Update(true)` 仍保留市场级去重，允许提前拉取；提前标记不阻止当天收盘后的更新。`pull.Config.Workday` 已移除，调用方删除该字段，不再按中国日历过滤跨市场更新；`pull.Trade` 的历史交易日历使用不变。详情见 `tdx-pull/README.md` 的“收盘后更新”。
 
 `MarketSpec`、`MarketInfo` 和 `MarketDef` 增加 `SourceTimeZone`，结构体字面量请使用字段名。该字段声明扩展日内 K 线、历史分时及历史分笔的来源时区，统一结果使用市场的 `TimeZone`。自定义市场的时区与[数据绑定](#自定义市场的数据绑定)共用同一声明。使用示例见 [统一接口文档](unified-client.md)。
 
@@ -457,7 +501,7 @@ ATR 使用最近 n 个真实波幅，RSI 使用最近 n 次涨跌，纯上涨窗
 
 TCP 传输使用幂等关闭封装，避免重复关闭导致底层库跳过断开回调与缓存清理；`Origin()` 返回值仍支持 `net.Conn` 接口，调用方应依赖接口而非断言具体的 `*net.TCPConn` 类型。
 
-真实只读验证按 `PROJECT_RULES.md` 第 8.5 节执行。标准与扩展行情测试共用每秒一次、最多 1000 次的写入限流，可用 `TDX_STD_LIVE=1 TDX_EXHQ_LIVE=1 go test -race . -run '^(TestStandardLive|TestExLive)$' -count=1 -v -timeout=150s` 启用；分别用 `TDX_STD_HOST` / `TDX_EX_HOST` 指定服务器 IP 或 `IP:端口`。标准测试只做一次受控重连，普通离线测试跳过真实访问。HTTP 上游验证用 `TDX_HTTP_LIVE=1 go test -race ./extend/httpserver -run '^TestServerLive$' -count=1 -v -timeout=45s`，须在行情测试完成后单独执行，不并行启动。
+真实只读验证按 `PROJECT_RULES.md` 第 8.5 节执行。标准与扩展行情测试共用每秒一次、最多 1000 次的写入限流，可用 `TDX_STD_LIVE=1 TDX_EXHQ_LIVE=1 go test -race . -run '^(TestStandardLive|TestExLive)$' -count=1 -v -timeout=150s` 启用；分别用 `TDX_STD_HOST` / `TDX_EX_HOST` 指定服务器 IP 或 `IP:端口`。标准测试只做一次受控重连，普通离线测试跳过真实访问。HTTP 上游验证在 `tdx-pull` 仓库根目录使用 `TDX_HTTP_LIVE=1 go test -race ./httpserver -run '^TestServerLive$' -count=1 -v -timeout=45s`，须在行情测试完成后单独执行，不并行启动。
 
 数据准确性还须按项目规则第 8.6 节对照独立来源，其他来源单线程、请求起始间隔至少 5 秒。`TDX_CROSS_LIVE=1 go test -race . -run '^TestCrossValidationSamplesLive$' -count=1 -v -timeout=45s` 保存小样本到 `output/live-validation/cross/tdx-samples.json`，供另行串行获取独立数据并逐字段比较；该测试成功只表示样本获取成功。港股主板日线现用 category=4，腾讯控股样本的 `ExKline.Trade` 为百股，×100 与独立来源在整数百股精度内一致；不能将该单位推广到其他扩展接口。小时线的来源聚合差异和港股分时的时间标签仍须确认。
 
@@ -482,17 +526,15 @@ tdx.ExHosts = tdx.ExHosts.Sort()
 
 超时是整轮测速的时间上限（默认一秒），按 TCP 连接耗时排序；全不可用或输入为空时返回空列表，不使用默认地址，也不无限等待第一个可用地址。测速仅检查 TCP 建连，不代表行情握手或查询成功。
 
-### 更新工具与元数据查询
+### 元数据查询与调度
 
-manage 已删除。codes、gbbq、workday 只处理调用方提供的数据，元数据获取与持久化统一由 pull 和 storage 完成。lib/update 只提供定时工具 StartTimer；它仍会立即执行一次，再启动定时任务，其停止函数必须由调用方持有。
+manage 已删除。独立模块的 `metadata` 只处理调用方提供的数据。元数据由 `pull` 获取，应用决定何时刷新及是否持久化。
 
 HTTP 元数据客户端只提供 New 和 FetchCodes/FetchGbbq，不持有后台任务或查询缓存；取消由请求 context 控制，应用安排调度和发布。外部 HTTP 数据请求（代码/股本缓存、同花顺、新浪和股本文件下载）默认总超时 30 秒；非成功状态、畸形同花顺响应，以及新浪复权因子中的空记录、非法数字、NaN 或无限值均返回错误。
 
-`lib/zip.Encode` 拒绝源文件与目标文件相同的路径、硬链接或符号链接，检查失败不会截断源文件；压缩写入及关闭错误会返回调用方。
+`tdx-pull` 的内置代码解析复用 SDK 协议层校验：扩展代码最多 9 字节，美股须含字母，期货合约须同时含字母和数字，期货类指数接受 `qhz.IMCI`。`CodeKey()` 对已注册品种输出完整键，例如 `cff/future.IF2609`、`qhz/index.IMCI`、`csi/index.000300` 和 `wi/index.A_IXIC`。原有简称和路由键仍可查询，国际指数的 `wi.A_IXIC`、`global/index.A_IXIC` 仍使用 `global/index` 存储。沪市 880/881 板块的市场键为 `sh`，证券类别为 `protocol.SecurityBlock`。自定义市场保留自己的代码规则。
 
-内置 pull 代码复用协议层校验：扩展代码最多 9 字节，美股须含字母，期货合约须同时含字母和数字，期货类指数接受 `qhz.IMCI`。`CodeKey()` 对已注册品种输出完整键，例如 `cff/future.IF2609`、`qhz/index.IMCI`、`csi/index.000300` 和 `wi/index.A_IXIC`。原有简称和路由键仍可查询，国际指数的 `wi.A_IXIC`、`global/index.A_IXIC` 仍使用 `global/index` 存储。沪市 880/881 板块的市场键为 `sh`，证券类别为 `protocol.SecurityBlock`。自定义市场保留自己的代码规则。
-
-边界行为修正：`Merge241(n<=0)` 原样返回；`DoIncomes` 忽略负偏移，起始日期晚于全部数据时返回空。pull 的 `DayToPeriod` / `MinuteToPeriod` / `DayToCalendar` 直接合并原始浮点量价，保留超过三位小数及负价格；不再往返整数厘。美股代码主体统一转大写参与去重和文件定位。旧的小写美股库不会自动重命名，使用前应在停机备份后合并到大写文件名，包含相应 WAL/SHM；不要直接覆盖已有大写库。
+边界行为修正：`Merge241(n<=0)` 原样返回。pull 的 `DayToPeriod` / `MinuteToPeriod` / `DayToCalendar` 直接合并原始浮点量价，保留超过三位小数及负价格；不再往返整数厘。美股代码主体统一转大写参与去重和文件定位。旧的小写美股库不会自动重命名，使用前应在停机备份后合并到大写文件名，包含相应 WAL/SHM；不要直接覆盖已有大写库。
 
 
 `local.WriteMinute1` 仅在当日包含 15:00 收盘记录时补尾盘占位，盘中或部分日的数据原样编码；已有占位不会重复补入。
@@ -515,12 +557,10 @@ HTTP 元数据客户端只提供 New 和 FetchCodes/FetchGbbq，不持有后台�
 
 ## K 线拉取服务
 
-统一使用 `github.com/injoyai/tdx/v2/extend/pull`。使用内置市场时需要注册适配器：
+从[独立模块](#独立模块-tdx-pull)导入根包。内置市场通过 SDK 协议注册表自动适配，无需手动注册拉取任务。
 
 ```go
-import (
-    "github.com/injoyai/tdx/v2/extend/pull"
-)
+import pull "github.com/injoyai/tdx-pull"
 ```
 
 | 旧调用 | 新调用 |
@@ -538,7 +578,7 @@ import (
 
 日线查询返回 `[]*model.KlineDay`，分钟查询返回 `[]*model.KlineMinute`。拉取层直接使用统一 Client 的源时间、浮点价格和最小单位成交量（股票为股、期货为张），不再提取原始协议记录重复换算，不再受 `StandardResponse()` 的 uint16 条数限制。`protocol` 的价格和成交额也为浮点元值，不再乘 1000。
 
-Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 nil 的 0 为真实零。移除 AmountUnknown，新库不另加状态列。聚合仅在全部组成记录金额已知时求和，否则为 nil。旧库既有 0 保持非 nil 的 0，不自动推断为未知或重写历史。扩展原始持仓字节不会作为金额落库。源时间格式库的旧状态列不再映射或使用，不自动删列、改历史金额；过去自定义写入非零未知金额的记录需自行核对并重拉。示例见 [pull](../examples/pull/main.go)，完整服务说明见 [pull 文档](../extend/pull/README.md)。
+Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 nil 的 0 为真实零。移除 AmountUnknown，新库不另加状态列。聚合仅在全部组成记录金额已知时求和，否则为 nil。旧库既有 0 保持非 nil 的 0，不自动推断为未知或重写历史。扩展原始持仓字节不会作为金额落库。源时间格式库的旧状态列不再映射或使用，不自动删列、改历史金额；过去自定义写入非零未知金额的记录需自行核对并重拉。完整示例位于 `tdx-pull/examples/pull/main.go`，服务说明见该仓库的 `README.md`。
 
 行情参数和倍率通过 `Instrument.Rules()` 获取。可转债周月季年线解码量乘 1000，日线和日内乘 10；标准指数日、周、月、季、年线乘 100，日内 K 线、分时和分笔缺少可用的成交量，返回 `Volume=0`，成交额读 `Amount`。港股主板及香港基金日线和分钟线乘 100，美股日线和分钟线为股；港股和美股的周、月、季、年线分别乘 10000、100，并返回原币种成交额。报价及已确认数量口径的分时、分笔使用各自规则的 `VolumeScale`。港股指数 K 线统一量为 0，金额倍率为 1,000,000。
 
@@ -568,13 +608,13 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 
 ## 数据库支持
 
-`storage` 定义行情存储接口和可选的条件写入接口，SQLite 实现在主模块 `extend/storage/sqlite`。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
+`storage` 定义行情存储接口和可选的条件写入接口，SQLite 实现位于 `github.com/injoyai/tdx-pull/storage/sqlite`。sqlite.New(dir) 提供行情与元数据具体读写方法；Open(filename)、NewMetadata(db)、NewPull(dir,limit) 可独立使用；完成标记仅作为行情后端内部实现。其他行情后端由应用实现 BarStore；元数据持久化由应用决定。纯内存业务包不接收数据库或 Store。
 
 已移除 `pull.Config.TradeFallback` 和 `Service.TradeFallbackEnabled()`。删除原配置项，在需要补线的市场或品种上调用 `Use(protocol.TradeFallback)`。用 `rules.MinuteMiddlewares.Has(protocol.TradeFallback)` 判断当前证券是否启用补线。注册在进程内共享，内置市场默认不补线。任务去重标记的计算方式已变化，升级后同一窗口可能再执行一次增量更新。历史覆盖字段 `MinuteCoverage.TradeFallback` 保留，无需迁移。
 
 启用补线时，pull 通过 `GetKlineUntil(protocol.TypeKlineMinute, ...)` 取原生分钟，按交易日执行中间件。自定义客户端和测试替身须支持这个入口，拆竞价和补线共用当日分笔。
 
-自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。[分钟存储契约](storage.md#行情契约)
+自定义行情后端启用 `TradeFallback` 时，须实现 `storage.MinuteRangeStore`。分笔兜底在事务内核对原快照，并限定分钟替换范围。已有 `BarStore.SaveMinute` 的调用方式与删尾语义沿用。详见 `tdx-pull/docs/storage.md` 的“行情契约”。
 
 国际指数、期货类指数和期货的分钟增量从新到旧查找最后源日期中已存的分钟，命中第一根即停止，包含该根以接收更正。数据库仍按时间键排序。普通续拉不会扫描命中点之前的缺口，指定 `StartAt` 和 `EndAt` 可显式回补。
 
@@ -590,7 +630,7 @@ Amount 改为 *float64：Client 未提供金额时保存 nil／SQL NULL，非 ni
 
 ## 缓存目录由调用方配置
 
-Go 最低版本为 1.25.0。目录由 SQLite 后端或应用配置。旧元数据文件不会自动搬迁；旧日历缺少来源及覆盖范围，不自动转换为新日历。详见[存储说明](storage.md)。
+Go 最低版本为 1.25.0。目录由 SQLite 后端或应用配置。旧元数据文件不会自动搬迁；旧日历缺少来源及覆盖范围，不自动转换为新日历。详见 `tdx-pull/docs/storage.md`。
 
 ## 协议模型与 HTTP 输出
 
@@ -688,24 +728,24 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 
 `update` 表的名称与 Key/Time 列、行情数据库表列、`updated.db`、`min/` 数据目录均不变。JSON 名称与当前 Go 字段一致：`Reserved0..9`、`Store`、`ClientPool`，不再导出 Tracker，不保留旧拼写。协议原始字段的数值与单位不变。
 
-源码文件统一使用小写下划线：`codes_server.go`、`pull_trade.go`、`spider_sina.go`、`spider_ths.go`，第三方比例因子模型为 `extend/spider/factor.go`；扩展 HTTP handler 为 `handler_ex.go`，传输写入为 `conn_writer.go`，ZIP 工具为 `lib/zip/zip.go`，对应测试同步。跨市场示例统一使用 [GetKline](../examples/GetKline/main.go) 的证券前缀参数，原 UnifiedClient 独立示例已删除；真实扩展测试名称改为 `TestExLive`，原 `TDX_EXHQ_LIVE` 环境开关保持不变。
+早期源码统一采用小写下划线命名。拆库后，代码服务和分笔下载分别见 `tdx-pull/httpserver/metadata.go` 和 `tdx-pull/trade.go`。第三方比例因子模型为 `extend/spider/factor.go`；扩展 HTTP handler 为 `tdx-pull/httpserver/handler_ex.go`，传输写入为 `conn_writer.go`。跨市场示例统一使用 [GetKline](../examples/GetKline/main.go) 的证券前缀参数，原 UnifiedClient 独立示例已删除；真实扩展测试名称改为 `TestExLive`，原 `TDX_EXHQ_LIVE` 环境开关保持不变。
 
 ## 扩展功能按职责拆包
 
-以下入口从 `extend` 根包迁入职责子包。原函数、类型和常量已从根包移除，不提供兼容转发；直接使用子包以缩小依赖范围。
+以下入口从 `extend` 根包迁入 SDK 子包或独立模块。原函数、类型和常量已从根包移除，不提供兼容转发；直接使用子包以缩小依赖范围。
 
 | 旧入口 | 新入口（省略相同的函数或类型名） |
 |---|---|
 | `extend.ReadDay/ReadMinute1/ReadMinute5`、`WriteDay/WriteMinute1/WriteMinute5` | `extend/local` |
-| `extend.KlinesToCSV/TradesToCSV` | `extend/export` |
+| `extend.KlinesToCSV/TradesToCSV` | `github.com/injoyai/tdx-pull/export` |
 | `extend.NewPullTrade/PullTrade` | `pull.NewTrade/Trade` |
 | `extend.GetSinaFactor*`、`GetTHSDayKline*`、`Factor/Factors` 及新浪/同花顺常量 | `extend/spider` |
-| `extend.ListenCodesHTTP/ListenCodesAndGbbqHTTP` | `extend/httpserver.CodesHandler`；监听由应用管理 |
-| `extend.DialCodesHTTP/DialGbbqHTTP`、`CodesHTTP/GbbqHTTP` | `extend/metadata/httpclient.New` 和显式 FetchCodes/FetchGbbq |
+| `extend.ListenCodesHTTP/ListenCodesAndGbbqHTTP` | `httpserver.CodesHandler`；监听由应用管理 |
+| `extend.DialCodesHTTP/DialGbbqHTTP`、`CodesHTTP/GbbqHTTP` | `httpclient.New` 和显式 FetchCodes/FetchGbbq |
 
-完整 import 前缀为 `github.com/injoyai/tdx/v2/`，不再在 `extend` 根包重复导出类型；反射或 `%T` 获得的定义包路径会变为新子包。目录拆分后的进一步接口收敛见本文开头：CSV 直接接收统一业务数据，HTTP 刷新和监听改由应用管理。CSV 表头与 BOM、本地文件的价格/量/时间及占位规则保持不变。第三方比例因子仍不等于 `protocol.Factor` 仿射模型。
+`extend/local` 与 `extend/spider` 的导入前缀为 `github.com/injoyai/tdx/v2/`。其余入口按[独立模块导入表](#独立模块-tdx-pull)迁移。`extend` 根包不再重复导出这些类型。反射或 `%T` 获得的定义包路径会变为新子包。目录拆分后的进一步接口收敛见本文开头：CSV 直接接收统一业务数据，HTTP 刷新和监听改由应用管理。CSV 表头与 BOM、本地文件的价格/量/时间及占位规则保持不变。第三方比例因子仍不等于 `protocol.Factor` 仿射模型。
 
-`extend` 根包继续提供 `DoIncomes`。`protocol/unit.go` 的实现按职责拆入 `encoding.go`、`code.go`、`format.go`、`math.go` 和 `time.go`，包名、公开名称和算法不变。工具基础设施仍位于 `lib`，私有辅助函数跟随所属功能包，不新增通用 `utils` 包。详见 [扩展功能说明](../extend/README.md)。
+`protocol/unit.go` 的实现按职责拆入 `encoding.go`、`code.go`、`format.go`、`math.go` 和 `time.go`，包名、公开名称和算法不变。工具基础设施仍位于 `lib`，私有辅助函数跟随所属功能包，不新增通用 `utils` 包。详见 [扩展功能说明](../extend/README.md)。
 
 ## 开发版本接口收敛
 
@@ -713,13 +753,13 @@ SQLite 目录标记现为 `source-time-v2`；旧 `source-time-v1` 库不能继�
 
 - `pull` 的市场类型、常量与 `ToShares/FromShares` 直接使用 `protocol`；解析统一为 `pull.ParseCode`。完整市场键和简称输入都规范化为同一代码与文件名，例如 `sh.600000` 与 `sh/stock.600000` 均使用 `sh600000.db`，不自动搬迁旧文件。
 - 港股股票、基金和指数的 `Exchange.String()` 均返回 `hk`，`model.Code.Key()` 返回 `hk.00700`、`hk.02800`、`hk.HSI` 等点分隔代码。协议市场编号分别为 `31`、`49`、`27`。旧别名 `hi` 已删除。
-- `codes.NewSQLite/workday.NewSQLite` 已移除，使用 storage 后端读取快照，再通过 metadata.NewCodes/NewWorkday 构造查询；`DefaultCodes` 已移除。定时任务统一使用返回停止函数的 `update.StartTimer`。
+- `codes.NewSQLite/workday.NewSQLite` 已移除，使用 storage 后端读取快照，再通过 metadata.NewCodes/NewWorkday 构造查询；`DefaultCodes` 已移除。
 - `MQuote.Decode` 和 `ParseBlockFile` 直接返回解码错误，不保留忽略错误的包装或 `Checked` 双入口。
 - HTTP `/quote`、`/kline/*`、`/minute/*`、`/trade/*` 按证券前缀选择标准或已启用的扩展池，直接返回 Go 统一结果。`/code` 必须传 `count`，`start` 为 uint32；`/count` 返回整数。
 - 指数使用 `/kline/*`；移除 `/index/*` 和重复的扩展行情路由。市场发现使用 `/markets`，区间 K 线使用 `/kline/range`。保留 `/ex/count`、`/ex/instruments` 的原始协议全市场发现能力及 `/ex/quote_list` 的批量报价。
 - 数据库保留正常建表、原生/合成分钟覆盖语义、时区隔离与事务保护，不承诺旧库字段或数据口径自动迁移。
 
-详见 [HTTP 服务](../extend/httpserver/README.md)。
+详见 `tdx-pull/httpserver/README.md`。
 
 
 ## 价格统一为 float64
@@ -746,7 +786,7 @@ difference := math.Abs(k.High - k.Low)
 
 `KlineResp.Klines()` 直接转换统一记录，不再受旧 `protocol.KlineResp.Count uint16` 的 65535 条限制；仍校验标准来源、原始记录和非负整百股。`StandardResponse()` 的旧类型限制和标准行情 16 位偏移上限保留。扩展行情 K 线自动分页改用 32 位偏移，原有 `Client`、`KlineReader` 和 `MEx.FrameBars` 的签名不变。
 
-`pull.Config.EndAt` 留空时仍按增量更新。`Recheck` 允许重跑已完成的任务，单独调早 `StartAt` 仍可能跳过最后一条之前的缺口。例如已有 15:00、缺少 14:59 时，只启用 `Minute`，将 `StartAt` 和 `EndAt` 都设为该交易日，即可重新请求当天的分钟线。回补要求后端实现 `storage.MinuteRangeStore`，能补入的记录取决于行情源实际返回的数据。参见[分钟回补示例](../extend/pull/README.md#指定分钟回补区间)。
+`pull.Config.EndAt` 留空时仍按增量更新。`Recheck` 允许重跑已完成的任务，单独调早 `StartAt` 仍可能跳过最后一条之前的缺口。例如已有 15:00、缺少 14:59 时，只启用 `Minute`，将 `StartAt` 和 `EndAt` 都设为该交易日，即可重新请求当天的分钟线。回补要求后端实现 `storage.MinuteRangeStore`，能补入的记录取决于行情源实际返回的数据。参见 `tdx-pull/README.md` 的“指定分钟回补区间”。
 
 Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换算，随后可交给 metadata.Gbbq.QFQ/HFQ、`VWAP()` 和 `local.Write*`。股票原始量已为手，正常输入的结果不变；不能无损换算为整数手时返回错误。直接调用 `QFQ` / `HFQ` 仍保留输入量额，调用方须先归一化输入。CSV 入口改为直接接收统一 Client 的 List（股数）；复权或本地文件数据需要显式转换，不能直接传入协议整数手。
 
@@ -757,7 +797,7 @@ Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换
 
 ### 历史分笔下载并入 pull
 
-`extend/pulltrade` 包已删除，功能直接移入 `extend/pull`，不保留兼容转发或类型别名。
+`extend/pulltrade` 包已删除，当前使用 `tdx-pull` 根包，不保留兼容转发或类型别名。
 
 | 旧入口 | 当前入口 |
 | --- | --- |
@@ -765,33 +805,33 @@ Client 的 `KlineResp.Klines()` 返回整数手成交量，由统一成交量换
 | `pulltrade.PullTrade` | `pull.Trade` |
 | `downloader.Pull(ctx, m, code)` / `PullYear(ctx, m, year, code)` | 设置 downloader 的 Pool、Workday、CodeName，调用 `Pull(ctx, startYear, endYear, code)` / `PullYear(ctx, year, code)` |
 
-调用方将 import 改为 `github.com/injoyai/tdx/v2/extend/pull`，并更新构造函数和类型名。分笔请求、交易日遍历、错误传播、取消检查、CSV 路径、各周期合成及量额口径保持不变；CSV 编码仍由 `extend/export` 负责。该下载器直接使用调用方提供的连接池和交易日历，代码表仅用于导出名称，不引入 K 线 Service 的数据库和更新标记初始化。
+调用方改用 `import pull "github.com/injoyai/tdx-pull"`，并更新构造函数和类型名。分笔请求、交易日遍历、错误传播、取消检查、CSV 路径、各周期合成及量额口径保持不变；CSV 编码由 `github.com/injoyai/tdx-pull/export` 负责。该下载器直接使用调用方提供的连接池和交易日历，代码表仅用于导出名称，不引入 K 线 Service 的数据库和更新标记初始化。
 
-重导已有年度 CSV 时，交易日历还要提供 `Status(time.Time) (bool, bool)`，第二个返回值表示来源是否覆盖该日。`metadata.Workday` 已实现。仅有 `RangeYear` 的自定义日历仍可首次导出。覆盖不足、没有可替换的数据、旧 CSV 无法核对或分笔及任一周期分钟线的单日记录数减少时，返回错误并保留该证券当年的全部旧文件。详见[历史分笔下载](../extend/pull/README.md#历史分笔下载与-csv-导出)。
+重导已有年度 CSV 时，交易日历还要提供 `Status(time.Time) (bool, bool)`，第二个返回值表示来源是否覆盖该日。`metadata.Workday` 已实现。仅有 `RangeYear` 的自定义日历仍可首次导出。覆盖不足、没有可替换的数据、旧 CSV 无法核对或分笔及任一周期分钟线的单日记录数减少时，返回错误并保留该证券当年的全部旧文件。详见 `tdx-pull/README.md` 的“历史分笔下载与 CSV 导出”。
 
 ### pull 直接接入连接池与存储
 
 Config.Pool／ExPool 提供来源连接，Store 提供行情持久化。元数据获取仅需 Pool，不需要存储或行情市场注册。CodesStore、GbbqStore、WorkdayStore 接口及同名配置字段已删除；SQLite 的具体元数据读写方法保留，由应用显式调用。
 
-标准证券代码发现使用 ListCodes(ctx)，每轮固定一次；行情 Unit 可以继续自定义发现，不被框架按市场名强制替换。指定证券时跳过发现。股本与日历查询对象不传入行情服务。生命周期、错误处理和快照发布见[架构说明](data-architecture.md)。
+标准证券代码发现使用 ListCodes(ctx)，每轮固定一次；行情 Unit 可以继续自定义发现，不被框架按市场名强制替换。指定证券时跳过发现。股本与日历查询对象不传入行情服务。生命周期、错误处理和快照发布见 `tdx-pull/docs/data-architecture.md`。
 
 ### 请求取消、市场调度和同步输出
 
 `tdx.Client` 保留 72 个方法。`tdx.WithContext(ctx, client)` 建立共享连接的请求视图，`Pool.DoContext` 自动绑定。取消视图不结束原客户端重连生命周期，回调不得保留或关闭视图，也不得修改共享超时。首次连接总预算现为 30 秒（含重试与握手），查询 context 可以设置更短期限，SetTimeout 仍只配置单次请求。
 
-自定义行情市场需补充 Schedule() pull.Schedule 或 Config.Schedules 对应条目；内置市场的默认更新时点见 [pull 收盘后更新](../extend/pull/README.md#收盘后更新)。Schedule.Delay=0 表示不延迟。显式调度变化参与任务去重；原标记保留，不删除历史数据。空发现不写完成标记。自动证券池变化后，可更新 UniverseVersion 并重新构造服务以触发同窗口补拉。
+自定义行情市场需补充 Schedule() pull.Schedule 或 Config.Schedules 对应条目；内置市场的默认更新时点见 `tdx-pull/README.md` 的“收盘后更新”。Schedule.Delay=0 表示不延迟。显式调度变化参与任务去重；原标记保留，不删除历史数据。空发现不写完成标记。自动证券池变化后，可更新 UniverseVersion 并重新构造服务以触发同窗口补拉。
 
-pull 默认不创建终端进度条；需要展示时配置 OnProgress（见 examples/pull）。回调串行执行且 Completed 包含最终失败项，应及时返回且不能同步重入 Update。Retry 是每阶段最大尝试次数，适用于瞬时错误、日线与分钟快照冲突和分钟中间件版本变化。RetryDelay 默认五秒、倍增至最多三十秒。自定义可重试错误实现 Temporary() bool 并返回 true。
+pull 默认不创建终端进度条；需要展示时配置 OnProgress（见 `tdx-pull/examples/pull`）。回调串行执行且 Completed 包含最终失败项，应及时返回且不能同步重入 Update。Retry 是每阶段最大尝试次数，适用于瞬时错误、日线与分钟快照冲突和分钟中间件版本变化。RetryDelay 默认五秒、倍增至最多三十秒。自定义可重试错误实现 Temporary() bool 并返回 true。
 
 
 ## 更新选项、阶段事件与公开验收
 
 `Update(true)` 仍仅表示允许提前执行。新增 `UpdateWithOptions(ctx, pull.UpdateOptions{Recheck: true})`，在收盘允许窗口内忽略完成标记，再次执行原增量检查；提前复查同时设置 `AllowEarly: true`。不会重扫已覆盖历史或清空分钟空扫描缓存。复查失败不删除旧成功标记，再试继续使用 Recheck。
 
-`OnProgress` 和 `Progress` 保留原逐证券通知契约。新增 `Config.OnEvent` 接收阶段／市场终态，状态为 skipped、no_data、success、failed。第三方任务可实现 `ResultUnit`，提供最后一次尝试的记录数及最新源时间。仅实现 `Unit` 的任务无需修改，事件中 `Result.Known=false` 表示计数未知。Config 应使用带字段名的结构字面量。详见[公开契约](public-contracts.md)。
+`OnProgress` 和 `Progress` 保留原逐证券通知契约。新增 `Config.OnEvent` 接收阶段／市场终态，状态为 skipped、no_data、success、failed。第三方任务可实现 `ResultUnit`，提供最后一次尝试的记录数及最新源时间。仅实现 `Unit` 的任务无需修改，事件中 `Result.Known=false` 表示计数未知。Config 应使用带字段名的结构字面量。详见 `tdx-pull/docs/public-contracts.md`。
 
 以前未配置 `OnEvent` 时，更新会调用普通拉取方法。现在只要任务实现了 `ResultUnit`，更新就会调用结果方法。若自定义包装器嵌入了 `ResultUnit` 实现，原先只覆写了 `FetchDay` 或 `FetchMinute`，请同步覆写对应的 `FetchDayResult` 或 `FetchMinuteResult`，否则更新时会绕过包装器的自定义逻辑。
 
-其他存储后端导入 `extend/storage/storagetest`，以独立空测试数据集运行基础契约；设置 Fixture.Fail 可验证实际事务失败回滚，无故障钩子时三个事务用例显示 SKIP。[接入说明](../extend/storage/storagetest/README.md)。BarStore 及 Unit 原方法集不变。
+其他存储后端导入 `github.com/injoyai/tdx-pull/storage/storagetest`，以独立空测试数据集运行基础契约；设置 Fixture.Fail 可验证实际事务失败回滚，无故障钩子时三个事务用例显示 SKIP。接入说明见 `tdx-pull/storage/storagetest/README.md`。BarStore 及 Unit 原方法集不变。
 
 SQLite 为修复大小写／Unicode 文件名碰撞，目录格式升级到 source-time-v2。路径段保留小写 ASCII、数字及 `-_.`，其他字节编码为 `~hh`（含大写及 `~`）；`cff.IF2609` 的日线路径为 `cff/day/~49~462609.db`。**旧 source-time-v1 目录拒绝打开，使用新目录重新构建数据；不兼容、不自动迁移或清理旧目录。** 曾混写的旧文件无法靠文件名恢复证券身份。

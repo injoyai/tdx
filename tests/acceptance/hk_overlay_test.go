@@ -13,9 +13,6 @@ import (
 
 	"github.com/injoyai/ios"
 	"github.com/injoyai/tdx/v2"
-	"github.com/injoyai/tdx/v2/extend/model"
-	"github.com/injoyai/tdx/v2/extend/pull"
-	"github.com/injoyai/tdx/v2/extend/storage/sqlite"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -174,45 +171,4 @@ func TestHKFundMinuteRuleIsolation(t *testing.T) {
 	if got := *index.List[0].Amount; math.Abs(got-1000) > 0.01 {
 		t.Fatalf("港股指数成交额=%v, want 1000", got)
 	}
-
-	// 同一报文经 pull 适配器写入临时 SQLite，再按统一 MarketID+Code 回读。
-	store, err := sqlite.NewPull(t.TempDir(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	s, err := pull.New(&pull.Config{
-		Store: store, ExPool: singlePool[tdx.ExClient]{c}, StartAt: "20260101", Minute: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	unit, ok := pull.Get(protocol.MarketHKFund.String())
-	if !ok {
-		t.Fatal("缺少香港基金 pull 适配器")
-	}
-	code := model.Code{Market: protocol.MarketHKFund, Code: "02800"}
-	if err := unit.FetchMinute(s, code); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.QueryMinute(code, "", "")
-	if err != nil || len(rows) != 1 {
-		t.Fatal(rows, err)
-	}
-	if got, want := rows[0].Volume, 2*fundScale; got != want {
-		t.Fatalf("SQLite 分钟量=%d, want %d", got, want)
-	}
-	if rows[0].Close != 10 || rows[0].Open != 10 {
-		t.Fatalf("SQLite 价格字段=%+v", rows[0])
-	}
-}
-
-type singlePool[T tdx.CommonClient] struct{ c T }
-
-func (p singlePool[T]) DoContext(ctx context.Context, f func(T) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return f(tdx.WithContext(ctx, p.c))
 }

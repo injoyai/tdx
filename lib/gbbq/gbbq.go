@@ -18,8 +18,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/injoyai/tdx/v2/lib/zip"
 )
 
 /*
@@ -71,7 +69,7 @@ func Download(dir string) (string, error) {
 	}
 	decodeDir := filepath.Join(dir, "gbbq")
 	os.MkdirAll(decodeDir, 0777)
-	err = zip.Decode(zipFilename, decodeDir)
+	err = extractZIP(zipFilename, decodeDir)
 	return filepath.Join(dir, "gbbq", "gbbq"), err
 }
 

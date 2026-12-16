@@ -621,7 +621,8 @@ func TestHandshakeBeforeConcurrentWrites(t *testing.T) {
 				}()
 				return a, "pipe", nil
 			}
-			c, err := dialWith(context.Background(), dial, time.Second, setup, protocol.MHeart.Frame, func(*protocol.Response, any) (any, error) { return nil, nil }, WithRedial(), WithDebug(false))
+			ctx := context.Background()
+			c, err := dialWithContexts(ctx, ctx, dial, time.Second, setup, protocol.MHeart.Frame, func(*protocol.Response, any) (any, error) { return nil, nil }, WithRedial(), WithDebug(false))
 			if err != nil {
 				t.Fatal(err)
 			}

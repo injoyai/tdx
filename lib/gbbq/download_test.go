@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 )
@@ -11,6 +12,22 @@ import (
 type downloadTransport func(*http.Request) (*http.Response, error)
 
 func (t downloadTransport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
+
+func TestDownloadAndDecode(t *testing.T) {
+	file := writeArchive(t, t.TempDir(), "gbbq", 0600)
+	previous := downloadClient
+	t.Cleanup(func() { downloadClient = previous })
+	downloadClient = &http.Client{Transport: downloadTransport(func(*http.Request) (*http.Response, error) {
+		body, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})}
+	if rows, err := DownloadAndDecode(t.TempDir()); err != nil || len(rows) != 0 {
+		t.Fatalf("empty archive member: got %d records, err = %v", len(rows), err)
+	}
+}
 
 func TestDownloadTimeout(t *testing.T) {
 	previous := downloadClient

@@ -6,9 +6,6 @@ import (
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
-// DialClientFunc 创建行情客户端，创建方负责关闭其返回的资源。
-type DialClientFunc func() (Client, error)
-
 // KlineReader 是单页 K 线接口。
 // 只读取 K 线的消费者无需依赖完整 Client。
 type KlineReader interface {

@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/injoyai/tdx/v2"
-	"github.com/injoyai/tdx/v2/extend/model"
-	"github.com/injoyai/tdx/v2/extend/pull"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -16,17 +14,7 @@ func TestJSONUsesCurrentFieldNames(t *testing.T) {
 		current, removed string
 	}{
 		{tdx.Kline{}, "Time", "TradingDate"},
-		{model.KlineDay{}, "Time", "TradingDate"},
-		{model.KlineDay{}, "Time", "FloatStock"},
-		{model.KlineDay{}, "Time", "TotalStock"},
-		{model.KlineDay{}, "Time", "Turnover"},
-		{model.KlineMinute{}, "Amount", "AmountUnknown"},
 		{protocol.Quote{}, "Reserved0", "ReversedBytes0"},
-		{pull.Config{}, "Store", "Updated"},
-		{pull.Config{}, "Store", "Tracker"},
-		{pull.Config{}, "Store", "CodesStore"},
-		{pull.Config{}, "Store", "GbbqStore"},
-		{pull.Config{}, "Store", "WorkdayStore"},
 	} {
 		data, err := json.Marshal(tc.value)
 		if err != nil {

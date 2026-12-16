@@ -325,17 +325,13 @@ func (q *queries) GetKlineAll(category uint8, code string) (*KlineResp, error) {
 }
 
 func (q *queries) GetMinute(code string) (*MinuteResp, error) {
-	return q.getMinute("", code)
+	return q.source.minutePage("", code)
 }
 
 func (q *queries) GetHistoryMinute(date, code string) (*MinuteResp, error) {
 	if _, err := parseMarketDate(date); err != nil {
 		return nil, err
 	}
-	return q.getMinute(date, code)
-}
-
-func (q *queries) getMinute(date, code string) (*MinuteResp, error) {
 	return q.source.minutePage(date, code)
 }
 

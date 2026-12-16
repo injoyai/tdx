@@ -4,13 +4,15 @@
 
 所有市场由 SDK 维护者逐个写进源码。此次允许修改公共层，是为了把分散在调用方的市场判断迁回接口边界。后续增加同类市场时，按同一约定增加一个市场实现即可。全新的报文布局需要在协议层实现一次解码；新增公共业务操作属于单独的接口契约变更。
 
-**实施基线**：[github.com/injoyai/tdx，分支 codex/dev-v2，提交 87ba0d3](https://github.com/injoyai/tdx/tree/87ba0d3d5be804219219fcc2d3fa5e71cb462194)。本文所有源码路径均相对该仓库根目录。当前交付物是实施任务书；下列预期结果是修改后的验收条件。
+**实施基线**：[github.com/injoyai/tdx，分支 codex/dev-v2，提交 87ba0d3](https://github.com/injoyai/tdx/tree/87ba0d3d5be804219219fcc2d3fa5e71cb462194)。本文记录当时的实施任务及验收条件。
 
 > 本文保留当时的实施基线。当前每个“市场 + 品类”各自实现 `Market`，维护规则见[市场与品类规则](structure.md#市场与品类规则)，应用接入见[实现 protocol.Market](unified-client.md#实现-protocolmarket)。
+>
+> **拆库后复核**　下文以 `tdx-pull/` 开头的路径均位于[独立模块 tdx-pull](v2-migration.md#独立模块-tdx-pull)，其余源码路径相对 SDK 根目录。复现历史基线时，拉取实现位于原 `extend/pull`，模型、存储和 HTTP 实现位于原 `extend` 的对应子目录。
 
 ## 1. 开工与范围
 
-1. 在目标仓库读取 `AGENTS.md`、`PROJECT_RULES.md`、`MEMORY.md`、`docs/unified-client.md` 和 `docs/public-contracts.md`。运行下面的命令核对实际版本。若分支已有后续提交，对照文中的函数名复核现象，保留已合入的修复。
+1. 在目标仓库读取 `AGENTS.md`、`PROJECT_RULES.md`、`MEMORY.md`、`docs/unified-client.md` 和 `tdx-pull/docs/public-contracts.md`。运行下面的命令核对实际版本。若分支已有后续提交，对照文中的函数名复核现象，保留已合入的修复。
 2. 先做 T0 的规则归属和现有市场对照，再按 T1–T6 迁移调用链。每项先补离线用例，再改实现并复测。把保持现有行为的迁移和有意修正结果的变更分开验证。T2 的路由定义供 T3、T4 使用；T5 的无损换算供 T6 使用。
 3. **接入方式固定为源码内置。** 沿用各市场文件的 `init()` 和包内私有 `registerMarket`。生产改动围绕已有市场，用测试市场验证下一个市场的接入成本。外部市场注册 API、运行时加载、全量补齐市场和批量创建占位实现均在任务范围之外。现有 `pull.Register(Unit)` 只涉及拉取任务。SQLite 文件路径和已有市场 ID 属于持久化契约。
 
@@ -65,7 +67,7 @@ go test ./...
 
 ### T1　修复代码语法优先级和协议编号越界
 
-**入口**：`protocol/market/instrument.go` 的 `ParseInstrument`，`code.go` 的 `decodeCode / splitPrefix`，`exchange.go` 的 `ParseExchange`；下游包括 `extend/pull/code.go` 和 `extend/httpserver/query.go`。
+**入口**：`protocol/market/instrument.go` 的 `ParseInstrument`，`code.go` 的 `decodeCode / splitPrefix`，`exchange.go` 的 `ParseExchange`；下游包括 `tdx-pull/code.go` 和 `tdx-pull/httpserver/query.go`。
 
 **基线**：`WIX.US` 被解释为市场 12 的 `X.US`；`USB.US` 被解释为市场 74 的 `B.US`。`600000.257` 与 `600000.-255` 都因 uint8 回绕而进入上海。
 
@@ -75,7 +77,7 @@ go test ./...
 
 ### T2　统一协议选择，校验批量报价布局
 
-**入口**：`protocol/instrument_snapshot.go: QuoteProtocol`、`conn_query.go: protocolInstrument`、`client.go / conn_ex.go: GetQuoteList`、`protocol/model_ex.go: DecodeQuoteList`、`extend/httpserver/handler_ex.go: handleExQuoteList`。
+**入口**：`protocol/instrument_snapshot.go: QuoteProtocol`、`conn_query.go: protocolInstrument`、`client.go / conn_ex.go: GetQuoteList`、`protocol/model_ex.go: DecodeQuoteList`、`tdx-pull/httpserver/handler_ex.go: handleExQuoteList`。
 
 **改法**：已解析证券以注册的 `RouteInfo.Protocol` 选连接。兼容保留的 `InstrumentRules.Protocol` 从路由派生或显式校验一致。需要快照的代码从候选路由取得协议；只有候选协议一致才能在归属确定前选连接。保留港股显式编号、已导入归属、快照唯一匹配及未知代码报价探测的原有行为。
 
@@ -85,7 +87,7 @@ go test ./...
 
 ### T3　让分类与元数据校验消费注册表
 
-**入口**：`protocol/market/code.go` 的 `IsStock / IsETF / IsIndex`、各市场的 `Rules`、`extend/model/codes.go` 的 `StandardCode / ValidateCodes`、`extend/model/snapshots.go` 的 `CodeSnapshot.Validate / GbbqSnapshot.Validate`、`extend/pull/metadata.go: FetchCodes`。
+**入口**：`protocol/market/code.go` 的 `IsStock / IsETF / IsIndex`、各市场的 `Rules`、`tdx-pull/model/codes.go` 的 `StandardCode / ValidateCodes`、`tdx-pull/model/snapshots.go` 的 `CodeSnapshot.Validate / GbbqSnapshot.Validate`、`tdx-pull/metadata.go: FetchCodes`。
 
 **改法**：在便捷函数公开支持的品种范围内，先解析证券再按分类判断。保持标准板块可按指数识别及 ETF/LOF 现有范围，避免把所有基金一概视为 ETF。核对 `us.AAPL` 当前为 `SecurityOther` 的原因；只有可验证的品种信息才可用来细分，同一路由内证据不足的品种保留 `Other`。
 
@@ -95,7 +97,7 @@ go test ./...
 
 ### T4　将代码发现来源移入市场定义
 
-**入口**：`protocol/market/bj.go`、`conn_st.go: getStandardCodeAll / GetCount / GetCode`、`extend/pull/adapter_standard.go` 与 `adapter_block.go`。
+**入口**：`protocol/market/bj.go`、`conn_st.go: getStandardCodeAll / GetCount / GetCode`、`tdx-pull/adapter_standard.go` 与 `tdx-pull/adapter_block.go`。
 
 **改法**：标准列表分页、扩展全局名录过滤、压缩报表下载各复用现有实现。对于报表来源，让市场选择文件成员和解析方法。把北交所使用 `FileTdxBjMore` 与 `ParseTdxBjMore` 的对应关系放到其市场定义可选择的策略中；保持 Go 包依赖单向，避免 `protocol/market` 反向导入 `protocol`。可以在低层声明来源标识，在拥有解码器的层绑定已有函数。板块补录使用已确定的目标路由生成规范代码，避免重新猜测归属。
 
@@ -113,7 +115,7 @@ go test ./...
 
 ### T6　交易时段、竞价和分笔补线分别声明
 
-**入口**：`protocol/model_history_minute.go`、`protocol/market/standard.go`、`query.go` 的 `fixKlineTimes`、`protocol/market/auction.go`、`query.go: GetKlineMinuteUntil`、`extend/pull/adapter_standard.go` 与 `adapter_fallback.go`。
+**入口**：`protocol/model_history_minute.go`、`protocol/market/standard.go`、`query.go` 的 `fixKlineTimes`、`protocol/market/auction.go`、`query.go: GetKlineMinuteUntil`、`tdx-pull/adapter_standard.go` 与 `tdx-pull/adapter_fallback.go`。
 
 **改法**：区分三种时间用途。调度使用 `MarketInfo.TimeZone / CloseTime`；报文带时间时保留其来源语义；只有需要从序号推导分钟钟面的布局才使用交易时段规则。让已解析的市场规则随请求到达需要它的解码位置。沪深时段仍可共用一份定义。分别表达“支持拆竞价”和“允许用分笔补分钟”，补线使用对应品种的分笔数量、金额规则。标准日内 K 线按报文时分合页去重。沪深北共用午休修正规则，根据同日相邻记录校正上午末根的时间。
 
@@ -146,12 +148,13 @@ go test ./...
 | 拉取与存储 | pull 自动取得该市场适配器，经模拟连接拉取一条已知日线，写入临时 SQLite，再按同一 `MarketID + Code` 查询；逐字段核对时间、OHLC、量和可空金额 |
 | 兼容 | 港股 31/49/27 的路由、期货代码大小写、既有存储键及文件读回、`StandardResponse()` 原始单位和旧列表范围通过回归测试 |
 
-**执行**：分别运行对应包测试，最后在目标仓库根执行以下命令。默认测试使用本地模拟服务，需允许回环监听。采用构建标签或 overlay 的测试夹具，应在交付说明中附其独立运行命令，并实际执行一次。
+**执行**：将两个仓库加入同一 Go 工作区，以便下游使用本次修改的 SDK。以下命令假设两个仓库同级，在 SDK 根目录执行。默认测试使用本地模拟服务，需允许回环监听。采用构建标签或 overlay 的测试夹具，应在交付说明中附其独立运行命令，并实际执行一次。
 
 ```sh
 go test ./protocol/... ./
-go test ./extend/model ./extend/pull/... ./extend/storage/sqlite ./extend/httpserver ./tests/...
+go test ./tests/...
 go test ./...
+go -C ../tdx-pull test ./...
 ```
 
 **完成条件**：T0 的现有市场对照、T1–T6 的回归用例、香港基金单规则隔离验收和新增市场跨包验收均通过。交付说明列出单规则替换涉及的源文件、目标结果和各对照结果。检查最终差异，确保生产代码中没有出现 `zzq` 或对编号 200 的特判。同步更新 `docs/unified-client.md`、`docs/v2-migration.md` 和受影响的公开契约；特别注明非法编号、错误报价类别以及分钟量精度的行为变化。历史库若只保存过已截断的统一量，无法由现值推回余数，应说明影响范围和可选重拉方式。交付记录列出基线提交、实际测试命令、结果、样例来源和仍待真实数据确认之处。

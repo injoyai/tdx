@@ -184,7 +184,6 @@ func (ts Trades) Kline(t time.Time, last float64) *Kline {
 			k.Open = v.Price
 			k.High = v.Price
 			k.Low = v.Price
-			k.Close = v.Price
 		default:
 			k.High = conv.Select(k.High < v.Price, v.Price, k.High)
 			k.Low = conv.Select(k.Low > v.Price, v.Price, k.Low)

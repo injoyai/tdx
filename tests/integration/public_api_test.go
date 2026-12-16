@@ -6,9 +6,6 @@ import (
 	"testing"
 
 	"github.com/injoyai/tdx/v2"
-	"github.com/injoyai/tdx/v2/extend"
-	"github.com/injoyai/tdx/v2/extend/pull"
-	"github.com/injoyai/tdx/v2/lib/update"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -61,18 +58,16 @@ func TestConnectionHidesTransportState(t *testing.T) {
 
 func TestRiseRateUsesRatioAndAvailability(t *testing.T) {
 	for _, tc := range []struct {
-		base, close float64
-		available   bool
+		base, close, want float64
+		available         bool
 	}{
-		{10, 11, true}, {10, 10, true}, {10, 9, true}, {0, 1, false},
-		{10, math.NaN(), false}, {10, math.Inf(1), false}, {math.SmallestNonzeroFloat64, math.MaxFloat64, false},
+		{10, 11, 0.1, true}, {10, 10, 0, true}, {10, 9, -0.1, true},
+		{0, 1, 0, false}, {10, math.NaN(), 0, false}, {10, math.Inf(1), 0, false},
+		{math.SmallestNonzeroFloat64, math.MaxFloat64, 0, false},
 	} {
 		k := &protocol.Kline{Last: tc.base, Close: tc.close}
-		i := &extend.Income{Source: protocol.Kline{Close: tc.base}, Current: protocol.Kline{Close: tc.close}}
-		a, okA := k.RiseRate()
-		b, okB := i.RiseRate()
-		if okA != tc.available || okA != okB || a != b {
-			t.Fatal("cross-package rate differs", a, okA, b, okB)
+		if rate, ok := k.RiseRate(); rate != tc.want || ok != tc.available {
+			t.Errorf("last=%v close=%v: got (%v, %v), want (%v, %v)", tc.base, tc.close, rate, ok, tc.want, tc.available)
 		}
 	}
 	k := &protocol.Kline{Open: 10, Close: 11}
@@ -82,9 +77,4 @@ func TestRiseRateUsesRatioAndAvailability(t *testing.T) {
 	if rate, ok := (*protocol.Kline)(nil).RiseRate(); ok || rate != 0 {
 		t.Fatal("nil rate available")
 	}
-}
-
-// A variadic Update method is adapted without an object-specific Updater interface.
-func scheduleService(s *pull.Service) {
-	_, _ = update.StartTimer("0 0 9 * * *", 1, func() error { return s.Update() })
 }

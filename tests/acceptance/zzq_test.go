@@ -10,7 +10,6 @@ import (
 
 	"github.com/injoyai/ios"
 	"github.com/injoyai/tdx/v2"
-	"github.com/injoyai/tdx/v2/extend/model"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -136,13 +135,6 @@ func TestZZQStandardMarket(t *testing.T) {
 	}
 	if i.Exchange != 200 || i.StorageCode() != "zzq123456" {
 		t.Fatalf("解析结果=%+v", i)
-	}
-	row := &model.CodeModel{Exchange: "zzq", Code: "123456"}
-	if code := row.FullCode(); code != "zzq.123456" {
-		t.Fatalf("元数据查询代码=%q", code)
-	}
-	if err := model.ValidateCodes(model.CodeModels{row}); err != nil {
-		t.Fatal(err)
 	}
 	rules, ok := i.Rules()
 	if !ok || rules.Protocol != protocol.ProtocolStandard || rules.Security != protocol.SecurityStock {

@@ -5,11 +5,12 @@
 - **目录**：
   - 根包是 tdx SDK：client_interface.go 定义统一接口，client.go 为市场路由，conn_st.go / conn_ex.go 提供标准／扩展协议业务连接，conn.go 为内部传输，query.go 为共享查询。报价精度只在连接内部保存 Decimal。
   - `protocol/`：协议帧、编解码、市场规则及行情计算。
-  - `extend/`：基于 SDK 的扩展。pull 获取元数据快照并同步行情；model 提供业务记录与快照；metadata 集中提供 Codes、Gbbq、Workday 内存查询；metadata/httpclient 提供显式 HTTP 刷新；storage 仅定义行情 BarStore 契约，storage/sqlite 集中实现 SQLite/XORM。local、export、spider、httpserver 分别负责文件读写、CSV、第三方数据源和 HTTP 服务。应用负责组件组装、调度、快照发布及资源关闭，不恢复 manage。其他行情后端由应用实现 BarStore；元数据获取不绑定存储，持久化由应用选择，不内置 MySQL。
-  - `lib/`：原始股本文件解密、update、zip 工具。
-  - `examples/`：独立可运行示例，见 examples/README.md；`docs/` 保存接口、架构、迁移文档，图片集中在 docs/images。目录见 docs/structure.md，数据边界见 docs/data-architecture.md。
-- **依赖边界**　`protocol` 和根包 `tdx` 必须能脱离 `extend` 独立构建和使用。两者禁止依赖 `extend`，也禁止为兼容 `extend` 增设或保留字段、接口、序列化规则和行为分支。扩展所需的适配、兼容与迁移全部由 `extend` 自行处理。
-- **外部依赖**：真实连接通达信服务器（`Dial*`/`DialDefault`）；示例与测试大多需要联网，测试可能因行情服务器/数据源而异，失败时先排查网络与数据可用性。
+  - `extend/` 仅保留 `local` 本地行情文件和 `spider` 第三方数据源。
+  - 行情同步、业务模型、存储、CSV、元数据和 HTTP 服务归独立仓库 `github.com/injoyai/tdx-pull`。相关任务应在该仓处理，见[迁移说明](docs/v2-migration.md#独立模块-tdx-pull)。
+  - `lib/gbbq` 负责原始股本文件下载、解压和解密。定时任务由应用管理。
+  - `examples/`：独立可运行示例，见 examples/README.md；`docs/` 保存接口、架构和迁移文档。目录见 docs/structure.md。
+- **依赖边界**　`protocol` 和根包 `tdx` 必须能独立构建和使用。两者禁止依赖 `extend`，本仓禁止反向依赖 `tdx-pull`。扩展和同步所需的适配与迁移归调用方，禁止为此在 SDK 增设或保留字段、接口、序列化规则和行为分支。
+- **外部依赖**：真实连接通达信服务器（`Dial*`/`DialDefault`）；实连示例与显式启用的网络测试需要联网，测试可能因行情服务器/数据源而异，失败时先排查网络与数据可用性。
 
 ### 8.2 输出数据统一放 `./output/`（约定）
 
@@ -43,7 +44,7 @@
 
 - **一个市场简称一个文件，每个“市场 + 品类”组合一个独立的 `Market` 对象。** 例如 [sh.go](protocol/market/sh.go) 注册 `shBlock{}`、`shFund{}`、`shIndex{}`、`shBond{}`、`shStock{}`。共用的 `sh` 只提供路由资料和解析逻辑。同一简称下的对象一起注册，可以共享协议路由、名录、拉取任务和存储键。
 - 品类选择统一使用对象的 `Match(code string) bool` 方法，规则和单位由该对象的 `Rules` 声明。同一路由共用 `Resolve`，对规范化后的代码按注册顺序匹配。由协议编号确定品类的对象可嵌入 `allCodes`。禁止另建分类表，或根据 `Security` 在公共层推导倍率、竞价、跨午夜等行为。
-- **现有报文和规则字段能表达某个组合的差异时，生产代码只改对应市场文件。** 例如调整 `sh/block` 日线类型或倍率，只改 [sh.go](protocol/market/sh.go) 中 `shBlock.Rules` 的 `rules.Day`。不得为此改动其他组合共用的默认值，或在解码、Client、pull、存储中再按市场或品类判断。测试和契约文档随行为变化同步更新。
+- **现有报文和规则字段能表达某个组合的差异时，生产代码只改对应市场文件。** 例如调整 `sh/block` 日线类型或倍率，只改 [sh.go](protocol/market/sh.go) 中 `shBlock.Rules` 的 `rules.Day`。不得为此改动其他组合共用的默认值，或在解码、Client 和下游消费代码中再按市场或品类判断。测试和契约文档随行为变化同步更新。
 - 修改前先定位目标组合及共享规则的使用方。若确需新增报文解码、扩展公共规则或修复调用方未使用规则的问题，先说明现有机制的缺口和影响范围。验收时核对目标结果、同市场其他品类及复用同一默认值的其他市场，见[市场与品类规则](docs/structure.md#市场与品类规则)。
 
 ### 8.5 真实数据测试授权与限流

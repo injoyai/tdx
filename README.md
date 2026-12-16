@@ -6,7 +6,7 @@
 
 ---
 
-公开行为、兼容影响和适配验收见[扩展公开契约](docs/public-contracts.md)。
+`github.com/injoyai/tdx/v2` 提供通达信行情查询、协议解析和行情计算。行情同步、持久化、CSV 导出和 HTTP 服务已移至独立模块 `github.com/injoyai/tdx-pull`，见[导入路径迁移](docs/v2-migration.md#独立模块-tdx-pull)。
 
 ## 📚 参考资源
 
@@ -27,7 +27,7 @@
 | 分时成交 / 历史分时成交  | ✅ 已完成 | `GetTrade` `GetHistoryTrade`                    |
 | K线 / 历史K线 / 指数 | ✅ 已完成 | `GetKline*`（自动识别指数）                         |
 | 股本变迁(除权除息)     | ✅ 已完成 | `GetGbbq` `GetGbbqAll`                          |
-| 前/后复权(对齐通达信)   | ✅ 已完成 | `metadata.Gbbq.QFQ` `HFQ` `GetFactors`     |
+| 前/后复权(对齐通达信)   | ✅ 已完成 | `protocol.ApplyQFQ` `protocol.ApplyHFQ`     |
 | 集合竞价           | ✅ 已完成 | `GetCallAuction`                               |
 | 财务信息           | ✅ 已完成 | `GetFinanceInfo`                               |
 | F10 公司资料       | ✅ 已完成 | `GetCompanyCategory` `GetCompanyContent`        |
@@ -44,11 +44,13 @@
 
 ## 🚀 快速开始
 
-保留 5 个典型示例，见 [examples](examples/README.md)：实时报价、代码列表、跨市场 K 线、复权和拉取落库。
+[示例](examples/README.md)包含实时报价、代码列表和跨市场 K 线查询。
 
 日志使用标准库 `log/slog`，支持应用统一配置或通过 `WithLogger` 为连接单独设置，见 [日志说明](docs/unified-client.md#日志)。
 
-扩展功能按职责分包：本地文件使用 `extend/local`，CSV 导出使用 `extend/export`，行情拉取及历史分笔下载使用 `extend/pull`，第三方数据源使用 `extend/spider`，HTTP 缓存客户端使用 `extend/metadata/httpclient`，HTTP 服务使用 `extend/httpserver`。直接导入职责子包，详见 [包职责说明](extend/README.md)。
+本地行情文件读写使用 `extend/local`，第三方数据源使用 `extend/spider`。详见[扩展功能](extend/README.md)。
+
+处理原始股本文件时，导入 `github.com/injoyai/tdx/v2/lib/gbbq`，调用 `gbbq.DownloadAndDecode(dir)` 下载、解压并解密。已有解压后的文件时，将文件内容传给 `gbbq.Decode`。查询证券股本事件请用 `Client.GetGbbq`。
 
 跨市场行情可只创建一个业务对象，自动路由标准和扩展连接：
 
@@ -73,17 +75,9 @@ _ = a; _ = h; _ = f
 
 只用一种协议时，`DialDefault()` 返回 `*StConn`，实现 `StClient`。`DialExDefault()` 返回 `*ExConn`，实现 `ExClient`。两种连接查询报价、K 线、分时和分笔的方法相同，通用函数可接收 `CommonClient`。连接池按工厂的返回类型借出客户端，旧代码的调整见[迁移指南](docs/v2-migration.md#client-接口与单协议连接)。
 
-[`extend/pull`](extend/pull/README.md) 的 FetchCodes、FetchGbbq、FetchWorkdays 获取并校验元数据快照，UpdateContext 同步行情。只获取元数据时传入连接池即可；行情同步另需 BarStore。元数据由应用按需持久化，服务不自动建连或启动定时任务。
-
-[`metadata`](extend/metadata/README.md) 集中提供 Codes、Gbbq、Workday 三个独立的纯内存查询对象，构造时接收记录，不执行 I/O，不需要 Close。manage 已删除，应用负责组件组装、任务安排和资源关闭。共享业务模型位于 extend/model，设计与数据边界见[架构说明](docs/data-architecture.md)。
-
-可停止定时工具位于 [`lib/update`](lib/update/README.md)，应用可以选择使用。行情完成标记统一由 storage.BarStore 保存，SQLite 实现位于 storage/sqlite。
-
 当前 Go 模块为 `github.com/injoyai/tdx/v2`。从 v1 升级时，调用方需要将根包和所有子包的 import 路径同步改为 `/v2` 路径，例如 `github.com/injoyai/tdx/v2/protocol`。包名仍为 `tdx`，源码继续放在仓库根目录。参见 [Go 主版本升级规则](https://go.dev/doc/modules/major-version)。
 
-v2 已统一成交、60 分钟 K 线和行情拉取接口，并移除北交所官网取码入口。主模块使用 XORM，SQLite 实现在 [storage/sqlite](extend/storage/sqlite/README.md) 单独包中，随 tdx 一起发布；不提供 MySQL 实现，其他行情后端由用户实现 BarStore。storage/sqlite.New(dir) 可注入 pull.Config.Store；元数据通过具体方法由应用显式保存；纯查询包只接收数据。见 [存储接口说明](docs/storage.md)。旧接口替换方式及存量数据库说明见 [v2 迁移指南](docs/v2-migration.md)。
-
-K 线 `Time` 在日及更长周期返回日期，日内周期返回日期时分。美股日内 K 线使用纽约当地时间，自动处理夏令时。pull 使用 `Time` 作为主键。详见[时间与存储说明](docs/v2-migration.md#源时间交易日与真实时刻)。
+K 线 `Time` 在日及更长周期返回日期，日内周期返回日期时分。美股日内 K 线使用纽约当地时间，自动处理夏令时。详见[时间说明](docs/v2-migration.md#源时间交易日与真实时刻)。
 
 ```go
 package main
@@ -160,30 +154,31 @@ if b := protocol.SpBlockByName(sp, "中证2000"); b != nil {
 
 复权基于股本变迁(gbbq)的除权除息事件做**仿射变换** `price_adj = QFQMul × price_raw + QFQAdd`，
 结果**四舍五入到分(2 位小数)，与电脑端通达信桌面端逐日对齐**(含配股、大比例送转、股改停牌复合事件均已实盘核验)。
-成交量/额不复权。`metadata` 提供基于已有事件的内存查询与复权计算，使用时导入 `github.com/injoyai/tdx/v2/extend/metadata`。
+成交量和成交额保持原值。使用同一证券的股本变迁和日线计算复权因子。
 
 ```go
-// backend、ctx、c 由应用创建；事件经 pull.FetchGbbq 获取后由应用显式保存。
-snapshot, err := backend.LoadGbbq(ctx, []string{"sh.600519"})
+code := "sh.600519"
+gb, err := c.GetGbbq(code)
 if err != nil { return err }
-gb, err := metadata.NewGbbq(snapshot.Rows)
+resp, err := c.GetKlineDayAll(code)
 if err != nil { return err }
-resp, err := c.GetKlineDayAll("sh.600519")
+ks, err := resp.Klines()
 if err != nil { return err }
-ks, err := resp.Klines() // 将统一股数转换为指标／本地文件使用的整数手
-if err != nil { return err }
-qfq := gb.QFQ("sh.600519", ks)
-hfq := gb.HFQ("sh.600519", ks)
-_ = qfq
-_ = hfq
-fs := gb.GetFactors("sh.600519", ks)
-for _, f := range fs {
-    _ = f.QFQPrice(100)
+
+var events protocol.XRXDs
+for _, row := range gb.List {
+    if row.IsXRXD() {
+        events = append(events, row.XRXD())
+    }
 }
+fs := events.Pre(ks).Factors()
+qfq := protocol.ApplyQFQ(ks, fs)
+hfq := protocol.ApplyHFQ(ks, fs)
+_, _ = qfq, hfq
 ```
 
 > 行情价格统一使用 `float64`，标准协议模型的价格及成交额单位为元；跨市场业务结果使用证券原币种/报价单位，不做汇率换算。协议和文件中的整数尺度仅在读写边界转换。旧 `protocol.Price`、`Yuan` 及价格转换方法已移除，详见 [价格迁移说明](docs/v2-migration.md#价格统一为-float64)。
-> 完整演示见 [`GetQFQKline`](examples/GetQFQKline)。
+> 事件与复权因子的计算方式见[复权算法](docs/gbbq_除权除息与复权算法.md)。
 
 ---
 
@@ -369,13 +364,13 @@ MIT License - 详见 [LICENSE](LICENSE)
 
 ## 验证
 
-默认测试使用离线样本，覆盖协议解析、指标、导出与拉取存储：
+默认测试使用离线样本，覆盖行情查询、协议解析、指标计算和本地文件读写。
 
 ```sh
 go test ./...
 ```
 
-根包内部测试与源码同目录，按客户端、连接、查询、拨号和连接池归并；只依赖公开接口的跨包契约、元数据资源归属及数据一致性测试集中在 [`tests/integration/`](tests/integration/README.md)。`go test .` 仅运行根包测试，`go test ./...` 会包含跨包测试。
+`go test .` 仅运行根包测试，`go test ./...` 也会运行[跨包测试](tests/integration/README.md)。
 
 爬虫和扩展行情的实连测试需显式启用：
 
@@ -384,4 +379,4 @@ TDX_SPIDER_LIVE=1 go test ./extend/spider -run '^Test(GetSinaFactor.*|NewSpiderT
 TDX_EXHQ_LIVE=1 go test . -run '^TestExLive$'
 ```
 
-迁移存储配置或缓存目录前，请查看 [v2 迁移指南](docs/v2-migration.md)。源码与维护入口见 [目录说明](docs/structure.md)。
+升级 SDK 或迁移同步代码前，请查看 [v2 迁移指南](docs/v2-migration.md)。源码与维护入口见 [目录说明](docs/structure.md)。

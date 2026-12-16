@@ -6,8 +6,6 @@ import (
 	"errors"
 	"io"
 	"math"
-	"math/big"
-	"math/rand"
 	"reflect"
 	"testing"
 	"testing/iotest"
@@ -83,38 +81,6 @@ func TestReadFromFragmentedResyncAndFollowingFrame(t *testing.T) {
 	for n := 0; n < len(frame); n++ {
 		if got, err := ReadFrom(bytes.NewReader(frame[:n])); err == nil || got != nil {
 			t.Fatalf("accepted frame prefix %d", n)
-		}
-	}
-}
-
-func TestIntegerSqrtFullRange(t *testing.T) {
-	cases := []int64{-1, math.MinInt64, 0, 1, 2, 3, 4, 15, 16, 17, 1<<53 - 1, 1<<53 + 1, 3037000499*3037000499 - 1, 3037000499 * 3037000499, math.MaxInt64}
-	rng := rand.New(rand.NewSource(3))
-	for i := 0; i < 1000; i++ {
-		cases = append(cases, rng.Int63())
-	}
-	for _, x := range cases {
-		var want int64
-		if x > 0 {
-			want = new(big.Int).Sqrt(big.NewInt(x)).Int64()
-		}
-		if got := I64Sqrt(x); got != want {
-			t.Fatalf("sqrt(%d)=%d, want %d", x, got, want)
-		}
-	}
-}
-
-func TestFloatUnitAdvancesUnits(t *testing.T) {
-	for _, tc := range []struct {
-		value, want float64
-		unit        string
-	}{
-		{0, 0, ""}, {-1e9, -1e9, ""}, {10000, 10000, ""},
-		{10001, 1.0001, "万"}, {1e8, 10000, "万"}, {1e9, 10, "亿"}, {1e12, 10000, "亿"},
-	} {
-		v, u := FloatUnit(tc.value)
-		if v != tc.want || u != tc.unit {
-			t.Fatalf("FloatUnit(%g)=%g%s", tc.value, v, u)
 		}
 	}
 }
