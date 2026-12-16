@@ -2,8 +2,6 @@
 
 `tdx.NewClient()` 返回统一业务接口 `tdx.Client`，默认实现为 `*tdx.MarketClient`。一个业务对象按证券代码自动选择标准行情或扩展行情，返回同一组统一结果类型。单协议连接使用相同的 `Get*` 方法名、参数和返回结构。公开 `ExQuote/ExBars/ExMinute/ExHistMinute/ExTrade/ExHistTrade` 已移除，`ExQuoteList` 改名为 `GetQuoteList`；代码列表与数量使用统一 `GetCode/GetCodeAll/GetCount`，`ExMarkets` 改为 `GetMarkets`，`ExBarsRange` 收敛为 `GetKlineRange`，指数 K线查询并入 `GetKline*`。
 
-文中提到的 `pull`、`metadata`、存储及 HTTP 服务已迁入[独立模块 tdx-pull](v2-migration.md#独立模块-tdx-pull)。行情 HTTP 查询继续使用 SDK 的统一模型。只使用 Go 客户端时无需引入该模块。
-
 ## 使用
 
 ```go
@@ -40,7 +38,7 @@ bars, err := tdx.WithContext(ctx, c).GetKlineDayAll("sz.000001")
 
 ETF、可转债等标准报价需要价格精度元数据时，使用同一连接取得所属交易所代码表，仅缓存在该连接的 `StConn` 实现中，不依赖全局缓存、数据库或额外连接。已缓存代码复用精度，缺少代码时重新读取对应市场；缺失精度信息会返回错误，不猜测价格。
 
-标准连接通过可取消的报价门控保护各证券的 Decimal 缓存；并发查询等待门控时可由自己的 context 取消，不影响当前报价请求。缓存按交易所刷新并保留其他市场精度；不保存完整扩展代码索引。需要独立的标准证券索引时，可用 `github.com/injoyai/tdx-pull/metadata` 的 `metadata.NewCodes`。
+标准连接通过可取消的报价门控保护各证券的 Decimal 缓存；并发查询等待门控时可由自己的 context 取消，不影响当前报价请求。缓存按交易所刷新并保留其他市场精度；不保存完整扩展代码索引。
 
 ## 连接池与取消
 
@@ -65,7 +63,7 @@ return pool.DoContext(ctx, func(c tdx.ExClient) error {
 
 ## 日志
 
-SDK 日志使用标准库 [log/slog](https://pkg.go.dev/log/slog)。默认使用 slog.Default，SDK 不调用 slog.SetDefault；应用负责选择输出位置、格式和级别。NewRangeDial、地址测速、HTTP 服务和定时任务也使用应用的默认 slog 日志。
+SDK 日志使用标准库 [log/slog](https://pkg.go.dev/log/slog)。默认使用 slog.Default，SDK 不调用 slog.SetDefault；应用负责选择输出位置、格式和级别。NewRangeDial 和地址测速也使用应用的默认 slog 日志。
 
 可为标准／扩展连接设置独立日志：
 
@@ -93,7 +91,7 @@ WithLevel(LevelNone) 关闭通讯日志，LevelAll 允许全部通讯记录，In
 
 根目录保留需要访问包内实现的测试：`client_test.go` 验证统一门面、接口和结果转换；`conn_test.go` 验证共享传输及连接生命周期；`conn_query_test.go` 验证标准/扩展业务查询、代码列表和报表文件；`query_test.go` 验证分页、停止条件及历史日期检查。`dial_test.go`、`hosts_test.go`、`pool_test.go` 分别覆盖拨号、服务器地址和连接池。两类协议共用的表驱动用例保持在同一个文件中，管道模拟和协议收发辅助函数集中在 `test_helpers_test.go`；`conn_live_test.go` 集中实连测试及限流辅助函数，仍须通过原有环境变量显式启用。
 
-SDK 的公开接口、JSON 和本地数据一致性测试位于 [`tests/integration/`](../tests/integration/README.md)，市场规则验收位于 `tests/acceptance`。使用 `go test ./tests/...` 运行这些测试。涉及拉取、元数据和存储的集成测试在 `tdx-pull` 仓库运行。
+SDK 的公开接口、JSON 和本地数据一致性测试位于 [`tests/integration/`](../tests/integration/README.md)，市场规则验收位于 `tests/acceptance`。使用 `go test ./tests/...` 运行这些测试。
 
 ### 选择客户端
 
@@ -165,17 +163,17 @@ return err
 
 沪深北默认支持两种[简写](#市场中间件)。带市场简称时可省略点，如 `SH600000`、`sz000001`、`bj899050`。省略市场时只匹配六位数字的 A 股号段，`6` 开头归上海，`0` 或 `30` 开头归深圳，`92` 开头归北京。解析只判断号段，不核实证券是否上市。五位输入不会补零。B 股、指数、基金、转债和板块须指定市场，例如 `000001` 表示深圳股票，`sh.000001` 表示上证指数。
 
-沪深北简称按代码分类。沪深均支持 `stock`、`bshare`、`index`、`fund`、`bond`，上海还支持 `block`，北京支持 `stock`、`index`。品种键与分类必须一致，例如 `sh/index.600000` 报错。分类为 `other` 的代码用简称。品种键共享协议编号、调度与存储，例如 `sh/index.000001` 和 `sh.000001` 都使用市场 1，存入 `sh`。
+沪深北简称按代码分类。沪深均支持 `stock`、`bshare`、`index`、`fund`、`bond`，上海还支持 `block`，北京支持 `stock`、`index`。品种键与分类必须一致，例如 `sh/index.600000` 报错。分类为 `other` 的代码用简称。同一路由的品种键共享协议编号，例如 `sh/index.000001` 和 `sh.000001` 都使用市场 1。
 
 港美股和国际指数主体统一大写，期货和期货类指数主体保留大小写。港股股票、基金和指数统一使用简称 `hk`。扩展连接先查进程共享的证券归属表。对于归属未知的五位数字港股，连接按市场定义提供的候选编号 31、49 依次请求报价，核对响应的市场号和代码，并将其余字段全零的报价视为缺少归属证据。仅当一个候选返回有效报价时才能确认归属。发起探测的 `GetQuote` 直接使用这份报价。两边都无有效报价、两边都有有效报价或任一请求失败时返回错误。同一进程内的连接和连接池共享同一代码的探测过程。成功后只缓存市场归属，后续查询仍从各自的连接读取行情。失败结果不缓存。连接重建后仍可复用已确认的归属，不设固定有效期。已知路由时直接指定 `hk/stock`、`hk/fund` 或 `hk/index`。显式路由按该市场校验代码格式，不查询品种表来验证证券是否存在。
 
-`protocol.ParseInstrument` 做离线格式解析并返回 `{Exchange, Code}`。数字港股缺少协议编号时返回需要品种快照的错误，并列出候选编号。`protocol.ResolveInstrument(code, nil)` 可根据已导入或探测确认的归属离线解析五位数字港股简写。pull 处理配置和存储归属时也接受调用方提供的品种快照。已知编号可直接使用完整键，如 `hk/fund.00823`。单独传入 `hk` 查询市场列表时解析为主板 31。
+`protocol.ParseInstrument` 做离线格式解析并返回 `{Exchange, Code}`。数字港股缺少协议编号时返回需要品种快照的错误，并列出候选编号。`protocol.ResolveInstrument(code, nil)` 可根据已导入或探测确认的归属离线解析五位数字港股简写。也可通过 `protocol.ResolveInstrument(code, load)` 提供品种快照。已知编号可直接使用完整键，如 `hk/fund.00823`。单独传入 `hk` 查询市场列表时解析为主板 31。
 
 `Instrument.String()` 返回简称形式。`QueryCode()` 在多路由市场保留完整路由。`CodeKey()` 返回完整市场键形式，已声明品种键时带品种。`StorageCode()` 用于持久化，不能直接传给行情查询。
 
-美股市场 74 保留通达信品种名录中的特殊符号。除原有的点、连字符分隔形式外，还支持字母主体后接 `+`、`=`、`^`、`-`、`^-`、`+-` 或 `+` 加一个字母，如 `us.AAC+`、`us.AAC=`、`us.AIIA^` 和 `us.NE+A`。代码主体含后缀最多 9 字节。通过 HTTP 查询参数传递时，字面量 `+` 要编码为 `%2B`。
+美股市场 74 保留通达信品种名录中的特殊符号。除原有的点、连字符分隔形式外，还支持字母主体后接 `+`、`=`、`^`、`-`、`^-`、`+-` 或 `+` 加一个字母，如 `us.AAC+`、`us.AAC=`、`us.AIIA^` 和 `us.NE+A`。代码主体含后缀最多 9 字节。
 
-统一门面覆盖上表市场；期权、外汇、新三板、其他扩展市场和 `pull` 自定义市场不因存在市场枚举而自动获得支持。复用现有协议格式的市场可以注册市场对象。见 [注册行情市场](#注册行情市场)。未接入统一路由的市场可使用既有 `SendFrame` 配合 `protocol.MEx.Frame*` 请求，并按响应类型取原始结构；不再有公开的 `Ex*` Client 行情业务方法。
+统一门面覆盖上表市场；期权、外汇、新三板和其他扩展市场不因存在市场枚举而自动获得支持。复用现有协议格式的市场可以注册市场对象。见 [注册行情市场](#注册行情市场)。未接入统一路由的市场可使用既有 `SendFrame` 配合 `protocol.MEx.Frame*` 请求，并按响应类型取原始结构；不再有公开的 `Ex*` Client 行情业务方法。
 
 启用自动重连时，重连握手失败会在退避后继续尝试。首次握手失败直接返回错误。`WithRedial(false)` 禁用重连。`Close()` 停止重连，唤醒已发出请求且仍在等待响应的调用，返回 `net.ErrClosed`。
 
@@ -185,7 +183,7 @@ return err
 
 ### 市场中间件
 
-市场中间件统一用 `MarketID.Use` 注册。建议在启动时配置一次，进程内所有客户端、连接池和 pull 服务共享。每次调用都要检查返回的错误。
+市场中间件统一用 `MarketID.Use` 注册。建议在启动时配置一次，进程内所有客户端和连接池共享。每次调用都要检查返回的错误。
 
 | 目的 | 调用示例 | 生效方式 |
 | --- | --- | --- |
@@ -246,7 +244,7 @@ func addBJIndex(code, name string) error {
 查询在相关行情请求发出前校验支持范围。报价批量查询先检查全部证券，历史分笔在查询日线或月线前检查分笔支持范围。字段有可用声明时校验对应换算参数，规则中的倍率用于转换已声明的字段。
 
 
-`MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由和调度资料。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供供调度使用的 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空，拉取任务由调用方配置更新边界。
+`MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由、时区和收盘时间。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空。
 
 每个“市场 + 品类”组合由一个 `protocol.Market` 对象定义。例如 `sh/stock` 和 `sh/index` 分别声明行情规则，共用 `sh` 路由。内置和应用市场使用同一套[注册与校验规则](#注册行情市场)。所有市场键都有 `Use` 方法，注册时检查目标路由或品类的能力。扩展行情的当日和历史分笔都按具体品种的 `Trade.Nature` 解码方向和成交性质，原始编码保留在 `Extended.Nature`。
 
@@ -257,7 +255,7 @@ func addBJIndex(code, name string) error {
 | 港股、港股指数 | `Asia/Hong_Kong` | `16:10` | 留空 |
 | 美股 | `America/New_York` | `20:00` | `Asia/Shanghai` |
 
-对应关系依据 [IANA 地区时区表](https://data.iana.org/time-zones/tzdb/zone1970.tab)：北京时间为 `Asia/Shanghai`，香港为 `Asia/Hong_Kong`，美国东部为 `America/New_York`；[NYSE 交易时间说明](https://www.nyse.com/trade/hours-calendars) 明确采用美国东部时间。调用方可用 [`time.LoadLocation`](https://pkg.go.dev/time#LoadLocation) 加载时区，美股由纽约时区规则处理夏令时，不使用固定 UTC 偏移。直接查询行情无需配置调度。
+对应关系依据 [IANA 地区时区表](https://data.iana.org/time-zones/tzdb/zone1970.tab)：北京时间为 `Asia/Shanghai`，香港为 `Asia/Hong_Kong`，美国东部为 `America/New_York`；[NYSE 交易时间说明](https://www.nyse.com/trade/hours-calendars) 明确采用美国东部时间。调用方可用 [`time.LoadLocation`](https://pkg.go.dev/time#LoadLocation) 加载时区，美股由纽约时区规则处理夏令时，不使用固定 UTC 偏移。
 
 ```go
 info, _ := protocol.MarketUS.Info()
@@ -265,20 +263,20 @@ loc, err := time.LoadLocation(info.TimeZone)
 if err != nil {
     panic(err)
 }
-fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
+fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 ```
 
 扩展市场通过 `MarketSpec` 或 `MarketDef` 的 `SourceTimeZone` 声明报文时分所属的 IANA 时区，`TimeZone` 声明市场当地时区。同一市场的各品类共用声明，适用于日内 K 线、历史分时和历史分笔。来源时区留空时保留原始时分。
 
 日内 K 线保留报文日期，历史分笔保留请求日期。每条记录独立换算时分，分页不影响结果。若在来源时区的前一天、当天和后一天中无法唯一匹配市场日期，查询返回错误。K 线原始值可从 `Extended.Datetime` 或 `RangeExtended.Datetime` 读取。
 
-例如美股报文 `2026-12-14 00:00` 对应北京 12 月 15 日零点，统一 `Time` 为 `2026-12-14 11:00`。夏令时的 `2026-10-30 00:00` 对应 `2026-10-30 12:00`。分页回调、排序和 pull 均使用换算后的 `Time`。日及更长周期保持原有时间口径。
+例如美股报文 `2026-12-14 00:00` 对应北京 12 月 15 日零点，统一 `Time` 为 `2026-12-14 11:00`。夏令时的 `2026-10-30 00:00` 对应 `2026-10-30 12:00`。分页回调和排序均使用换算后的 `Time`。日及更长周期保持原有时间口径。
 
 扩展分时的原始分钟编号为 `Extended.Hour*60+Extended.Minute`，跨午夜后可继续递增。`GetHistoryMinute` 使用同一市场的 `SourceTimeZone` 和 `TimeZone`，按请求日期与连续分钟编号换算当地时分，保留请求日期和报文顺序。美股分时 09:30 对应一分钟 K 线的结束时间 09:31。未声明来源时区或调用无日期的 `GetMinute` 时，`Time` 返回源时区的 `HH:MM`。例如原油期货的编号 2339 对应 14:59，原始 `Hour` 为 38。分笔使用日内分钟编号，午夜回到零。
 
 例如查询美股 2026 年 12 月 14 日的历史分笔，报文时分 `23:59`、`00:00` 对应纽约当地 `10:59:00`、`11:00:00`，两条记录的 `Date` 都是 `20261214`。实时分笔没有日期，保留来源时区的时分。原始时分和成交标记见 `Extended.Hour`、`Extended.Minute` 和 `Extended.Nature`。
 
-`TimeZone` 也用于默认调度。覆盖 pull 的 `Schedules` 只改变更新时间。`CloseTime` 保存项目约定的当地收盘边界（`HH:MM`），美股包含盘后时段，不含更新延迟。pull 对港股股票、基金和指数默认延迟 20 分钟，允许从当地时间 `16:30` 起更新。其他有默认调度的市场延迟 5 分钟。更新按市场每日去重，详见 `tdx-pull/README.md` 的“收盘后更新”。这些元数据不包含节假日日历，也不保证行情源已覆盖全部盘后记录。
+`CloseTime` 保存项目约定的当地收盘边界（`HH:MM`），美股包含盘后时段。这些元数据不包含节假日日历，也不保证行情源已覆盖全部盘后记录。
 
 报价先解析全部输入再发送，标准品种合并请求，扩展品种顺序请求；结果保留原输入顺序与重复项。任何连接、请求或响应品种校验失败返回错误，不返回部分报价；标准请求超过 `uint16` 帧长上限会提前报错。批量报价列表的布局由市场路由声明（2=港股、3=期货）；未声明对应布局的请求报错，不按编号猜测。混合结果不保证来自同一瞬间。
 
@@ -296,9 +294,9 @@ fmt.Println(time.Now().In(loc)) // 查看调度时区的当前时间
 
 代码分页 `start` 为 `uint32`，表示指定市场内偏移，`count` 为 `uint16`，有效范围 1..1000。标准沪深协议每次最多 1000 项，按请求数量截取；沪深偏移超过 65535 提前报错。扩展品种按全局序号分页，再按 `Exchange` 过滤，分页偏移作用于过滤后的列表；统一 `GetCount` 返回指定市场数量，因此扩展数量和分页查询均会扫描全局列表，暂不引入跨查询缓存。超出列表的页返回空列表。北交所沿用 `zhb.zip/tdxbjmore.cfg`，其报表成员与解析器由市场定义选择，可能包括已分配未上市代码。未知代码来源不得回退为普通分页；报表成员缺失时返回包含市场与文件名的错误。列表不自动推断美股的股票/ETF/指数类别。
 
-`GetMarkets` 的 `Exchange` 包含协议市场编号 `Market`、名称、简称和 `Protocol`；扩展原始分类等字段保留在 `Extended`。标准单连接返回内置沪深北，扩展单连接返回服务器市场表；跨市场入口合并两者，只需建立扩展连接，发现失败不返回部分结果。发现市场不意味着对应行情路由已接入。旧扩展全局计数和全局列表分页可使用 `SendFrame` 与 `protocol.MEx.FrameCount/FrameInstrument`，历史 HTTP 接口及 pull 共用快照保持原语义。
+`GetMarkets` 的 `Exchange` 包含协议市场编号 `Market`、名称、简称和 `Protocol`；扩展原始分类等字段保留在 `Extended`。标准单连接返回内置沪深北，扩展单连接返回服务器市场表；跨市场入口合并两者，只需建立扩展连接，发现失败不返回部分结果。发现市场不意味着对应行情路由已接入。旧扩展全局计数和全局列表分页可使用 `SendFrame` 与 `protocol.MEx.FrameCount/FrameInstrument`。
 
-北交所保留通达信报表的顺序和名称，仅在末尾追加[指数名录](#北交所指数名录)中报表缺少的代码。`GetCodeAll(ExchangeBJ)`、`GetCount`、`GetCode` 和 `pull.Service.FetchCodes` 都使用合并后的列表。空报表、仅有注释、缺字段、市场错误或代码无效时，整次获取失败。`protocol.ParseTdxBjMore` 仍只宽松解析原始文本，不能用它判断全量快照是否完整。
+北交所保留通达信报表的顺序和名称，仅在末尾追加[指数名录](#北交所指数名录)中报表缺少的代码。`GetCodeAll(ExchangeBJ)`、`GetCount` 和 `GetCode` 都使用合并后的列表。空报表、仅有注释、缺字段、市场错误或代码无效时，整次获取失败。`protocol.ParseTdxBjMore` 仍只宽松解析原始文本，不能用它判断全量快照是否完整。
 
 `GetCodeAll` 获取沪深名录时，按每页实际返回的条数推进偏移。即使一页不足 1000 条，也继续请求，直到返回 0 条。中途请求或解码失败时返回错误，不返回部分名录。
 
@@ -319,7 +317,7 @@ stop := func(k tdx.Kline) bool { return k.Time <= "2025-01-06 09:31" }
 resp, err := client.GetKlineMinuteUntil("sh.600000", stop)
 ```
 
-**所有内置市场的分钟中间件默认为空。** 上面的查询默认保留原生 09:31，不拆出 09:30，也不请求分笔补线。需要这两项能力时，在查询前为对应市场注册。
+**所有内置市场的分钟中间件默认为空。** 上面的查询默认保留原生 09:31，不拆出 09:30。以下示例注册竞价拆分和分笔补线。客户端查询仅执行其中的竞价拆分，补线需直接调用 `tdx.MinuteDay.Run` 并提供回调。
 
 ```go
 for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, protocol.MarketBJ} {
@@ -329,7 +327,7 @@ for _, id := range []protocol.MarketID{protocol.MarketSH, protocol.MarketSZ, pro
 }
 ```
 
-**选择生效范围。** 市场步骤先执行，品种步骤随后执行。只想给沪市股票补线时，可以在启动时这样配置，沪市 ETF/LOF 仍然只拆竞价。
+**选择生效范围。** 市场步骤先执行，品种步骤随后执行。以下配置仅为沪市股票注册补线步骤，沪市 ETF/LOF 仍然只拆竞价。
 
 ```go
 if err := protocol.MarketSH.Use(protocol.SplitAuction); err != nil {
@@ -346,11 +344,11 @@ if err := protocol.MarketID("sh/stock").Use(protocol.TradeFallback); err != nil 
 
 `SplitAuction` 和 `TradeFallback` 都要求 `rules.SupportsAuction(route.Session)` 为真。品类须声明 `AuctionMinute=true`，使用标准协议和 `protocol.DomesticSession`，并支持一分钟分页。声明在 `Rules` 中的步骤和通过 `Use` 追加的步骤都受此约束。按路由注册时至少一个品类须支持，执行时只应用于符合条件的证券。按品类注册时直接检查该品类。
 
-自定义市场还需接入实际数据源。客户端拆分首分钟时需要历史分笔，pull 用分笔补线时还要能核对日线成交量。注册校验只判断竞价资格，未接入相应数据的市场会在请求或补线时返回错误。
+自定义市场还需接入实际数据源。客户端拆分首分钟时需要历史分笔，用分笔合成分钟线时还要能核对日线成交量。注册校验只判断竞价资格，未接入相应数据的市场会在请求或补线时返回错误。
 
 用 `instrument.Rules()` 读取实际列表。`rules.MinuteMiddlewares.Has(protocol.SplitAuction)` 表示已启用拆分。修改返回的切片不影响注册表。同一次查询按同一份规则处理各交易日。
 
-内置市场中，沪深北 A 股和沪深 ETF/LOF 支持这两个步骤。启用 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。普通客户端跳过 `TradeFallback`。`tdx-pull` 拉取分钟线时会按需执行已启用的补线步骤。
+内置市场中，沪深北 A 股和沪深 ETF/LOF 支持这两个步骤。启用 `SplitAuction` 后，遇到 09:31 会查询当日分笔，拆出 09:30 竞价。即使 `stop` 命中 09:31，结果也保留两条记录。
 
 自定义市场也可以直接在 `Rules` 中排列中间件。下面用标准股票规则在拆竞价后检查成交量。返回的步骤先于 `Use` 追加的步骤执行。
 
@@ -376,7 +374,7 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 - 声明了 `SourceTimeZone` 的市场按分钟线的当地日期选择实时或历史分笔。中间件用 `day.Date` 将实时分笔换算到与 `day.Bars` 相同的时区，历史分笔直接使用已换算的时间。例如纽约冬令时，北京时间次日 00:00 的分笔在中间件中显示为 11:00:00。单独调用 `GetTrade` 或 `GetTradeAll` 仍返回来源时区的时间。
 - 实际拆分和补线还需能够取得当日分笔。仅启用补线时，保留原生首分钟，合并结果仍须通过成交量核对。
 
-直接调用 `tdx.MinuteDay.Run` 时，`Bars` 使用统一业务单位，`First` 指向待拆的原生首分钟。传 `nil` 跳过补线。传入补线回调时，回调按日线业务量调用合成函数，将标准协议单位的 `protocol.Klines` 转为业务单位，与原生和本地记录合并后更新 `Bars`。具体实现见 `tdx-pull` 仓库的 `adapter_fallback.go`。
+直接调用 `tdx.MinuteDay.Run` 时，`Bars` 使用统一业务单位，`First` 指向待拆的原生首分钟。传 `nil` 跳过补线。执行 `TradeFallback` 时，回调可按日线业务量调用合成函数，将返回的 `protocol.Klines` 从标准协议单位转为业务单位后更新 `Bars`。
 
 #### 竞价拆分
 
@@ -396,7 +394,7 @@ rules.MinuteMiddlewares = []protocol.MinuteMiddleware{
 
 港股股票和基金的一分钟 K 线将原始数量乘 100，返回股数或份数，粒度仍为百股或百份。历史分时可保留更细的数量。K 线量为零时仍可能有成交，金额也可能非零。逐分钟量额的比值可能超出高低价区间，不能据此反推精确成交量或成交均价。
 
-实时和历史分笔的单页响应条数超过请求数量时返回错误。完整分笔按递增偏移查询，较早页放在结果前面。偏移超过 65535 或任一页失败时不返回部分结果。跨日 `Before/Full` 需要实现 `TradingCalendar.Range` 的对应市场日历，中国市场历史日历可使用 `github.com/injoyai/tdx-pull/metadata` 的 `*metadata.Workday`；不自动用沪深日历判断港美股或期货交易日。标准行情的月初、截止时刻和日历回传的日期统一按固定东八区处理。同一个截止时刻用不同的时区表示，结果相同。扩展行情沿用调用方的日历约定。每条历史分笔的 `Date` 为请求交易日期，夜盘自然日和未知价格尺度仍不推断。查询始于服务器最早可获取月线所在月份，不保证上市以来的全部历史。
+实时和历史分笔的单页响应条数超过请求数量时返回错误。完整分笔按递增偏移查询，较早页放在结果前面。偏移超过 65535 或任一页失败时不返回部分结果。跨日 `Before/Full` 需要实现 `TradingCalendar.Range` 的对应市场日历。SDK 不自动用沪深日历判断港美股或期货交易日。标准行情的月初、截止时刻和日历回传的日期统一按固定东八区处理。同一个截止时刻用不同的时区表示，结果相同。扩展行情沿用调用方的日历约定。每条历史分笔的 `Date` 为请求交易日期，夜盘自然日和未知价格尺度仍不推断。查询始于服务器最早可获取月线所在月份，不保证上市以来的全部历史。
 
 历史分笔 `GetHistoryTrade/GetHistoryTradeDay` 在请求前查询同代码、同交易日期的日线；`Before/Full` 逐日沿用此检查。没有对应日线时不发送分笔请求，返回保留证券及日期的空响应（`Count=0`）；日线查询失败直接返回带代码、日期的错误。整日分页仅在首个分笔请求前检查一次，单页查询每次检查，包括非零偏移。检查只要求日期存在，不以日线成交量判定；当天实时 `GetTrade/GetTradeAll` 保持原行为。较早日期可能需要多页日线查询；服务器不再保留对应日线时，即使分笔接口非空也会跳过，日线存在也不保证分笔内容准确。
 
@@ -438,7 +436,7 @@ func stockMinutes(c tdx.StClient, code string, dates []string) (protocol.Klines,
 
 ### 扩展品种发现
 
-通过 `Client.GetInstruments()` 获取扩展服务器可分页提供的全局品种表。查询不会自动更新[港股归属表](#港股归属表)。`MarketClient` 自动使用扩展连接，也可以直接调用 `ExConn.GetInstruments()`。`pull.Service.GetInstruments()` 仅在本轮更新内共享查询结果。分页扫描时检测到连接更换会返回可重试的 `io.ErrUnexpectedEOF`，重试从查询总数开始。
+通过 `Client.GetInstruments()` 获取扩展服务器可分页提供的全局品种表。查询不会自动更新[港股归属表](#港股归属表)。`MarketClient` 自动使用扩展连接，也可以直接调用 `ExConn.GetInstruments()`。分页扫描时检测到连接更换会返回可重试的 `io.ErrUnexpectedEOF`，重试从查询总数开始。
 
 当覆盖报告末尾的一页少于请求条数、下一页为空时，SDK 在同一连接复查最后读到的品种、首个空偏移、报告末条偏移和总数。复查通过后返回实际读取的品种，并在连接日志记录服务器、报告数和实读数。其他缺页、请求失败或复查矛盾仍返回错误。扩展市场的 `GetCodeAll`、`GetCode` 和 `GetCount` 使用这个可读列表。
 
@@ -464,7 +462,7 @@ if err := protocol.MarketHK.Use(protocol.FileStore("./output/markets")); err != 
 
 ## 注册行情市场
 
-应用启动时，用 `protocol.Register(markets...)` 一次注册同一市场简称下的所有品类对象。任一对象校验失败，整批都不会生效。注册后可直接调用 `GetKline`、`GetKlineDayAll`、`GetKlineMinuteAll` 等入口，`pull.New` 按路由自动选择标准或扩展适配器。拉取示例见 `tdx-pull/README.md` 的“复用 7727 日线和分钟 K 线”。
+应用启动时，用 `protocol.Register(markets...)` 一次注册同一市场简称下的所有品类对象。任一对象校验失败，整批都不会生效。注册后可直接调用 `GetKline`、`GetKlineDayAll`、`GetKlineMinuteAll` 等入口。
 
 普通 7727 市场可用 `protocol.NewMarket(protocol.MarketDef{...})` 构造，配置可由应用从文件读入。这种定义支持分页日线（4）和 1 分钟线（8）。`Key` 同时是代码前缀和存储键，例如 `demoex` 的查询输入为 `demoex.Aa12`。它以小写英文字母开头，后续可包含小写英文字母、数字、下划线和短横线。`CodePattern` 匹配完整代码并保留大小写，证券代码最多 9 字节。`DayVolumeScale`、`MinuteVolumeScale`、`DayAmountScale`、`MinuteAmountScale` 分别声明量额倍率。通用的 `AmountScale` 可同时指定两个周期的成交额倍率。倍率为 0 表示字段缺失。
 
@@ -528,7 +526,7 @@ func RegisterExample() error {
 
 `protocol.Products()` 列出可用的 `前缀/品类` 键。`protocol.MarketID("sh/fund").Product()` 返回协议编号 1 和 `SecurityFund`。同一编号不能重复注册同一品类。同一简称下，若某品类对应多个协议编号，使用各自的路由键，不生成有歧义的品类键。`SecurityOther` 也不生成品类键，例如 `us/stock` 仅为路由键。
 
-`protocol.Markets()` 列出拉取和存储使用的路由键，每个协议编号只出现一次。多路由须各有独立 ID，不能占用共享简称。多品类共享的路由不能占用品类键，单品类独占的路由可以与品类键相同，例如 `hk/index`。路由名称与其他编号的市场键或名称不得冲突，比较时统一转为 Unicode 小写。数字名称保留给协议市场编号。
+`protocol.Markets()` 按字典序列出已注册的路由键，每个协议编号只出现一次。多路由须各有独立 ID，不能占用共享简称。多品类共享的路由不能占用品类键，单品类独占的路由可以与品类键相同，例如 `hk/index`。路由名称与其他编号的市场键或名称不得冲突，比较时统一转为 Unicode 小写。数字名称保留给协议市场编号。
 
 ### 配置行情规则
 
@@ -562,7 +560,7 @@ func RegisterExample() error {
 - 国际指数 K 线返回指数点位，量为 0、金额为 nil，原始量额槽位保留在 `Extended` 或 `RangeExtended`。报价列表可经 `GetQuoteList` 获取原始字段，单品种报价、分时和分笔的统一数量接口返回错误。
 - 美股日线采用实际周期 4；AAPL 单根、多根请求对比及 MSFT 样本与独立报价确认量为股。原周期 9 的量值依请求数量变化，不能用固定乘数修复。
 - 美股、标准指数和板块指数的统一报价保留行情摘要，五档价量数组全零。原始 `Extended` 或 `Standard` 仍可用于检查报文槽位。
-- `GetQuote` 的标准报价只用 `Standard.Kline` 保存量价摘要。`Standard.Kline.Time` 为 Go 零值，直接用 `encoding/json` 编码会保留零值。报价文本和 HTTP `/quote` 省略该时间。`Standard.ServerTime` 保留 `Reserved0` 的十进制字符串，不能据此确定报价日期或新鲜度。
+- `GetQuote` 的标准报价只用 `Standard.Kline` 保存量价摘要。`Standard.Kline.Time` 为 Go 零值，直接用 `encoding/json` 编码会保留零值。报价文本省略该时间。`Standard.ServerTime` 保留 `Reserved0` 的十进制字符串，不能据此确定报价日期或新鲜度。
 - 沪深 ETF/LOF 标准报价按三位小数校准。仍需要动态精度的品种沿用代码表。
 - 沪深 ETF/LOF 的 `GetMinute` 和 `GetHistoryMinute` 返回的 `Minute.Price` 单位为元/份。`Standard.Price` 和 `StandardResponse()` 保留标准分时解码值，统一价格为该值的十分之一。例如原始解码价为 `40.77` 时，统一价格为 `4.077`。
 - K 线 `Amount` 为指针。标准行情、港股主板（市场 31）、香港基金（市场 49）、美股（市场 74）和港股指数的日线（扩展周期 4）、1/5/15/30/60 分钟线及周、月、季、年线返回原币种成交额。扩展成交额保留源协议的 float32 精度。协议不提供金额时为 nil。期货持仓、结算价等原始字段保留在 `Extended` 中。
@@ -573,14 +571,14 @@ func RegisterExample() error {
 - 标准日内 K 线的单页查询和协议解码保留报文时间。沪深北的 `All`、`Until`、`GetKlineRange` 在合页后按市场规则同步校正 `Time` 与 `Standard.Time`。其他市场默认保留原时间。
 - 对 1、5、15、30、60 分钟线，只有同一天相邻三根依次为「11:30 减一个周期、13:00、13:00 加一个周期」时，才把中间一根改为 11:30。例如 5 分钟线的 11:25、13:00、13:05 会变为 11:25、11:30、13:05。已有 11:30、前后缺根或跨日时保持原样。判断依据为记录日期，与程序运行日期无关。
 - 行情结果只保留源日期／日期时分、分时／分笔钟面时间及已确认的交易日；已移除 `TimeZone` 和 `Timestamp()`，不附加或生成 Unix 时间戳。不根据证券所在地猜测来源时区，不修改全局 `time.Local`。需要真实时刻转换时，由调用方在确认来源口径后自行处理。
-- 标准原始 `Kline.Time`／`Gbbq.Time`、本地文件及同花顺适配沿用 `protocol.Location()` 的固定东八区约定；原始日线的 15:00／00:00 是内部日期标签。pull 按源日期时分保存和查询，扩展不再按东八区生成 Unix。新存储格式及接口变更见 [迁移说明](v2-migration.md#源时间交易日与真实时刻)。
+- 标准原始 `Kline.Time`／`Gbbq.Time`、本地文件及同花顺适配沿用 `protocol.Location()` 的固定东八区约定；原始日线的 15:00／00:00 是内部日期标签。时间口径变更见 [迁移说明](v2-migration.md#源时间交易日与真实时刻)。
 - K 线和股本事件解码校验报文中的原始日期，日内 K 线同时校验分钟数。无效记录使整页返回错误。直接调用 `protocol.GetTime` 解析无效编码时得到零值。
 
 `Dial*` 返回的单协议连接与 `NewClient()` 门面共享基础行情与代码查询的名称、参数和返回结构。单连接绑定建连时的协议，查询另一类品种会返回协议不匹配错误，不会额外建连；混合市场查询使用 `NewClient()`。K线全部周期及 `All/Until`、完整分笔查询均返回统一类型；指数 K线自动选择解码，独立 `GetIndex*` K线入口已移除。`Until` 回调接收 `Kline`，标准跨页昨收保留在原始 `Standard.Last`。财务、除权、公司资料、集合竞价、板块及报表等标准能力已接入业务接口，门面自动选择标准连接，传入扩展品种时返回错误。这些方法只在 `StClient` 和 `Client` 中声明，使用标准返回类型。`GetFinanceInfo` 的财务金额按千元转元，股本按万股转换，股东户数保留原值。统一结果不是 `protocol.Klines`，不能直接传给现有指标、复权或存储方法；需要原始协议响应时调用 `StandardResponse()`；它保留标准协议的解码价格、时间和原始量单位，不转换扩展数据，并检查旧 uint16 数量上限。指标和本地文件编码使用下述 `Klines()` 整数手适配。K 线、分时和分笔都提供该方法；Count 按实际 List 长度生成，缺少 Standard 原始记录时返回错误。
 
 ## 指标与本地文件的量单位适配
 
-`KlineResp.StandardResponse()` 保留原始记录及其单位，适用于需要协议原始字段的复权等处理；标准指数的日内原始量字段保留协议值。`VWAP()` 与 `.day/.lc1/.lc5` 编码器需要整数手，应改用 `KlineResp.Klines()`；CSV 导出直接使用统一 Client 的 List（股数）：
+`KlineResp.StandardResponse()` 保留原始记录及其单位，适用于需要协议原始字段的复权等处理；标准指数的日内原始量字段保留协议值。`VWAP()` 与 `.day/.lc1/.lc5` 编码器需要整数手，应改用 `KlineResp.Klines()`。
 
 ```go
 r, err := c.GetKlineDay("sh.600000", 0, 100)
@@ -608,6 +606,4 @@ go test ./examples/... -run '^$'
 
 验证产物和发布版本固定样本对照保存在 `output/unified-client/`，该目录不提交。
 
-`tdx-pull/httpserver` 的标准和扩展行情路由都把请求上下文传给连接池，支持取消借用等待、响应等待和后续分页。
-
-跨日完整分笔在一轮查询中共用日线日期集合；没有对应日线的日期仍跳过，日线校验失败仍返回错误。独立历史分笔查询继续进行日期校验。行情完成标记通过 `storage.BarStore.SaveUpdate` 保存，`LoadUpdate` 只查询、不创建占位行，见 `tdx-pull/docs/storage.md`。
+跨日完整分笔在一轮查询中共用日线日期集合；没有对应日线的日期仍跳过，日线校验失败仍返回错误。独立历史分笔查询继续进行日期校验。

@@ -24,8 +24,8 @@ type MinuteDay struct {
 	auctionIndex int
 }
 
-// Run 按声明顺序处理 Bars。pull 在补线步骤按日线业务量调用合成函数，
-// 合并本地记录后将结果放回 Bars。传 nil 跳过补线。
+// Run 按声明顺序处理 Bars。补线时，fill 可将日线业务量传给合成函数，
+// 再将处理结果放回 MinuteContext.Bars。传 nil 跳过补线。
 func (d *MinuteDay) Run(fill func(*protocol.MinuteContext, func(int64) (protocol.Klines, error)) error) error {
 	rules := d.Rules
 	if rules == nil {

@@ -401,7 +401,7 @@ func (q *queries) getTrade(date, code string, start, count uint16, checkDay bool
 	return r, nil
 }
 
-// TradingCalendar 由调用方提供证券对应市场的交易日；中国市场历史日历使用 metadata.Workday。
+// TradingCalendar 由调用方提供证券对应市场的交易日。
 type TradingCalendar interface {
 	Range(start, end time.Time, visit func(time.Time) bool)
 }

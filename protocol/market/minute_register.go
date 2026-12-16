@@ -102,7 +102,7 @@ func (reg minuteRegistration) apply(steps MinuteMiddlewares, auction bool) Minut
 	return steps
 }
 
-// MinuteIdentity 返回路由及其品种的运行时中间件配置，供 pull 区分更新任务。
+// MinuteIdentity 返回路由及其品种的运行时分钟中间件配置标识。
 // 进程内版本号不参与持久化。自定义函数只记录位置，无法推断闭包的业务语义。
 func (m ID) MinuteIdentity() string {
 	ex, ok := m.Exchange()

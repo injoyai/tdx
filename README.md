@@ -6,7 +6,7 @@
 
 ---
 
-`github.com/injoyai/tdx/v2` 提供通达信行情查询、协议解析和行情计算。行情同步、持久化、CSV 导出和 HTTP 服务已移至独立模块 `github.com/injoyai/tdx-pull`，见[导入路径迁移](docs/v2-migration.md#独立模块-tdx-pull)。
+`github.com/injoyai/tdx/v2` 提供通达信行情查询、协议解析和行情计算。
 
 ## 📚 参考资源
 

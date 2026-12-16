@@ -15,4 +15,4 @@ go test ./tests/integration
 go test -race ./tests/integration
 ```
 
-`go test ./...` 会包含这些用例。`go test .` 只运行根包测试。行情同步、元数据、导出和 SQLite 的跨包测试位于独立项目 `tdx-pull` 的 `tests/integration/` 目录。
+`go test ./...` 会包含这些用例。`go test .` 只运行根包测试。

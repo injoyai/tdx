@@ -93,7 +93,7 @@ type CommonClient interface {
 	GetKlineMinute(code string, start, count uint16) (*KlineResp, error)
 	// GetKlineMinuteAll 分页读取全部可用一分钟 K 线，排序同 GetKlineUntil，不拆分集合竞价。
 	GetKlineMinuteAll(code string) (*KlineResp, error)
-	// GetKlineMinuteUntil 按交易日执行品种声明的分钟中间件，跳过仅供 pull 使用的分笔补线。
+	// GetKlineMinuteUntil 按交易日执行品种声明的分钟中间件，跳过分笔补线。
 	// stop 不能为空，检查中间件处理前的原生分钟。启用拆分时，命中首分钟仍保留拆出的两条记录。
 	// 分笔无法与原生首分钟的价、量、额核对时，保留原 09:31 并返回零量额的 09:30 占位。
 	// 如需保留原生首分钟，使用 GetKlineUntil(protocol.TypeKlineMinute, code, stop)。

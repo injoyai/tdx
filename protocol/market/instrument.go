@@ -108,7 +108,7 @@ func (r registeredRoute) match(code string) (registeredMarket, bool) {
 	return registeredMarket{}, false
 }
 
-// StorageCode returns the code used with its market key in pull and storage.
+// StorageCode returns the code used with its market key for storage.
 func (i Instrument) StorageCode() string {
 	route, _ := routeFor(i.Exchange)
 	if route.Protocol == ProtocolStandard {
