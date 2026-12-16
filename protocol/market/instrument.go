@@ -81,8 +81,8 @@ func (i Instrument) Rules() (InstrumentRules, bool) {
 		if err != nil || rules.Security != object.kind {
 			return InstrumentRules{}, false
 		}
-	} else if m, ok := route.resolver().(domesticMarket); ok {
-		rules = m.unclassified()
+	} else if route.unclassified != nil {
+		rules = route.unclassified()
 	} else {
 		return InstrumentRules{}, false
 	}
@@ -315,10 +315,8 @@ func (r registeredRoute) resolve(code Code, snapshot InstrumentSnapshot) (Instru
 	if !ok || target.owner != r.owner || (code.Explicit() && i.Exchange != r.Exchange) {
 		return Instrument{}, fmt.Errorf("代码 %q 解析到了不匹配的协议市场 %d", code.Symbol, i.Exchange)
 	}
-	if _, found := target.match(i.Code); !found {
-		if _, domestic := target.resolver().(domesticMarket); !domestic {
-			return Instrument{}, fmt.Errorf("市场 %s 没有匹配代码 %q 的品类", target.ID, i.Code)
-		}
+	if _, found := target.match(i.Code); !found && target.unclassified == nil {
+		return Instrument{}, fmt.Errorf("市场 %s 没有匹配代码 %q 的品类", target.ID, i.Code)
 	}
 	return i, nil
 }

@@ -3,13 +3,31 @@ package market
 import (
 	"sync"
 	"testing"
-
-	"github.com/injoyai/tdx/v2/internal/markettest"
 )
+
+// appendMinutes 每次发布新映射，串行测试只需保存原映射的引用。
+func saveMinutes(t *testing.T) {
+	t.Helper()
+	marketMu.RLock()
+	saved := make(map[Exchange]map[SecurityKind]minuteRegistration, len(exchangeRoutes))
+	for ex, route := range exchangeRoutes {
+		saved[ex] = route.minutes
+	}
+	marketMu.RUnlock()
+	t.Cleanup(func() {
+		marketMu.Lock()
+		defer marketMu.Unlock()
+		for ex, minutes := range saved {
+			route := exchangeRoutes[ex]
+			route.minutes = minutes
+			exchangeRoutes[ex] = route
+		}
+	})
+}
 
 func TestMarketMinuteRegistration(t *testing.T) {
 	const stock ID = "sh/stock"
-	t.Cleanup(markettest.SnapshotMinutes())
+	saveMinutes(t)
 	check := func(code, want string) {
 		t.Helper()
 		i, err := ParseInstrument(code)
@@ -72,7 +90,7 @@ func TestMarketMinuteRegistration(t *testing.T) {
 
 func TestMarketMinuteConcurrentAppend(t *testing.T) {
 	const id ID = "sz/stock"
-	t.Cleanup(markettest.SnapshotMinutes())
+	saveMinutes(t)
 	i, err := ParseInstrument("sz.000001")
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +120,7 @@ func TestMarketMinuteConcurrentAppend(t *testing.T) {
 
 func enableTestMinutes(t *testing.T, steps ...Middleware) {
 	t.Helper()
-	t.Cleanup(markettest.SnapshotMinutes())
+	saveMinutes(t)
 	for _, id := range []ID{MarketSH, MarketSZ, MarketBJ} {
 		if err := id.Use(steps...); err != nil {
 			t.Fatal(err)
@@ -127,7 +145,7 @@ func TestDefaultMinuteMiddlewaresEmpty(t *testing.T) {
 }
 
 func TestMarketUseValidatesBatchBeforeAppend(t *testing.T) {
-	t.Cleanup(markettest.SnapshotMinutes())
+	saveMinutes(t)
 	step := SplitAuction
 	if MarketHK.Use(&step) == nil {
 		t.Fatal("pointer bypassed auction capability check")
@@ -189,6 +207,16 @@ func TestAuctionRegistrationChecksMinuteSupport(t *testing.T) {
 	i, err := ParseInstrument("dayonly/stock.123456")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 复用六位代码语法和股票规则的应用市场不能参与内置简写。
+	if id.Use(CompactCode) == nil || ID("dayonly/stock").Use(BareStock) == nil {
+		t.Fatal("应用市场意外启用了代码简写")
+	}
+	if _, err := ParseInstrument("dayonly123456"); err == nil {
+		t.Fatal("应用市场接受了直拼代码")
+	}
+	if stock, err := ParseInstrument("600000"); err != nil || stock.Exchange != ExchangeSH {
+		t.Fatal("应用市场改变了裸码归属", stock, err)
 	}
 	for _, key := range []ID{id, "dayonly/stock"} {
 		if key.Use(SplitAuction) == nil || key.Use(TradeFallback) == nil {

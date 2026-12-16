@@ -86,4 +86,12 @@ func (szBShare) Rules(Instrument) (InstrumentRules, error) {
 	return standardBaseRules(SecurityBShare).withLunchFix(), nil
 }
 
-func init() { registerDomestic(szFund{}, szIndex{}, szBond{}, szStock{}, szBShare{}) }
+func init() {
+	registerMarket(szFund{}, szIndex{}, szBond{}, szStock{}, szBShare{})
+	if err := MarketSZ.Use(CompactCode); err != nil {
+		panic(err)
+	}
+	if err := ID("sz/stock").Use(BareStock); err != nil {
+		panic(err)
+	}
+}

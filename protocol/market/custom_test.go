@@ -2,7 +2,9 @@ package market
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -190,6 +192,46 @@ type namedMarket struct {
 
 func (m namedMarket) Info() MarketSpec { return m.info }
 
+// 临时注册有原始协议默认值的编号，结束后恢复注册表。
+func preserveRegistry(t *testing.T) {
+	marketMu.RLock()
+	prefixes, routes := maps.Clone(prefixMarkets), maps.Clone(marketRoutes)
+	products, exchanges := maps.Clone(productMarkets), maps.Clone(exchangeRoutes)
+	ids, names := slices.Clone(markets), maps.Clone(exchangeNames)
+	stocks := maps.Clone(bareStocks)
+	marketMu.RUnlock()
+	t.Cleanup(func() {
+		marketMu.Lock()
+		defer marketMu.Unlock()
+		prefixMarkets, marketRoutes = prefixes, routes
+		productMarkets, exchangeRoutes = products, exchanges
+		markets, exchangeNames = ids, names
+		bareStocks = stocks
+	})
+}
+
+func TestRegisterReplacesRawExchangeName(t *testing.T) {
+	preserveRegistry(t)
+	oldName := ExchangeNQ.Name()
+	m, err := New(Definition{Key: "nq", Exchange: ExchangeNQ, CodePattern: "[A-Z]+"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := m.Info()
+	info.Route.Name = "自定义名称"
+	if err := Register(namedMarket{Market: m, info: info}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{" NQ ", info.Route.Name} {
+		if ex, err := ParseExchange(name); err != nil || ex != ExchangeNQ {
+			t.Errorf("ParseExchange(%q) = %d, %v", name, ex, err)
+		}
+	}
+	if _, err := ParseExchange(oldName); err == nil {
+		t.Errorf("注册后仍可通过旧名称 %q 查询", oldName)
+	}
+}
+
 type kindMarket struct {
 	Market
 	kind SecurityKind
@@ -252,6 +294,9 @@ func TestRegisterRejectsAmbiguousRouteNames(t *testing.T) {
 			}
 			if _, exists := routeFor(second.info.Route.Exchange); exists {
 				t.Error("失败的注册留下了路由")
+			}
+			if _, err := ParseExchange(second.info.Prefix); err == nil {
+				t.Error("失败的注册留下了市场简称")
 			}
 		})
 	}

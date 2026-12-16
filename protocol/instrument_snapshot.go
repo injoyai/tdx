@@ -1,8 +1,7 @@
 package protocol
 
 import (
-	"fmt"
-
+	"github.com/injoyai/tdx/v2/internal/route"
 	"github.com/injoyai/tdx/v2/protocol/market"
 )
 
@@ -52,27 +51,9 @@ func ResolveInstrument(input string, load func(InstrumentLookup) (InstrumentSnap
 // by the selected connection before an instrument request. A shared code whose
 // candidate routes disagree on the protocol must be given an explicit market.
 func QuoteProtocol(code string) (MarketProtocol, error) {
-	if lookup, needed := LookupInstrument(code); needed {
-		var selected MarketProtocol
-		for _, ex := range lookup.Exchanges {
-			route, ok := ex.Route()
-			if !ok {
-				return "", fmt.Errorf("候选行情市场 %d 尚未接入统一 Client", ex)
-			}
-			if selected == "" {
-				selected = route.Protocol
-			} else if route.Protocol != selected {
-				return "", fmt.Errorf("%s 的候选市场协议不一致（%s），请显式指定市场", lookup, lookup.Candidates())
-			}
-		}
-		return selected, nil
+	r, err := route.Parse(code)
+	if r.Protocol != "" {
+		return r.Protocol, nil
 	}
-	i, err := ParseInstrument(code)
-	if err != nil {
-		return "", err
-	}
-	if route, known := i.Exchange.Route(); known {
-		return route.Protocol, nil
-	}
-	return "", fmt.Errorf("行情市场 %d 尚未接入统一 Client", i.Exchange)
+	return "", err
 }

@@ -33,76 +33,74 @@ type quoteState struct {
 }
 
 func (c *StConn) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
-	return protocolInstrument(code, false)
+	i, info, err := instrumentInfo(code)
+	if err == nil && info.Protocol != protocol.ProtocolStandard {
+		err = protocolMismatch()
+	}
+	return i, info, err
 }
 
-func (c *StConn) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
+func (c *StConn) klinePage(req *klineRequest, start uint32, count uint16) (*KlineResp, int, error) {
 	if start > math.MaxUint16 {
-		return nil, errors.New("K线分页偏移超过协议 uint16 上限，历史未完整读取")
+		return nil, 0, errors.New("K线分页偏移超过协议 uint16 上限，历史未完整读取")
 	}
-	return c.GetKline(category, code, uint16(start), count)
-}
-
-// GetKline 请求标准 K 线，价格转换为浮点元值，并保留指数特有字段。
-func (c *StConn) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
-	if err := klineBounds(category, count); err != nil {
-		return nil, err
-	}
-	i, info, err := protocolInstrument(code, false)
+	i, rule := req.i, req.rule
+	out := &KlineResp{Instrument: i}
+	r, err := c.getStandardKline(rule.Category, i, uint16(start), count, rule.Kind, *req.info)
 	if err != nil {
-		return nil, err
-	}
-	rule := info.Kline(category, protocol.KlinePage)
-	out := &KlineResp{Instrument: i, Category: rule.Category}
-	scale, err := klineVolumeScale(i, rule)
-	if err != nil {
-		return nil, err
-	}
-	r, err := c.getStandardKline(out.Category, out.Instrument, start, count, rule.Kind, info)
-	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for _, k := range r.List {
 		v := standardKline(k)
-		if scale > 0 {
-			v.Volume, err = info.StandardKlineBusinessVolume(k.WireVolume(), rule.Category, rule.Kind)
+		if req.scale > 0 {
+			v.Volume, err = req.info.StandardKlineBusinessVolume(k.WireVolume(), rule.Category, rule.Kind)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 		} else {
 			v.Volume = 0
 		}
 		v.applyFields(rule.Fields)
-		v.Time = protocol.KlineTime(k.Time, out.Category)
+		v.Time = protocol.KlineTime(k.Time, rule.Category)
 		out.List = append(out.List, v)
 	}
 	if len(out.List) > int(count) {
-		return nil, errors.New("K线响应数量超过请求数量")
+		return nil, 0, errors.New("K线响应数量超过请求数量")
 	}
-	out.Count = len(out.List)
-	return out, nil
+	return out, len(out.List), nil
 }
 
 // GetQuote 获取标准五档报价，保持输入顺序及重复代码。
 func (c *StConn) GetQuote(codes ...string) ([]Quote, error) {
 	instruments := make([]protocol.Instrument, len(codes))
-	infos := make([]protocol.InstrumentRules, len(codes))
 	for j, code := range codes {
-		i, info, err := protocolInstrument(code, false)
+		i, _, err := c.instrument(code)
 		if err != nil {
 			return nil, err
 		}
 		if _, err := volumeScale(i); err != nil {
 			return nil, err
 		}
-		instruments[j], infos[j] = i, info
+		instruments[j] = i
 	}
+	return c.quotes(instruments)
+}
+
+func (c *StConn) quotes(instruments []protocol.Instrument) ([]Quote, error) {
 	if len(instruments) > (65535-12)/7 {
 		return nil, errors.New("标准报价请求超过协议 uint16 帧长上限")
 	}
-	out := make([]Quote, len(codes))
-	if len(codes) == 0 {
+	out := make([]Quote, len(instruments))
+	if len(instruments) == 0 {
 		return out, nil
+	}
+	infos := make([]protocol.InstrumentRules, len(instruments))
+	for j, i := range instruments {
+		info, ok := i.Rules()
+		if !ok {
+			return nil, fmt.Errorf("%s 的市场未定义行情规则", i)
+		}
+		infos[j] = info
 	}
 	quotes, err := c.standardQuotes(instruments, infos)
 	if err != nil {
@@ -215,22 +213,15 @@ func (c *StConn) GetCount(ex protocol.Exchange) (int, error) {
 	return int(r.Count), nil
 }
 
-func (c *StConn) minutePage(date, code string) (*MinuteResp, error) {
-	i, info, err := protocolInstrument(code, false)
-	if err != nil {
-		return nil, err
-	}
+func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.InstrumentRules) (*MinuteResp, error) {
+	var err error
 	rule := info.TimeShare
-	if err := checkTickRule(i, "分时", rule); err != nil {
-		return nil, err
-	}
-	code = i.QueryCode()
 	out := &MinuteResp{Instrument: i, Date: date}
 	var r *protocol.MinuteResp
 	if date == "" {
-		r, err = c.getStandardMinute(code)
+		r, err = c.getStandardMinute(i)
 	} else {
-		r, err = c.getStandardHistoryMinute(date, code)
+		r, err = c.getStandardHistoryMinute(date, i)
 	}
 	if err != nil {
 		return nil, err
@@ -253,15 +244,9 @@ func (c *StConn) minutePage(date, code string) (*MinuteResp, error) {
 	return out, nil
 }
 
-func (c *StConn) tradePage(date, code string, start, count uint16) (*TradeResp, error) {
-	i, info, err := protocolInstrument(code, false)
-	if err != nil {
-		return nil, err
-	}
+func (c *StConn) tradePage(date string, i protocol.Instrument, info *protocol.InstrumentRules, start, count uint16) (*TradeResp, error) {
 	rule := info.Trade
-	if err := checkTickRule(i, "分笔", rule); err != nil {
-		return nil, err
-	}
+	var err error
 	out := &TradeResp{Instrument: i, Date: date}
 	var r *protocol.TradeResp
 	if date == "" {
@@ -305,11 +290,16 @@ func (c *StConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if err != nil {
 		return nil, err
 	}
+	return c.standardRange(code, i, &info, from, to)
+}
+
+func (q queries) standardRange(code string, i protocol.Instrument, info *protocol.InstrumentRules, from, to time.Time) (*KlineResp, error) {
 	if _, err := klineVolumeScale(i, info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)); err != nil {
 		return nil, err
 	}
+	req := &klineRequest{category: protocol.TypeKlineMinute, code: code, i: i, info: info}
 	fromDay := from.Format(time.DateOnly)
-	out, err := c.readKlinePages(protocol.TypeKlineMinute, code, nil, fromDay)
+	out, err := q.readKlinePages(req, nil, fromDay)
 	if err != nil {
 		return nil, err
 	}
@@ -804,23 +794,19 @@ func (c *StConn) GetTdxHy() ([]*protocol.TdxHy, error) {
 }
 
 // getStandardMinute 获取标准分时数据,todo 解析好像不对,先用历史数据
-func (c *StConn) getStandardMinute(code string) (*protocol.MinuteResp, error) {
+func (c *StConn) getStandardMinute(i protocol.Instrument) (*protocol.MinuteResp, error) {
 	// 实时分时解析存疑，移植后暂统一走历史分时（去除原 unreachable 实现以过 vet）。
-	return c.getStandardHistoryMinute(time.Now().In(protocol.Location()).Format("20060102"), code)
+	return c.getStandardHistoryMinute(time.Now().In(protocol.Location()).Format("20060102"), i)
 }
 
 // getStandardHistoryMinute 获取标准历史分时数据
-func (c *StConn) getStandardHistoryMinute(date, code string) (*protocol.MinuteResp, error) {
-	f, err := protocol.MHistoryMinute.Frame(date, code)
+func (c *StConn) getStandardHistoryMinute(date string, i protocol.Instrument) (*protocol.MinuteResp, error) {
+	f, err := protocol.MHistoryMinute.Frame(date, i.QueryCode())
 	if err != nil {
 		return nil, err
 	}
-	cache := protocol.MinuteCache{Session: protocol.DomesticSession}
-	if i, err := protocol.ParseInstrument(code); err == nil {
-		if route, ok := i.Exchange.Route(); ok {
-			cache.Session = route.Session
-		}
-	}
+	route, _ := i.Exchange.Route()
+	cache := protocol.MinuteCache{Session: route.Session}
 	result, err := c.SendFrame(f, cache)
 	if err != nil {
 		return nil, err

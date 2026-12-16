@@ -42,7 +42,7 @@ func (c *MarketClient) WithContext(ctx context.Context) *MarketClient {
 		panic("tdx: nil context")
 	}
 	v := &MarketClient{marketState: c.marketState, requestCtx: ctx}
-	v.queries = &queries{source: v}
+	v.queries = &queries{client: v}
 	return v
 }
 func (c *MarketClient) requestContext() context.Context { return requestContext(c.requestCtx) }
@@ -74,6 +74,9 @@ func (c *ExConn) SendFrame(f *protocol.Frame, cache ...any) (any, error) {
 }
 
 func (q *queries) context() context.Context {
+	if q.client != nil {
+		return q.client.requestContext()
+	}
 	if source, ok := q.source.(interface{ requestContext() context.Context }); ok {
 		return source.requestContext()
 	}

@@ -2,6 +2,34 @@ package market
 
 import "testing"
 
+func TestFuturesRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		id       ID
+		exchange Exchange
+		category uint8
+	}{
+		{MarketCFF, ExchangeCFF, 3},
+		{MarketCZC, ExchangeCZC, 0},
+		{MarketDCE, ExchangeDCE, 0},
+		{MarketSHF, ExchangeSHF, 0},
+		{MarketGFE, ExchangeGFE, 0},
+	} {
+		i, err := tc.id.ParseInstrument("Ab12")
+		if err != nil || i.Exchange != tc.exchange || i.Code != "Ab12" || i.Kind() != SecurityFuture {
+			t.Errorf("%s 合约解析结果 %+v, %v", tc.id, i, err)
+		}
+		route, ok := tc.exchange.Route()
+		if !ok || route.ID != tc.id || route.QuoteListCategory != tc.category {
+			t.Errorf("%s 批量报价路由 %+v", tc.id, route)
+		}
+		for _, code := range []string{"ABC", "123"} {
+			if _, err := tc.id.ParseInstrument(code); err == nil {
+				t.Errorf("%s 接受了无效合约 %q", tc.id, code)
+			}
+		}
+	}
+}
+
 func TestHongKongMarketRoutes(t *testing.T) {
 	info, ok := MarketHK.Info()
 	if !ok || info.Prefix != "hk" || len(info.Routes) != 3 {

@@ -13,10 +13,6 @@ type fileStore struct {
 	err error
 }
 
-// FileStore saves assignments as <prefix>.json under dir. Use reports
-// configuration and loading errors before replacing the current store.
-func FileStore(dir string) Middleware { return WithStore(newFileStore(dir)) }
-
 func newFileStore(dir string) fileStore {
 	if dir == "" {
 		return fileStore{err: errors.New("证券归属目录不能为空")}

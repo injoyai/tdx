@@ -1657,3 +1657,50 @@ func TestExtendedTradeNatureByInstrument(t *testing.T) {
 		}
 	}
 }
+
+type countingMarket struct {
+	standardRouteMarket
+	calls atomic.Int32
+}
+
+func (m *countingMarket) Resolve(code protocol.MarketCode, snapshot protocol.InstrumentSnapshot) (protocol.Instrument, error) {
+	m.calls.Add(1)
+	return m.standardRouteMarket.Resolve(code, snapshot)
+}
+
+var countedMarket = &countingMarket{standardRouteMarket: standardRouteMarket{
+	Prefix: "counted", Route: protocol.RouteInfo{ID: "counted", Exchange: 213, Protocol: protocol.ProtocolStandard},
+}}
+
+func TestClientResolutionCount(t *testing.T) {
+	if _, ok := countedMarket.Route.ID.Exchange(); !ok {
+		if err := protocol.Register(countedMarket); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := marketTestClient(t, func(h, _ []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeHistoryMinute {
+			return make([]byte, 6)
+		}
+		return make([]byte, 2)
+	}, nil)
+	const code = "counted.123456"
+	// 标准分时和分笔的字符串封包接口还会校验一次代码。这里用空分笔响应隔离解码。
+	for _, tc := range []struct {
+		name  string
+		query func() error
+		want  int32
+	}{
+		{"K线", func() error { _, err := c.GetKlineDay(code, 0, 1); return err }, 1},
+		{"分时", func() error { _, err := c.GetMinute(code); return err }, 2},
+		{"分笔", func() error { _, err := c.GetTrade(code, 0, 1); return err }, 2},
+	} {
+		countedMarket.calls.Store(0)
+		if err := tc.query(); err != nil {
+			t.Fatal(tc.name, err)
+		}
+		if got := countedMarket.calls.Load(); got > tc.want {
+			t.Errorf("%s 调用 Resolve %d 次，预期最多 %d 次", tc.name, got, tc.want)
+		}
+	}
+}

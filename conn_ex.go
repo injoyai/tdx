@@ -14,6 +14,7 @@ import (
 
 	"github.com/injoyai/ios/v2"
 	"github.com/injoyai/ios/v2/client"
+	"github.com/injoyai/tdx/v2/internal/route"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -25,90 +26,76 @@ type ExConn struct {
 	requestCtx context.Context
 }
 
-// GetKline 请求扩展 K 线，保留持仓、结算价等扩展字段。
-func (c *ExConn) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
-	return c.klinePage(category, code, uint32(start), count)
-}
-
-func (c *ExConn) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
-	if err := klineBounds(category, count); err != nil {
-		return nil, err
-	}
-	i, info, err := c.instrument(code)
+func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*KlineResp, int, error) {
+	i, rule := req.i, req.rule
+	out := &KlineResp{Instrument: i}
+	page, err := c.getExtendedKline(rule.Category, i.Exchange.Uint8(), i.Code, start, count)
 	if err != nil {
-		return nil, err
-	}
-	rule := info.Kline(category, protocol.KlinePage)
-	out := &KlineResp{Instrument: i, Category: rule.Category}
-	scale, err := klineVolumeScale(i, rule)
-	if err != nil {
-		return nil, err
-	}
-	page, err := c.getExtendedKline(out.Category, i.Exchange.Uint8(), i.Code, start, count)
-	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if page.count > int(count) {
-		return nil, errors.New("K线响应数量超过请求数量")
+		return nil, 0, errors.New("K线响应数量超过请求数量")
 	}
 	for j := range page.bars {
 		k := &page.bars[j]
-		at, err := info.KlineTime(out.Category, k.Datetime)
+		at, err := req.info.KlineTime(rule.Category, k.Datetime)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		row := Kline{Time: at, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Extended: k}
-		if scale > 0 {
-			row.Volume, err = scaleVolume(int64(k.Trade), scale)
+		if req.scale > 0 {
+			row.Volume, err = scaleVolume(int64(k.Trade), req.scale)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 		}
 		if rule.AmountField == protocol.AmountInAmount {
 			amount := k.Amount * rule.AmountScale
 			if math.IsNaN(amount) || math.IsInf(amount, 0) {
-				return nil, fmt.Errorf("%s 扩展K线 %s 成交额无效", code, k.Datetime)
+				return nil, 0, fmt.Errorf("%s 扩展K线 %s 成交额无效", req.code, k.Datetime)
 			}
 			row.Amount = &amount
 		}
 		row.applyFields(rule.Fields)
 		out.List = append(out.List, row)
 	}
-	out.Count = len(out.List)
-	out.Skipped = page.count - out.Count
-	return out, nil
+	return out, page.count, nil
 }
 
 // GetQuote 逐品种获取扩展五档报价，任一请求失败不返回部分结果。
 func (c *ExConn) GetQuote(codes ...string) ([]Quote, error) {
-	instruments := make([]protocol.Instrument, len(codes))
-	var pending []int
+	routes := make([]route.Result, len(codes))
 	for j, code := range codes {
-		i, kind, err := quoteRoute(code)
+		r, err := quoteRoute(code)
 		if err != nil {
 			return nil, err
 		}
-		if kind != protocol.ProtocolExtended {
+		if r.Protocol != protocol.ProtocolExtended {
 			return nil, protocolMismatch()
 		}
-		if i.Code == "" {
-			pending = append(pending, j)
-		}
-		instruments[j] = i
+		routes[j] = r
 	}
-	quotes := make([]*protocol.ExQuote, len(codes))
-	for _, j := range pending {
-		i, _, quote, err := c.instrumentWithQuote(codes[j])
+	return c.quotes(routes)
+}
+
+func (c *ExConn) quotes(routes []route.Result) ([]Quote, error) {
+	quotes := make([]*protocol.ExQuote, len(routes))
+	for j, r := range routes {
+		if r.Pending == nil {
+			continue
+		}
+		i, quote, err := c.probeInstrument(*r.Pending)
 		if err != nil {
 			return nil, err
 		}
 		if _, err := volumeScale(i); err != nil {
 			return nil, err
 		}
-		instruments[j], quotes[j] = i, quote
+		routes[j].Instrument, quotes[j] = i, quote
 	}
-	out := make([]Quote, len(codes))
-	for j, i := range instruments {
+	out := make([]Quote, len(routes))
+	for j, r := range routes {
+		i := r.Instrument
 		q := quotes[j]
 		if q == nil {
 			var err error
@@ -185,26 +172,27 @@ func (c *ExConn) GetInstruments() ([]protocol.ExInstrument, error) {
 }
 
 func (c *ExConn) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
-	i, rules, _, err := c.instrumentWithQuote(code)
-	return i, rules, err
+	r, err := route.Parse(code)
+	if err != nil {
+		return protocol.Instrument{}, protocol.InstrumentRules{}, err
+	}
+	return c.resolve(r)
 }
 
-func (c *ExConn) instrumentWithQuote(code string) (protocol.Instrument, protocol.InstrumentRules, *protocol.ExQuote, error) {
-	i, err := protocol.ResolveInstrument(code, nil)
-	var quote *protocol.ExQuote
-	if err != nil {
-		if lookup, ok := protocol.LookupInstrument(code); ok {
-			i, quote, err = c.probeInstrument(lookup)
+func (c *ExConn) resolve(r route.Result) (protocol.Instrument, protocol.InstrumentRules, error) {
+	i := r.Instrument
+	if r.Pending != nil {
+		var err error
+		i, _, err = c.probeInstrument(*r.Pending)
+		if err != nil {
+			return i, protocol.InstrumentRules{}, err
 		}
-	}
-	if err != nil {
-		return i, protocol.InstrumentRules{}, nil, err
 	}
 	info, ok := i.Rules()
 	if !ok || info.Protocol != protocol.ProtocolExtended {
-		return i, info, nil, protocolMismatch()
+		return i, info, protocolMismatch()
 	}
-	return i, info, quote, nil
+	return i, info, nil
 }
 
 func (c *ExConn) probeInstrument(lookup protocol.InstrumentLookup) (protocol.Instrument, *protocol.ExQuote, error) {
@@ -302,15 +290,9 @@ func (c *ExConn) GetCount(ex protocol.Exchange) (int, error) {
 	return r.Count, nil
 }
 
-func (c *ExConn) minutePage(date, code string) (*MinuteResp, error) {
-	i, info, err := c.instrument(code)
-	if err != nil {
-		return nil, err
-	}
+func (c *ExConn) minutePage(date string, i protocol.Instrument, info *protocol.InstrumentRules) (*MinuteResp, error) {
+	var err error
 	rule := info.TimeShare
-	if err := checkTickRule(i, "分时", rule); err != nil {
-		return nil, err
-	}
 	out := &MinuteResp{Instrument: i, Date: date}
 	var ticks []protocol.ExMinuteTick
 	var day time.Time
@@ -342,15 +324,9 @@ func (c *ExConn) minutePage(date, code string) (*MinuteResp, error) {
 	return out, nil
 }
 
-func (c *ExConn) tradePage(date, code string, start, count uint16) (*TradeResp, error) {
-	i, info, err := c.instrument(code)
-	if err != nil {
-		return nil, err
-	}
+func (c *ExConn) tradePage(date string, i protocol.Instrument, info *protocol.InstrumentRules, start, count uint16) (*TradeResp, error) {
 	rule := info.Trade
-	if err := checkTickRule(i, "分笔", rule); err != nil {
-		return nil, err
-	}
+	var err error
 	out := &TradeResp{Instrument: i, Date: date}
 	var frame *protocol.Frame
 	var day time.Time
@@ -402,13 +378,21 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if err != nil {
 		return nil, err
 	}
+	r, err := route.Parse(code)
+	if err != nil {
+		return nil, err
+	}
+	return c.extendedRange(code, r, from, to)
+}
+
+func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) (*KlineResp, error) {
 	ctx := c.requestContext()
 	if _, ok := ctx.Deadline(); !ok {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		c = c.WithContext(ctx)
 	}
-	i, info, err := c.instrument(code)
+	i, info, err := c.resolve(r)
 	if err != nil {
 		return nil, err
 	}

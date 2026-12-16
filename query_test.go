@@ -397,7 +397,9 @@ func TestStandardMinuteLunchAcrossPages(t *testing.T) {
 }
 
 func TestMinuteVolumeKeepsRemainder(t *testing.T) {
-	enableTestAuction(t)
+	if !enableTestAuction(t) {
+		return
+	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -427,7 +429,9 @@ func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 }
 
 func TestMinute241AuctionConservesVolume(t *testing.T) {
-	enableTestAuction(t)
+	if !enableTestAuction(t) {
+		return
+	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -471,7 +475,9 @@ func TestMinute241AuctionConservesVolume(t *testing.T) {
 // TestMinute241WithoutAuction 固定无竞价成交时仍生成 09:30 记录，
 // 且拆分不修改 stop 回调已保存的首分钟记录。
 func TestMinute241WithoutAuction(t *testing.T) {
-	enableTestAuction(t)
+	if !enableTestAuction(t) {
+		return
+	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -515,7 +521,9 @@ func TestMinute241WithoutAuction(t *testing.T) {
 }
 
 func TestMinute241PreservesNativeBarWhenAuctionExceedsVolume(t *testing.T) {
-	enableTestAuction(t)
+	if !enableTestAuction(t) {
+		return
+	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -561,6 +569,7 @@ func splitTestAuction(t *testing.T, v Kline, trades []Trade) (Kline, Kline) {
 	if !ok {
 		t.Fatal("missing auction rules")
 	}
+	rules.MinuteMiddlewares = []protocol.MinuteMiddleware{protocol.SplitAuction}
 	rule, err := rules.Auction(i.Exchange)
 	if err != nil || rule == nil {
 		t.Fatal(rule, err)
@@ -662,7 +671,6 @@ func TestMinute241CorrectedVolumeExceedsRaw(t *testing.T) {
 }
 
 func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
-	enableTestAuction(t)
 	amount, auctionPrice, first, last := 3000.0, 9.0, 10.0, 11.0
 	original := Kline{
 		Time: "2026-10-09 09:31", Open: 9, High: 11, Low: 9, Close: 11, Volume: 300, Amount: &amount,
@@ -695,7 +703,6 @@ func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 }
 
 func TestMinute241MatchesNativeAmountPrecision(t *testing.T) {
-	enableTestAuction(t)
 	price := 10.123
 	for _, totalVolume := range []int64{100, 200} {
 		wireAmount := float64(float32(price * float64(totalVolume)))
@@ -745,7 +752,6 @@ func TestMinute241MatchesNativeAmountPrecision(t *testing.T) {
 }
 
 func TestMinute241RoundsExactAmountAtFloat32Midpoint(t *testing.T) {
-	enableTestAuction(t)
 	const auctionShares, continuousShares = 41700, 1600600
 	const exactAmount = (1005*auctionShares + 1022*continuousShares) / 100
 	t.Run("matching", func(t *testing.T) {
@@ -758,6 +764,9 @@ func TestMinute241RoundsExactAmountAtFloat32Midpoint(t *testing.T) {
 
 func checkMinute241Midpoint(t *testing.T, wireAmount float32, auctionShares, continuousShares int64, open, auctionAmount float64) {
 	t.Helper()
+	if !enableTestAuction(t) {
+		return
+	}
 	client := respondingTestClient(t, false, func(header, body []byte) []byte {
 		if binary.LittleEndian.Uint16(header[10:]) != protocol.TypeKline {
 			return []byte{2, 0, 0, 0, 0, 0, 0x35, 2, 0xad, 0x0f, 0xa1, 6, 0, 0, 0x3a, 2, 17, 0x86, 0xfa, 1, 0, 0}
@@ -1409,10 +1418,14 @@ type benchmarkKlineSource struct {
 	bars []Kline
 }
 
-func (s benchmarkKlineSource) klinePage(_ uint8, _ string, start uint32, count uint16) (*KlineResp, error) {
+func (s benchmarkKlineSource) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
+	return instrumentInfo(code)
+}
+
+func (s benchmarkKlineSource) klinePage(_ *klineRequest, start uint32, count uint16) (*KlineResp, int, error) {
 	end := max(0, len(s.bars)-int(start))
 	page := slices.Clone(s.bars[max(0, end-int(count)):end])
-	return &KlineResp{List: page, Count: len(page)}, nil
+	return &KlineResp{List: page}, len(page), nil
 }
 
 func BenchmarkKlineLongPagination(b *testing.B) {
@@ -1980,7 +1993,9 @@ func TestUnifiedHistoryCalendar(t *testing.T) {
 }
 
 func TestUnifiedAuctionMinute(t *testing.T) {
-	enableTestAuction(t)
+	if !enableTestAuction(t) {
+		return
+	}
 	c := respondingTestClient(t, false, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeKline {
 			if binary.LittleEndian.Uint16(b[12:14]) != 0 {
@@ -2012,16 +2027,17 @@ type marketMinuteSource struct {
 	calls int
 }
 
-func (s *marketMinuteSource) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
+func (s *marketMinuteSource) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
+	return instrumentInfo(code)
+}
+
+func (s *marketMinuteSource) klinePage(req *klineRequest, start uint32, count uint16) (*KlineResp, int, error) {
 	s.calls++
-	i, err := protocol.ParseInstrument(code)
-	if err != nil {
-		return nil, err
+	i := req.i
+	if req.category != protocol.TypeKlineMinute || start != 0 {
+		return nil, 0, errors.New("unexpected minute page")
 	}
-	if category != protocol.TypeKlineMinute || start != 0 {
-		return nil, errors.New("unexpected minute page")
-	}
-	return &KlineResp{Instrument: i, Category: category, Count: 1, List: []Kline{{Time: "2026-10-09 09:31", Close: 10}}}, nil
+	return &KlineResp{Instrument: i, List: []Kline{{Time: "2026-10-09 09:31", Close: 10}}}, 1, nil
 }
 
 func TestMarketMinuteWithoutAuction(t *testing.T) {

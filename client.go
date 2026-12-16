@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/injoyai/ios/v2/client"
+	"github.com/injoyai/tdx/v2/internal/route"
 	"github.com/injoyai/tdx/v2/protocol"
 )
 
@@ -180,7 +181,7 @@ func newMarketClient(options ...client.Option) *MarketClient {
 			closeDone: make(chan struct{}),
 		},
 	}
-	c.queries = &queries{source: c}
+	c.queries = &queries{client: c}
 	return c
 }
 
@@ -316,6 +317,10 @@ func instrumentInfo(code string) (protocol.Instrument, protocol.InstrumentRules,
 	if err != nil {
 		return i, protocol.InstrumentRules{}, err
 	}
+	return instrumentRules(i)
+}
+
+func instrumentRules(i protocol.Instrument) (protocol.Instrument, protocol.InstrumentRules, error) {
 	info, ok := i.Rules()
 	if !ok {
 		return i, info, fmt.Errorf("行情市场 %d 尚未接入统一 Client", i.Exchange)
@@ -323,122 +328,100 @@ func instrumentInfo(code string) (protocol.Instrument, protocol.InstrumentRules,
 	return i, info, nil
 }
 
-// 标准行情可在首次建连前校验换算规则。扩展行情的代码归属可能需要在线确认。
-func (c *MarketClient) quoteConnection(code string, check func(protocol.Instrument, protocol.InstrumentRules) error) (protocolClient, error) {
-	kind, err := protocol.QuoteProtocol(code)
-	if err != nil {
-		return nil, err
+// 扩展市场可能需要在线确认归属，后续查询复用探测时的连接。
+func (q *queries) resolveInstrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
+	if q.source != nil {
+		return q.source.instrument(code)
 	}
-	if kind == protocol.ProtocolStandard && check != nil {
-		i, info, err := instrumentInfo(code)
-		if err != nil {
-			return nil, err
-		}
-		if err := check(i, info); err != nil {
-			return nil, err
-		}
-	}
-	return c.connectionForProtocol(kind)
-}
-
-func (c *MarketClient) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
-	kind, err := protocol.QuoteProtocol(code)
+	r, err := route.Parse(code)
 	if err != nil {
 		return protocol.Instrument{}, protocol.InstrumentRules{}, err
 	}
-	if kind == protocol.ProtocolStandard {
-		return instrumentInfo(code)
+	if r.Protocol == protocol.ProtocolStandard {
+		return instrumentRules(r.Instrument)
 	}
-	link, err := c.connectionForProtocol(kind)
+	ex, err := q.client.extendedConn()
 	if err != nil {
 		return protocol.Instrument{}, protocol.InstrumentRules{}, err
 	}
-	return link.instrument(code)
+	q.source = ex
+	return ex.resolve(r)
 }
 
-// GetKline 使用公开 TypeKline* 常量；日线和一分钟别名按市场配置映射。
-func (c *MarketClient) GetKline(category uint8, code string, start, count uint16) (*KlineResp, error) {
-	return c.klinePage(category, code, uint32(start), count)
-}
-
-func (c *MarketClient) klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error) {
-	if err := klineBounds(category, count); err != nil {
-		return nil, err
+// 只有统一入口的标准市场需要等品种和单位校验通过后再建连。
+func (q *queries) connect() error {
+	if q.source != nil {
+		return nil
 	}
-	link, err := c.klineConnection(code, category, protocol.KlinePage)
+	st, err := q.client.standardConn()
 	if err != nil {
-		return nil, err
-	}
-	return link.klinePage(category, code, start, count)
-}
-
-func (c *MarketClient) klineConnection(code string, category uint8, mode protocol.KlineMode) (protocolClient, error) {
-	return c.quoteConnection(code, func(i protocol.Instrument, info protocol.InstrumentRules) error {
-		_, err := klineVolumeScale(i, info.Kline(category, mode))
 		return err
-	})
+	}
+	q.source = st
+	return nil
 }
 
-// quoteRoute 离线校验已知品种。需要在线确认归属时只确定协议，留给扩展连接探测。
-func quoteRoute(code string) (protocol.Instrument, protocol.MarketProtocol, error) {
-	i, err := protocol.ResolveInstrument(code, nil)
-	if err != nil {
-		kind, err := protocol.QuoteProtocol(code)
-		return protocol.Instrument{}, kind, err
+// quoteRoute 在建连前校验已知品种，待确认的品种在探测后再校验。
+func quoteRoute(code string) (route.Result, error) {
+	r, err := route.Parse(code)
+	if err == nil && r.Pending == nil {
+		_, err = volumeScale(r.Instrument)
 	}
-	route, _ := i.Exchange.Route()
-	_, err = volumeScale(i)
-	return i, route.Protocol, err
+	return r, err
 }
 
 // GetQuote 保持输入顺序（包括重复代码）；任一请求失败返回错误，不返回部分结果。
 func (c *MarketClient) GetQuote(codes ...string) ([]Quote, error) {
-	type batch struct {
-		kind    protocol.MarketProtocol
-		link    protocolClient
-		codes   []string
-		indexes []int
-	}
-	standard := batch{kind: protocol.ProtocolStandard}
-	extended := batch{kind: protocol.ProtocolExtended}
+	var standard []protocol.Instrument
+	var extended []route.Result
+	var stdIndexes, exIndexes []int
 	for j, code := range codes {
-		_, kind, err := quoteRoute(code)
+		r, err := quoteRoute(code)
 		if err != nil {
 			return nil, err
 		}
-		group := &standard
-		if kind == protocol.ProtocolExtended {
-			group = &extended
+		if r.Protocol == protocol.ProtocolExtended {
+			extended = append(extended, r)
+			exIndexes = append(exIndexes, j)
+		} else {
+			standard = append(standard, r.Instrument)
+			stdIndexes = append(stdIndexes, j)
 		}
-		group.indexes = append(group.indexes, j)
-		group.codes = append(group.codes, code)
 	}
 	// 2 字节通讯类型 + 10 字节固定请求体 + 每个标准品种 7 字节。
-	if len(standard.codes) > (65535-12)/7 {
+	if len(standard) > (65535-12)/7 {
 		return nil, errors.New("标准报价请求超过协议 uint16 帧长上限")
 	}
-	for _, group := range []*batch{&standard, &extended} {
-		if len(group.codes) == 0 {
-			continue
-		}
-		link, err := c.connectionForProtocol(group.kind)
+	var st *StConn
+	var err error
+	if len(standard) > 0 {
+		st, err = c.standardConn()
 		if err != nil {
 			return nil, err
 		}
-		group.link = link
 	}
-	// 先由扩展连接完成归属探测并复用报价，探测失败时不发送标准报价。
+	// 先完成扩展市场探测，探测失败时不发送标准报价。
 	out := make([]Quote, len(codes))
-	for _, group := range []*batch{&extended, &standard} {
-		if group.link == nil {
-			continue
-		}
-		quotes, err := group.link.GetQuote(group.codes...)
+	if len(extended) > 0 {
+		ex, err := c.extendedConn()
 		if err != nil {
 			return nil, err
 		}
-		for j, q := range quotes {
-			out[group.indexes[j]] = q
+		quotes, err := ex.quotes(extended)
+		if err != nil {
+			return nil, err
+		}
+		for j, quote := range quotes {
+			out[exIndexes[j]] = quote
+		}
+	}
+	if st != nil {
+		quotes, err := st.quotes(standard)
+		if err != nil {
+			return nil, err
+		}
+		for j, quote := range quotes {
+			out[stdIndexes[j]] = quote
 		}
 	}
 	return out, nil
@@ -454,25 +437,6 @@ func (c *MarketClient) GetQuoteList(market, category uint8, start, count uint16)
 		return nil, err
 	}
 	return link.getQuoteList(market, category, start, count)
-}
-
-func (c *MarketClient) minutePage(date, code string) (*MinuteResp, error) {
-	link, err := c.quoteConnection(code, func(i protocol.Instrument, info protocol.InstrumentRules) error {
-		return checkTickRule(i, "分时", info.TimeShare)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return link.minutePage(date, code)
-}
-
-func (c *MarketClient) tradePage(date, code string, start, count uint16) (*TradeResp, error) {
-	// 分笔在 tradeInstrument 中已校验，历史查询也会先校验再检查日线。
-	link, err := c.quoteConnection(code, nil)
-	if err != nil {
-		return nil, err
-	}
-	return link.tradePage(date, code, start, count)
 }
 
 // GetCode 的 start 是指定市场内的偏移；标准协议每次最多返回 1000 项。
@@ -529,14 +493,26 @@ func (c *MarketClient) GetMarkets() ([]Exchange, error) {
 
 // GetKlineRange 查询包含两端日期的一分钟线，由对应协议客户端读取。
 func (c *MarketClient) GetKlineRange(code, startDate, endDate string) (*KlineResp, error) {
-	if _, _, err := klineRangeDates(startDate, endDate); err != nil {
-		return nil, err
-	}
-	link, err := c.klineConnection(code, protocol.TypeKlineMinute, protocol.KlineRange)
+	from, to, err := klineRangeDates(startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
-	return link.GetKlineRange(code, startDate, endDate)
+	r, err := route.Parse(code)
+	if err != nil {
+		return nil, err
+	}
+	if r.Protocol == protocol.ProtocolStandard {
+		i, info, err := instrumentRules(r.Instrument)
+		if err != nil {
+			return nil, err
+		}
+		return c.standardRange(code, i, &info, from, to)
+	}
+	ex, err := c.extendedConn()
+	if err != nil {
+		return nil, err
+	}
+	return ex.extendedRange(code, r, from, to)
 }
 
 func standardCall[R any](c *MarketClient, query func(*StConn) (R, error)) (R, error) {

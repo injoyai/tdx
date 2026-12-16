@@ -1,10 +1,6 @@
 package market
 
-import (
-	"maps"
-	"slices"
-	"testing"
-)
+import "testing"
 
 type tradeMarket struct {
 	Market
@@ -25,19 +21,7 @@ func (m tradeMarket) Rules(i Instrument) (InstrumentRules, error) {
 }
 
 func TestTradeNatureWithoutCode(t *testing.T) {
-	// 临时注册有原始协议默认值的编号，结束后恢复注册表。
-	marketMu.RLock()
-	prefixes, routes := maps.Clone(prefixMarkets), maps.Clone(marketRoutes)
-	products, exchanges := maps.Clone(productMarkets), maps.Clone(exchangeRoutes)
-	ids, instruments := slices.Clone(markets), slices.Clone(instrumentExchanges)
-	marketMu.RUnlock()
-	t.Cleanup(func() {
-		marketMu.Lock()
-		defer marketMu.Unlock()
-		prefixMarkets, marketRoutes = prefixes, routes
-		productMarkets, exchangeRoutes = products, exchanges
-		markets, instrumentExchanges = ids, instruments
-	})
+	preserveRegistry(t)
 	if TradeNatureOf(48) != TradeHK || TradeNatureOf(ExchangeCFFO) != TradeFutures {
 		t.Fatal("unexpected trade nature before registration")
 	}

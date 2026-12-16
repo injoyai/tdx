@@ -23,14 +23,20 @@ func StandardRules() InstrumentRules {
 	return r
 }
 
-// domestic 只处理沪深北共用的代码语法和未分类代码。每个品类自己声明号段和行情规则。
+// domestic 提供沪深北共用的代码语法和默认规则。每个品类自己声明号段和行情规则。
 type domestic struct{}
 
+const domesticCodeLen = 6
+
 func (domestic) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
-	return validateInstrument(code.Exchange, code, len(code.Symbol) == 6 && isDigits(code.Symbol))
+	return validateInstrument(code.Exchange, code, len(code.Symbol) == domesticCodeLen && isDigits(code.Symbol))
 }
 
-func (domestic) unclassified() InstrumentRules {
+func (domestic) defaults() routeDefaults {
+	return routeDefaults{shortCodes: true, unclassified: unclassifiedRules}
+}
+
+func unclassifiedRules() InstrumentRules {
 	rules := StandardRules()
 	// 未知品种仍可进入名录，不能推测成交量单位。
 	rules.Day.VolumeScale, rules.Minute.VolumeScale, rules.LongVolumeScale = 0, 0, 0

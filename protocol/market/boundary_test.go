@@ -141,6 +141,23 @@ func TestBShareCodes(t *testing.T) {
 	}
 }
 
+func TestUnclassifiedRules(t *testing.T) {
+	for _, code := range []string{"sh.019001", "sz131810", "bj.000001"} {
+		i, err := ParseInstrument(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range []Instrument{i, {Exchange: i.Exchange}} {
+			r, ok := item.Rules()
+			if !ok || r.Security != SecurityOther || r.Day.VolumeScale != 0 ||
+				r.Minute.VolumeScale != 0 || r.LongVolumeScale != 0 || r.Quote.VolumeScale != 0 ||
+				r.TimeShare.VolumeScale != 0 || r.Trade.VolumeScale != 0 {
+				t.Fatalf("%s 未分类证券规则发生变化", item)
+			}
+		}
+	}
+}
+
 func TestDomesticProductRanges(t *testing.T) {
 	for _, tc := range []struct {
 		key   ID

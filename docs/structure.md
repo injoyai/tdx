@@ -11,7 +11,7 @@ tdx/
 │   ├── local/           通达信本地文件读写
 │   └── spider/          第三方数据源
 ├── lib/gbbq/            原始股本文件下载、解压和解密
-├── internal/markettest/ 市场分钟规则的测试隔离
+├── internal/route/      Client 与协议入口共用的证券路由解析
 ├── tests/
 │   ├── integration/     SDK 公开契约及跨包一致性测试
 │   └── acceptance/      市场规则验收测试
@@ -29,7 +29,7 @@ tdx/
 
 ## 市场与品类规则
 
-同一市场简称的对象放在一个文件中，每个“市场 + 品类”组合各自实现 [`Market`](../protocol/market/market.go)。例如 `sh` 只提供上海市场的公共信息和代码解析，实际注册的是 `shBlock{}`、`shFund{}`、`shIndex{}`、`shBond{}`、`shStock{}`、`shBShare{}`。品类键用于校验查询，路由键用于选择协议连接。
+同一市场简称的对象放在一个文件中，每个“市场 + 品类”组合各自实现 [`Market`](../protocol/market/market.go)。例如 `sh` 提供上海市场的公共信息、代码解析和默认规则，实际注册的是 `shBlock{}`、`shFund{}`、`shIndex{}`、`shBond{}`、`shStock{}`、`shBShare{}`。品类键用于校验查询，路由键用于选择协议连接。
 
 | 品类键 | 规则入口 | 协议编号 | 路由键 |
 |---|---|---|---|
@@ -41,6 +41,38 @@ tdx/
 - **注册**　`Info()` 返回单个对象的 `MarketSpec`。同一路由的声明必须一致。注册表用只有协议编号的 `Instrument` 调用 `Rules`，获取品类和竞价能力，汇总生成 `MarketID.Info()` 的路由和品类列表。混合名录可以声明 `SecurityOther`，例如美股的 `us/stock` 仅为路由键。
 - **解析**　同一路由共用首个对象的 `Resolve`，负责校验代码、规范化并确定协议编号。目标路由按注册顺序调用 `Match`，由首个匹配对象提供规则。港股三个对象共用一张归属表。协议编号已经确定品类时，可以嵌入 `allCodes` 提供通用的 `Match` 方法。
 - **查询**　[`Instrument.Rules()`](../protocol/market/instrument.go) 读取具体证券的规则。品类和竞价能力必须与注册时一致。竞价资格由 `SupportsAuction` 根据对象声明、协议、交易时段和一分钟分页能力判断，启用拆分还需配置 `SplitAuction`。沪深北对象通过 `withLunchFix()` 选择是否修正午休边界的错标时间。
+
+### 市场名称与行情路由
+
+注册校验全部通过后，注册表同时发布路由和名称索引。[ParseExchange](../protocol/market/exchange.go) 按简称或名称直接查表。共享简称指向首条路由，例如 `hk` 返回港股主板，`港股指数` 返回指数路由。原始协议市场接入统一路由后，以注册的名称替换原名称。
+
+[QuoteProtocol](../protocol/instrument_snapshot.go) 和 Client 共用[证券路由解析](../internal/route/route.go)。已确定市场时直接使用解析出的证券。需要快照时先核对候选路由的协议，协议冲突时要求调用方显式指定市场。扩展连接按需探测归属。K 线和分笔在同一次分页查询中复用已确定的证券与规则。
+
+`cff`、`czc`、`dce`、`shf`、`gfe` 各自在市场文件中注册独立的 [future](../protocol/market/extended.go) 对象。合约代码必须同时含字母和数字，批量报价类别由各市场声明。[期货类指数](../protocol/market/qhz.go) 单独处理，允许 `qhz.IMCI` 这样的纯字母代码。
+
+### 默认规则与中间件
+
+内置市场在自己的 `init()` 中先调用 `registerMarket` 注册品类，再调用 `Use` 启用默认中间件。[上海](../protocol/market/sh.go)、[深圳](../protocol/market/sz.go)、[北京](../protocol/market/bj.go) 分别在市场键上启用 `CompactCode`，在 `/stock` 上启用 `BareStock`。北京还在 `bj/index` 上通过 `WithCodes` 补充指数名录。
+
+[middleware.go](../protocol/market/middleware.go) 只放中间件声明和构造函数。[MarketID.Use](../protocol/market/market.go) 将配置交给对应的业务实现。
+
+- [code.go](../protocol/market/code.go) 处理代码简写和名录补充。[domestic](../protocol/market/standard.go) 声明沪深北允许简写。裸码索引在启用时引用股票对象，号段由其 `Match` 判断。应用通过 `Register` 注册的市场须使用带点的代码。
+- [assignments.go](../protocol/market/assignments.go) 管理证券归属表，文件读写见 [assignment_file.go](../protocol/market/assignment_file.go)。
+- [minute.go](../protocol/market/minute.go) 整批校验并追加分钟步骤，按声明顺序执行。竞价拆分算法见 [auction.go](../protocol/market/auction.go)。
+
+### 市场封装检查清单
+
+按[项目规则第 8.4 节](../PROJECT_RULES.md#市场封装与注册规范)检查本次改动涉及的项目。
+
+| 检查项 | 验收示例 |
+|---|---|
+| 注册失败是否留下部分状态？ | 重复品类或路由冲突时，新市场键和品类键均不可见。见[注册测试](../protocol/market/custom_test.go)。 |
+| 不同写法是否保留相同的证券身份？ | `600000`、`SH600000`、`sh.600000`、`sh/stock.600000` 的查询键均为 `sh.600000`，存储键均为 `sh600000`。错误品类键 `sh/index.600000` 必须拒绝。见[解析测试](../protocol/instrument_test.go)。 |
+| 是否意外放宽了裸码范围？ | `000001` 归深圳股票，`sh.000001` 归上海指数。`AddPrefix("900901")` 可推断沪市 B 股，但 `ParseInstrument("900901")` 必须拒绝。应用市场即使复用股票规则也不能参与裸码匹配。见[品类边界测试](../protocol/market/boundary_test.go)和[应用市场测试](../protocol/market/minute_register_test.go)。 |
+| 未分类证券是否仍保留原有约束？ | `sh.019001` 可解析为 `SecurityOther`，各成交量倍率保持为零。不得套用股票倍率，也不得据此推断其他市场的 `SecurityOther` 缺少倍率。见[未分类规则测试](../protocol/market/boundary_test.go)。 |
+| 注册作用域和执行顺序是否保持？ | 重复启用简写不改变结果。分钟步骤先应用市场配置，再应用品类配置。混合批次失败时，已有配置不变，存储不发生读写。见[中间件测试](../protocol/market_middleware_test.go)和[分钟注册测试](../protocol/market/minute_register_test.go)。 |
+
+使用隔离目录对照重构前后行为时，先逐文件核对待测差异已应用，再运行测试。记录基线版本、输入和差异，避免把原版的测试结果当作改动后的结果。
 
 ### 修改现有品类
 

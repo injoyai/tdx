@@ -1,6 +1,6 @@
 package market
 
-import "fmt"
+import "slices"
 
 // Middleware 表示通过 ID.Use 注册的市场中间件。
 type Middleware interface {
@@ -13,54 +13,33 @@ func (assignmentMiddleware) marketMiddleware() {}
 func (codeMiddleware) marketMiddleware()       {}
 func (codeFormat) marketMiddleware()           {}
 
-// Use 注册市场中间件。不传参数时保留现有配置。
-// 分钟中间件可按顺序批量追加，建议在启动时注册，进程内所有客户端共享。
-// 其他中间件每次只能注册一个。
-func (m ID) Use(steps ...Middleware) error {
-	if len(steps) == 1 {
-		switch step := steps[0].(type) {
-		case codeFormat:
-			return step.apply(m)
-		case codeMiddleware:
-			return step.apply(m)
-		case assignmentMiddleware:
-			ex, ok := m.Exchange()
-			if !ok {
-				return fmt.Errorf("未定义的行情市场 %s", m)
-			}
-			route, _ := routeFor(ex)
-			return step.applyMarket(route)
-		}
-	}
-	minutes := make(MinuteMiddlewares, len(steps))
-	for j, step := range steps {
-		if step == nil {
-			return fmt.Errorf("第 %d 个市场中间件为空", j+1)
-		}
-		minute, ok := step.(MinuteMiddleware)
-		if !ok {
-			return fmt.Errorf("非分钟中间件需要单独调用 Use")
-		}
-		minutes[j] = minute
-	}
-	return m.appendMinutes(minutes)
+// 证券代码简写
+
+type codeFormat string
+
+const (
+	// CompactCode 允许市场简称与六位代码直接拼接，例如 sh600000。
+	CompactCode codeFormat = "CompactCode"
+	// BareStock 允许省略市场前缀，六位数字须唯一匹配一个市场的股票号段。
+	BareStock codeFormat = "BareStock"
+)
+
+// 指数名录补充
+
+type codeMiddleware []CodeEntry
+
+// WithCodes 按顺序合并补充的指数名录。同码原位更新名称，空列表清除所有补充项。
+func WithCodes(entries []CodeEntry) Middleware {
+	return codeMiddleware(slices.Clone(entries))
 }
 
-type assignmentMarket interface {
-	configureStore(AssignmentStore) error
-	importAssignments([]Instrument) error
-}
+// 证券归属与存储
 
 type assignmentMiddleware func(assignmentMarket) error
 
-func (step assignmentMiddleware) applyMarket(route registeredRoute) error {
-	// 同一市场下的指数等路由不参与数字代码归属判定。
-	m, ok := route.resolver().(assignmentMarket)
-	if !route.Snapshot || !ok {
-		return fmt.Errorf("市场 %s 不支持证券归属中间件", route.ID)
-	}
-	return step(m)
-}
+// FileStore 将归属保存到指定目录的 <市场简称>.json。
+// Use 在替换当前存储前检查配置并加载文件，失败时保留原存储。
+func FileStore(dir string) Middleware { return WithStore(newFileStore(dir)) }
 
 // WithStore 从存储加载证券归属，成功后替换共享归属表。
 // 传入 nil 时，市场改用空的内存归属表。
@@ -76,3 +55,24 @@ func WithInstruments(items []Instrument) Middleware {
 		return m.importAssignments(items)
 	})
 }
+
+// 分钟处理
+
+// MinuteMiddleware 按市场声明的顺序处理分钟。通过 MinuteFunc 接入自定义函数。
+type MinuteMiddleware interface {
+	Middleware
+	apply(*MinuteContext, *minuteActions) error
+}
+
+// MinuteFunc 可修正日内时间和业务量价，补线核验后只能修改价格和金额。
+type MinuteFunc func(*MinuteContext) error
+
+// 内置步骤按名称检查品种支持情况并去重。
+type minuteBuiltin string
+
+const (
+	SplitAuction  minuteBuiltin = "SplitAuction"
+	TradeFallback minuteBuiltin = "TradeFallback"
+)
+
+type MinuteMiddlewares []MinuteMiddleware

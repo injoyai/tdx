@@ -11,11 +11,11 @@ import (
 
 // querySource 提供分页与历史查询依赖的基本操作。
 type querySource interface {
-	KlineReader
-	klinePage(category uint8, code string, start uint32, count uint16) (*KlineResp, error)
+	// 记录数包含占位，供分页推进偏移。
+	klinePage(req *klineRequest, start uint32, count uint16) (*KlineResp, int, error)
 	instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error)
-	minutePage(date, code string) (*MinuteResp, error)
-	tradePage(date, code string, start, count uint16) (*TradeResp, error)
+	minutePage(date string, i protocol.Instrument, info *protocol.InstrumentRules) (*MinuteResp, error)
+	tradePage(date string, i protocol.Instrument, info *protocol.InstrumentRules, start, count uint16) (*TradeResp, error)
 }
 
 // protocolClient 是按市场路由后两种连接都能执行的操作。
@@ -24,18 +24,11 @@ type protocolClient interface {
 	querySource
 }
 
-// queries 共享业务分页和日期检查，不持有网络连接。
-type queries struct{ source querySource }
-
-func protocolInstrument(code string, extended bool) (protocol.Instrument, protocol.InstrumentRules, error) {
-	i, info, err := instrumentInfo(code)
-	if err != nil {
-		return i, info, err
-	}
-	if (info.Protocol == protocol.ProtocolExtended) != extended {
-		return i, info, protocolMismatch()
-	}
-	return i, info, nil
+// 统一入口按市场选择连接，原生连接直接提供 source。
+// 选连接的查询入口使用值接收者，连接视图只保留在本次调用的副本中。
+type queries struct {
+	client *MarketClient
+	source querySource
 }
 
 func protocolMismatch() error {

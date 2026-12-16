@@ -10,6 +10,33 @@ import (
 	"sync"
 )
 
+// AssignmentStore 保存单个市场的证券归属。Load 可用 nil 表示空表。
+// Save 接收独立快照，成功时替换全部记录。取消查询只结束等待，已开始的保存会继续。
+// 同一市场的存储操作串行执行，不能在回调中再次更新该市场。
+type AssignmentStore interface {
+	Load(prefix string) (map[string]Exchange, error)
+	Save(prefix string, codes map[string]Exchange) error
+}
+
+type assignmentMarket interface {
+	configureStore(AssignmentStore) error
+	importAssignments([]Instrument) error
+}
+
+func (step assignmentMiddleware) register(id ID) error {
+	ex, ok := id.Exchange()
+	if !ok {
+		return fmt.Errorf("未定义的行情市场 %s", id)
+	}
+	route, _ := routeFor(ex)
+	// 同一市场下的指数等路由不参与数字代码归属判定。
+	m, ok := route.resolver().(assignmentMarket)
+	if !route.Snapshot || !ok {
+		return fmt.Errorf("市场 %s 不支持证券归属中间件", route.ID)
+	}
+	return step(m)
+}
+
 // 每个需要消除代码歧义的市场持有一张归属表。writeGate 串行化变更，
 // mu 保护内存读写，网络查询和文件读写均不占用 mu。
 type assignmentTable struct {
@@ -190,16 +217,6 @@ func (t *assignmentTable) merge(changes map[string]Exchange) error {
 	t.dirty = false
 	t.mu.Unlock()
 	return nil
-}
-
-// AssignmentStore is the optional persistence middleware for one market.
-// Load returns the current code-to-exchange mapping, or nil for an empty store.
-// Save receives an isolated snapshot and must replace the stored mapping on success.
-// Canceling a query stops waiting for an active Save, which still runs to completion.
-// Calls for a market are serialized. They must not re-enter updates for that market.
-type AssignmentStore interface {
-	Load(prefix string) (map[string]Exchange, error)
-	Save(prefix string, codes map[string]Exchange) error
 }
 
 // 先加载和校验，成功后才替换存储与内存表。旧请求不能写入新存储。

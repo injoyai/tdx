@@ -22,7 +22,7 @@ func (i Instrument) Auction() (*AuctionRule, error) {
 	return rules.Auction(i.Exchange)
 }
 
-// Auction 使用已读取的品种规则，保证一次查询的拆分与增量起点一致。
+// Auction 使用本次查询已读取的品种规则判断是否拆分竞价。
 func (rules InstrumentRules) Auction(exchange Exchange) (*AuctionRule, error) {
 	if !rules.MinuteMiddlewares.Has(SplitAuction) {
 		return nil, nil
@@ -39,7 +39,7 @@ func (rules InstrumentRules) Auction(exchange Exchange) (*AuctionRule, error) {
 	return &AuctionRule{open: fmt.Sprintf("%02d:%02d", open/60, open%60), first: first}, nil
 }
 
-// Start 返回一根原生分钟拆分后的最早时间，查询与增量保存共用同一边界。
+// Start 返回一根原生分钟拆分后的最早时间。
 func (a *AuctionRule) Start(at string) string {
 	if a != nil {
 		if day, ok := strings.CutSuffix(at, " "+a.first); ok {

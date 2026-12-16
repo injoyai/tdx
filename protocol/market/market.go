@@ -135,8 +135,16 @@ func checkExchange(got, want Exchange) error {
 	return nil
 }
 
+// 路由声明是否允许简写，具体启用哪些写法由各市场的 init 决定。
+type routeDefaults struct {
+	shortCodes   bool
+	unclassified func() InstrumentRules
+}
+
 type registeredRoute struct {
 	RouteInfo
+	routeDefaults
+	compact     bool
 	owner       *marketGroup
 	objects     []registeredMarket
 	tradeNature TradeNature
@@ -160,20 +168,49 @@ type marketGroup struct {
 }
 
 var (
-	marketKey           = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-	marketMu            sync.RWMutex
-	prefixMarkets       = map[string]*marketGroup{}
-	marketRoutes        = map[ID]RouteInfo{}
-	productMarkets      = map[ID]ProductInfo{}
-	exchangeRoutes      = map[Exchange]registeredRoute{}
-	markets             []ID
-	instrumentExchanges []Exchange
+	marketKey      = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	marketMu       sync.RWMutex
+	prefixMarkets  = map[string]*marketGroup{}
+	marketRoutes   = map[ID]RouteInfo{}
+	productMarkets = map[ID]ProductInfo{}
+	exchangeRoutes = map[Exchange]registeredRoute{}
+	markets        []ID
+	exchangeNames  = rawExchangeNames()
+	bareStocks     = map[ID]Market{}
 )
 
 func registerMarket(objects ...Market) {
 	if err := register(false, objects); err != nil {
 		panic(err)
 	}
+}
+
+// Use 注册市场中间件。不传参数时保留现有配置。
+// 分钟中间件可按顺序批量追加，建议在启动时注册，进程内所有客户端共享。
+// 其他中间件每次只能注册一个。
+func (m ID) Use(steps ...Middleware) error {
+	if len(steps) == 1 {
+		switch step := steps[0].(type) {
+		case codeFormat:
+			return step.register(m)
+		case codeMiddleware:
+			return step.register(m)
+		case assignmentMiddleware:
+			return step.register(m)
+		}
+	}
+	minutes := make(MinuteMiddlewares, len(steps))
+	for j, step := range steps {
+		if step == nil {
+			return fmt.Errorf("第 %d 个市场中间件为空", j+1)
+		}
+		minute, ok := step.(MinuteMiddleware)
+		if !ok {
+			return fmt.Errorf("非分钟中间件需要单独调用 Use")
+		}
+		minutes[j] = minute
+	}
+	return m.appendMinutes(minutes)
 }
 
 // Register 原子注册同一简称下的全部品类。共用协议编号的对象必须声明相同路由。
@@ -283,6 +320,13 @@ func register(external bool, objects []Market) error {
 	}
 	if external {
 		entry.identity = applicationIdentity(info, objects)
+	} else {
+		for ex, route := range routes {
+			if provider, ok := route.resolver().(interface{ defaults() routeDefaults }); ok {
+				route.routeDefaults = provider.defaults()
+				routes[ex] = route
+			}
+		}
 	}
 
 	marketMu.Lock()
@@ -346,22 +390,22 @@ func register(external bool, objects []Market) error {
 		return err
 	}
 	prefixMarkets[info.Prefix] = entry
-	maps.Copy(productMarkets, products)
 	maps.Copy(marketRoutes, keys)
+	maps.Copy(productMarkets, products)
+	// 共享简称只指向首条路由，其他路由仍可用各自的名称查询。
+	exchangeNames[info.Prefix] = info.Routes[0].Exchange
 	for ex, route := range routes {
 		route.owner = entry
 		exchangeRoutes[ex] = route
+		if slices.Contains(rawExchanges, ex) {
+			delete(exchangeNames, marketNameKey(ex.rawName()))
+		}
+		if route.Name != "" {
+			exchangeNames[marketNameKey(route.Name)] = ex
+		}
 		markets = append(markets, route.ID)
 	}
 	slices.Sort(markets)
-	instrumentExchanges = append(instrumentExchanges, info.Routes[0].Exchange)
-	slices.SortFunc(instrumentExchanges, func(a, b Exchange) int {
-		ap, bp := exchangeRoutes[a].owner.info.Prefix, exchangeRoutes[b].owner.info.Prefix
-		if d := len(bp) - len(ap); d != 0 {
-			return d
-		}
-		return strings.Compare(ap, bp)
-	})
 	return nil
 }
 

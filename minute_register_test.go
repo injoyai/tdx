@@ -2,13 +2,31 @@ package tdx
 
 import (
 	"encoding/binary"
+	"os"
+	"os/exec"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/injoyai/tdx/v2/internal/markettest"
 	"github.com/injoyai/tdx/v2/protocol"
 )
+
+// Use 只追加进程内的配置。跨包测试在独立进程里注册，退出后配置自然释放。
+func inMinuteTestProcess(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("TDX_MINUTE_TEST") == t.Name() {
+		return true
+	}
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = append(os.Environ(), "TDX_MINUTE_TEST="+t.Name())
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return false
+}
 
 type liveMinuteSource struct {
 	marketMinuteSource
@@ -16,18 +34,16 @@ type liveMinuteSource struct {
 	loads int
 }
 
-func (s *liveMinuteSource) instrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
-	return instrumentInfo(code)
-}
-
-func (s *liveMinuteSource) tradePage(date, code string, start, count uint16) (*TradeResp, error) {
+func (s *liveMinuteSource) tradePage(date string, _ protocol.Instrument, _ *protocol.InstrumentRules, start, count uint16) (*TradeResp, error) {
 	s.loads++
 	return &TradeResp{Date: date, Count: len(s.ticks), List: s.ticks}, nil
 }
 
 func TestMinuteTradesAcrossSourceMidnight(t *testing.T) {
+	if !inMinuteTestProcess(t) {
+		return
+	}
 	synctest.Test(t, func(t *testing.T) {
-		t.Cleanup(markettest.SnapshotMinutes())
 		// 纽约 10 月 9 日仍在交易，北京已跨日。
 		time.Sleep(time.Date(2026, 10, 10, 0, 1, 0, 0, protocol.Location()).Sub(time.Now()))
 		src := &liveMinuteSource{ticks: []Trade{{Time: "23:59:30"}, {Time: "00:00:15"}}}
@@ -55,8 +71,10 @@ func TestMinuteTradesAcrossSourceMidnight(t *testing.T) {
 }
 
 func TestMinuteRegistrationSnapshot(t *testing.T) {
+	if !inMinuteTestProcess(t) {
+		return
+	}
 	const id = protocol.MarketSH
-	t.Cleanup(markettest.SnapshotMinutes())
 	c := respondingTestClient(t, false, func(_, b []byte) []byte {
 		if binary.LittleEndian.Uint16(b[12:]) != 0 {
 			return []byte{0, 0}
@@ -94,16 +112,21 @@ func TestMinuteRegistrationSnapshot(t *testing.T) {
 	}
 }
 
-func enableTestAuction(t *testing.T) {
+func enableTestAuction(t *testing.T) bool {
 	t.Helper()
-	t.Cleanup(markettest.SnapshotMinutes())
+	if !inMinuteTestProcess(t) {
+		return false
+	}
 	if err := protocol.MarketSZ.Use(protocol.SplitAuction); err != nil {
 		t.Fatal(err)
 	}
+	return true
 }
 
 func TestMinuteKlinesUseBusinessFields(t *testing.T) {
-	t.Cleanup(markettest.SnapshotMinutes())
+	if !inMinuteTestProcess(t) {
+		return
+	}
 	err := protocol.MarketSH.Use(protocol.MinuteFunc(func(day *protocol.MinuteContext) error {
 		v := 2200.0
 		day.Bars[0] = protocol.MinuteBar{Time: day.Date + " 09:32", Open: 11, High: 12, Low: 10, Close: 11, Volume: 200, Amount: &v}

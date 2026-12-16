@@ -2,7 +2,6 @@ package market
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -93,29 +92,21 @@ func (e Exchange) rawName() string {
 // 无法识别时返回 error。数值越界必须报错，不能按 uint8 回绕到其他市场。
 func ParseExchange(s string) (Exchange, error) {
 	s = marketNameKey(strings.TrimSpace(s))
-	// 数值形式,如 "0" "2" "44"
-	if n, err := strconv.Atoi(s); err == nil {
-		if n < 0 || n > 255 {
-			return 0, fmt.Errorf("市场编号 %q 超出协议编号范围 0-255", s)
-		}
-		return Exchange(n), nil
-	}
-	if e, ok := exchangeByName(s); ok {
+	// 注册时已为协议编号保留数字名称，命中简称或名称时无需尝试数字转换。
+	marketMu.RLock()
+	e, ok := exchangeNames[s]
+	marketMu.RUnlock()
+	if ok {
 		return e, nil
 	}
-	return 0, fmt.Errorf("无法识别的市场: %q", s)
-}
-
-func exchangeByName(key string) (Exchange, bool) {
-	if key == "" {
-		return 0, false
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("无法识别的市场: %q", s)
 	}
-	for _, e := range allExchanges() {
-		if key == marketNameKey(e.String()) || key == marketNameKey(e.Name()) {
-			return e, true
-		}
+	if n < 0 || n > 255 {
+		return 0, fmt.Errorf("市场编号 %q 超出协议编号范围 0-255", s)
 	}
-	return 0, false
+	return Exchange(n), nil
 }
 
 // Known exchange names include raw protocol exchanges with no unified market.
@@ -125,23 +116,14 @@ var rawExchanges = []Exchange{
 	ExchangeHG, ExchangeCNI,
 }
 
-func allExchanges() []Exchange {
-	marketMu.RLock()
-	defer marketMu.RUnlock()
-	return allExchangesLocked()
-}
-
-func allExchangesLocked() []Exchange {
-	out := make([]Exchange, 0, len(rawExchanges)+len(markets))
-	out = append(out, rawExchanges...)
-	out = append(out, instrumentExchanges...)
-	for _, id := range markets {
-		ex := marketRoutes[id].Exchange
-		if !slices.Contains(instrumentExchanges, ex) {
-			out = append(out, ex)
-		}
+// 原始协议市场在接入统一路由前也可以按简称和名称查询。
+func rawExchangeNames() map[string]Exchange {
+	names := make(map[string]Exchange, 2*len(rawExchanges))
+	for _, ex := range rawExchanges {
+		names[ex.rawPrefix()] = ex
+		names[marketNameKey(ex.rawName())] = ex
 	}
-	return out
+	return names
 }
 
 // 市场类型, 来源: 通达信量化 Dict 枚举

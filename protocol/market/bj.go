@@ -42,7 +42,14 @@ func (bjStock) Rules(Instrument) (InstrumentRules, error) {
 }
 
 func init() {
-	registerDomestic(bjIndex{}, bjStock{})
+	registerMarket(bjIndex{}, bjStock{})
+	if err := MarketBJ.Use(CompactCode); err != nil {
+		panic(err)
+	}
+	if err := ID("bj/stock").Use(BareStock); err != nil {
+		panic(err)
+	}
+
 	// 通达信没有单独的北交所指数名录接口，tdxbjmore.cfg 也未完整收录指数。
 	// 默认名录和应用导入走同一入口，报表已有的记录优先。
 	if err := ID("bj/index").Use(WithCodes([]CodeEntry{

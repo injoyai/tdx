@@ -29,6 +29,37 @@ func equityRules(kind SecurityKind, dayVolume, longVolume int64) InstrumentRules
 	return rules
 }
 
+// 每家期货交易所分别注册自己的合约对象，共用代码语法和量价规则。
+type future struct {
+	allCodes
+	id                ID
+	exchange          Exchange
+	name              string
+	quoteListCategory uint8
+}
+
+func (f future) Info() MarketSpec {
+	return MarketSpec{
+		Prefix: f.id.String(), Name: f.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Route: RouteInfo{
+			ID: f.id, Exchange: f.exchange, Name: f.name, Protocol: ProtocolExtended,
+			CodeSource: CodeListExtended, QuoteListCategory: f.quoteListCategory,
+		},
+	}
+}
+
+func (f future) Resolve(code Code, _ InstrumentSnapshot) (Instrument, error) {
+	letter, digit, valid := symbolParts(code.Symbol, "")
+	return validateInstrument(f.exchange, code, valid && letter && digit)
+}
+
+func (f future) Rules(i Instrument) (InstrumentRules, error) {
+	if err := checkExchange(i.Exchange, f.exchange); err != nil {
+		return InstrumentRules{}, err
+	}
+	return futuresRules(SecurityFuture), nil
+}
+
 func futuresRules(kind SecurityKind) InstrumentRules {
 	rules := quantityRules(kind, 1, 1)
 	rules.Trade.Nature = TradeFutures

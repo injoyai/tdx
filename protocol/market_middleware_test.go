@@ -8,6 +8,10 @@ import (
 )
 
 func TestCodeFormatMiddleware(t *testing.T) {
+	format := protocol.CompactCode
+	if protocol.MarketSH.Use(&format) == nil {
+		t.Fatal("代码格式不能通过指针注册")
+	}
 	for _, id := range []protocol.MarketID{"sh/index", "sz/fund", "hk/stock", "us", "missing"} {
 		if id.Use(protocol.CompactCode) == nil || id.Use(protocol.BareStock) == nil {
 			t.Fatalf("%s accepted domestic stock formats", id)

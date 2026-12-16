@@ -111,4 +111,12 @@ func (shBShare) Rules(Instrument) (InstrumentRules, error) {
 	return rules.withLunchFix(), nil
 }
 
-func init() { registerDomestic(shBlock{}, shFund{}, shIndex{}, shBond{}, shStock{}, shBShare{}) }
+func init() {
+	registerMarket(shBlock{}, shFund{}, shIndex{}, shBond{}, shStock{}, shBShare{})
+	if err := MarketSH.Use(CompactCode); err != nil {
+		panic(err)
+	}
+	if err := ID("sh/stock").Use(BareStock); err != nil {
+		panic(err)
+	}
+}
