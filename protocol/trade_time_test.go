@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,63 @@ func TestTradeKlinesRequireDateAndMinute(t *testing.T) {
 		if ks, err := rows.Klines("20251009"); err != nil || len(ks) != 0 {
 			t.Fatal("generated bars without intraday trades", err)
 		}
+	}
+}
+
+func TestTradeKlinesExcludeOutsideSession(t *testing.T) {
+	for _, at := range []string{"08:00", "09:24", "11:31", "12:00", "12:59", "15:01", "15:30"} {
+		trades := Trades{{Time: at, Price: 10, Volume: 1}}
+		if ks, err := trades.Klines("20251009"); err != nil || len(ks) != 0 {
+			t.Errorf("%s 生成 %d 根分钟线, err %v", at, len(ks), err)
+		}
+	}
+}
+
+func TestCheckedMinutesUnits(t *testing.T) {
+	stock, _ := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
+	bond, _ := (Instrument{Exchange: ExchangeSH, Code: "113052"}).Rules()
+	single := stock
+	single.Trade.VolumeScale = 1
+	for _, tc := range []struct {
+		name   string
+		rules  InstrumentRules
+		trades Trades
+	}{
+		{"stock", stock, Trades{{Time: "09:25", Price: 10, Volume: 1}, {Time: "15:05", Price: 10, Volume: 1}}},
+		{"single", single, Trades{{Time: "09:25", Price: 10, Volume: 100}}},
+		{"combined", single, Trades{{Time: "09:25", Price: 9, Volume: 50}, {Time: "09:29", Price: 11, Volume: 50}}},
+		{"bond", bond, Trades{{Time: "09:25", Price: 100, Volume: 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ks, err := tc.trades.CheckedMinutes("20251009", tc.rules.Minute.VolumeScale, tc.rules)
+			if err != nil || len(ks) != 241 {
+				t.Fatal(len(ks), err)
+			}
+			if ks[0].Volume != 1 || ks[0].Amount != 1000 || ks[240].Volume != 0 {
+				t.Fatal(ks[0], ks[240])
+			}
+		})
+	}
+}
+
+func TestCheckedMinutesRejectLoss(t *testing.T) {
+	rules, ok := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
+	if !ok {
+		t.Fatal("缺少股票规则")
+	}
+	rules.Trade.VolumeScale = 1
+	trades := Trades{{Time: "09:25", Price: 10, Volume: 50}, {Time: "09:30", Price: 10, Volume: 50}}
+	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err == nil || len(ks) != 0 {
+		t.Error("不同分钟的零股不能互抵")
+	}
+	trades = Trades{{Time: "09:25", Price: math.MaxFloat64, Volume: 100}}
+	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err == nil || len(ks) != 0 {
+		t.Error("未拒绝金额溢出")
+	}
+	rules.Trade.VolumeScale = math.MaxInt64
+	trades = Trades{{Time: "09:25", Price: 10, Volume: 2}}
+	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err == nil || len(ks) != 0 {
+		t.Error("未拒绝成交量溢出")
 	}
 }
 

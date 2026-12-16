@@ -176,6 +176,9 @@ func (quote) Decode(bs []byte) (QuotesResp, error) {
 		if d.err != nil {
 			return nil, fmt.Errorf("报价记录 %d: %w", i, d.err)
 		}
+		if !isFinite(sec.Kline.Amount) {
+			return nil, fmt.Errorf("报价记录 %d 的成交额无效: %v", i, sec.Kline.Amount)
+		}
 		resp = append(resp, sec)
 	}
 	return resp, nil

@@ -50,7 +50,7 @@
 
 本地行情文件读写使用 `extend/local`，第三方数据源使用 `extend/spider`。详见[扩展功能](extend/README.md)。
 
-处理原始股本文件时，导入 `github.com/injoyai/tdx/v2/lib/gbbq`，调用 `gbbq.DownloadAndDecode(dir)` 下载、解压并解密。已有解压后的文件时，将文件内容传给 `gbbq.Decode`。查询证券股本事件请用 `Client.GetGbbq`。
+处理原始股本文件时，导入 `github.com/injoyai/tdx/v2/lib/gbbq`，调用 `gbbq.DownloadAndDecode(dir)` 下载、解压并解密。`gbbq.Download(dir)` 和 `gbbq.DownloadAndDecode(dir)` 都会检查本次 ZIP 根目录的 `gbbq` 文件。缺少文件、解压失败或解码失败时返回错误，保留上次的压缩包和股本文件。已有解压后的文件时，将文件内容传给 `gbbq.Decode`。查询证券股本事件请用 `Client.GetGbbq`。
 
 跨市场行情可只创建一个业务对象，自动路由标准和扩展连接：
 

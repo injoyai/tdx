@@ -82,7 +82,7 @@ func instrumentPage(n int, market uint8, code string) []byte {
 }
 
 func TestInstrumentsRejectConnectionChange(t *testing.T) {
-	for _, position := range []string{"count", "last page"} {
+	for _, position := range []string{"count", "last page", "after tail check"} {
 		t.Run(position, func(t *testing.T) {
 			var c *ExConn
 			changeWriter := func() {
@@ -99,7 +99,16 @@ func TestInstrumentsRejectConnectionChange(t *testing.T) {
 					}
 					data := make([]byte, 23)
 					binary.LittleEndian.PutUint32(data[19:23], 801)
+					if position == "after tail check" {
+						binary.LittleEndian.PutUint32(data[19:], 2)
+					}
 					return data
+				}
+				if position == "after tail check" {
+					if binary.LittleEndian.Uint32(b) == 0 {
+						return instrumentPage(1, protocol.ExchangeUS.Uint8(), "AAPL")
+					}
+					return instrumentPage(0, 0, "")
 				}
 				n := int(binary.LittleEndian.Uint16(b[4:6]))
 				if position == "last page" && binary.LittleEndian.Uint32(b[:4]) == 800 {
@@ -107,6 +116,13 @@ func TestInstrumentsRejectConnectionChange(t *testing.T) {
 				}
 				return instrumentPage(n, protocol.ExchangeUS.Uint8(), "AAPL")
 			})
+			if position == "after tail check" {
+				// 尾页复查完成后、GetInstruments 返回前触发换线。
+				WithLogger(slog.New(slog.NewTextHandler(frameTestWriter(func(b []byte) (int, error) {
+					changeWriter()
+					return len(b), nil
+				}), nil)))(c.native)
+			}
 			rows, err := c.GetInstruments()
 			if !errors.Is(err, io.ErrUnexpectedEOF) || rows != nil {
 				t.Fatalf("changed connection returned %d rows, err=%v", len(rows), err)

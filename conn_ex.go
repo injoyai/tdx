@@ -176,7 +176,7 @@ func (c *ExConn) GetInstruments() ([]protocol.ExInstrument, error) {
 		return nil, err
 	}
 	if c.currentWriter() != writer {
-		return nil, errors.New("扩展行情连接在品种扫描期间变更")
+		return nil, errInstrumentConnectionChanged
 	}
 	if err := c.requestContext().Err(); err != nil {
 		return nil, err

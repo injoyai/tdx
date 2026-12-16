@@ -953,12 +953,39 @@ func TestClientUnifiedQueries(t *testing.T) {
 	}
 }
 
+func TestTradePageRejectsExcessRows(t *testing.T) {
+	c := respondingStConn(t, func(_, _ []byte) []byte {
+		return []byte{2, 0, 0x3a, 2, 0x20, 1, 3, 1, 0, 0x3b, 2, 1, 1, 1, 1, 0}
+	})
+	if got, err := c.GetTrade("sz.000001", 0, 2); err != nil || got.Count != 2 {
+		t.Fatal("valid page rejected", got, err)
+	}
+	if got, err := c.GetTrade("sz.000001", 0, 1); err == nil || got != nil {
+		t.Fatal("excess trades accepted", got, err)
+	}
+}
+
+func TestReportFileRejectsBrokenLastChunk(t *testing.T) {
+	for _, tail := range [][]byte{{1}, {1, 0}, {1, 0, 0}, {2, 0, 0, 0, 'a'}, {0, 0, 0, 0, 'a'}} {
+		c := respondingStConn(t, func(_, b []byte) []byte {
+			if binary.LittleEndian.Uint32(b) != 0 {
+				return tail
+			}
+			n := binary.LittleEndian.Uint32(b[4:])
+			return append(protocol.Bytes(n), make([]byte, n)...)
+		})
+		if got, err := c.GetReportFile("sample"); err == nil || got != nil {
+			t.Errorf("tail %x returned %d bytes, err=%v", tail, len(got), err)
+		}
+	}
+}
+
 func TestFileChunkLengthValidation(t *testing.T) {
 	c := respondingStConn(t, func(h, b []byte) []byte {
 		if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeBlockMeta {
 			return protocol.Bytes(uint32(30001))
 		}
-		return make([]byte, 4+30001)
+		return append(protocol.Bytes(uint32(30001)), make([]byte, 30001)...)
 	})
 	for _, get := range []func(string) ([]byte, error){c.GetReportFile, c.GetBlockFileRaw} {
 		if data, err := get("sample"); err == nil || data != nil {

@@ -11,18 +11,26 @@ import (
 // 零条记录的股本文件只包含四字节的记录数。
 const emptyGBBQ = "\x00\x00\x00\x00"
 
-func writeArchive(t *testing.T, dir, name string, mode os.FileMode) string {
+type archiveEntry struct {
+	name string
+	mode os.FileMode
+	data string
+}
+
+func writeArchive(t *testing.T, dir string, entries ...archiveEntry) string {
 	t.Helper()
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
-	h := &zip.FileHeader{Name: name}
-	h.SetMode(mode)
-	w, err := z.CreateHeader(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write([]byte(emptyGBBQ)); err != nil {
-		t.Fatal(err)
+	for _, entry := range entries {
+		h := &zip.FileHeader{Name: entry.name}
+		h.SetMode(entry.mode)
+		w, err := z.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(entry.data)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
@@ -38,8 +46,8 @@ func TestExtractZIPConfinesFiles(t *testing.T) {
 	for _, name := range []string{"../escaped.txt", "/escaped.txt", "a/../../escaped.txt", `..\escaped.txt`} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			file := writeArchive(t, dir, name, 0600)
-			if err := extractZIP(file, filepath.Join(dir, "out")); err == nil {
+			file := writeArchive(t, dir, archiveEntry{name, 0600, emptyGBBQ})
+			if err := extractZIP(file, filepath.Join(dir, "out"), ""); err == nil {
 				t.Fatal("unsafe archive path accepted")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "escaped.txt")); !os.IsNotExist(err) {
@@ -51,8 +59,8 @@ func TestExtractZIPConfinesFiles(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			out := filepath.Join(dir, "out")
-			file := writeArchive(t, dir, name, 0600)
-			if err := extractZIP(file, out); err != nil {
+			file := writeArchive(t, dir, archiveEntry{name, 0600, emptyGBBQ})
+			if err := extractZIP(file, out, ""); err != nil {
 				t.Fatal(err)
 			}
 			if b, err := os.ReadFile(filepath.Join(out, "nested/file.txt")); err != nil || string(b) != emptyGBBQ {
@@ -81,7 +89,7 @@ func TestExtractZIPRejectsSymlinkEscapes(t *testing.T) {
 			if err := os.Symlink(target, filepath.Join(out, "link")); err != nil {
 				t.Skip("symlink unavailable:", err)
 			}
-			if err := extractZIP(writeArchive(t, dir, name, 0600), out); err == nil {
+			if err := extractZIP(writeArchive(t, dir, archiveEntry{name, 0600, emptyGBBQ}), out, ""); err == nil {
 				t.Fatal("existing symlink escaped root")
 			}
 			if b, err := os.ReadFile(sentinel); err != nil || string(b) != "preserve" {
@@ -90,7 +98,7 @@ func TestExtractZIPRejectsSymlinkEscapes(t *testing.T) {
 		})
 	}
 	dir := t.TempDir()
-	if err := extractZIP(writeArchive(t, dir, "link", os.ModeSymlink|0600), filepath.Join(dir, "out")); err == nil {
+	if err := extractZIP(writeArchive(t, dir, archiveEntry{"link", os.ModeSymlink | 0600, emptyGBBQ}), filepath.Join(dir, "out"), ""); err == nil {
 		t.Fatal("archive symlink accepted")
 	}
 }

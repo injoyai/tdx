@@ -82,14 +82,16 @@ func (s TradingSession) MinuteGrid() []int {
 
 const domesticClose = 15 * 60
 
-// TradeMinute 将分笔归入分钟表，午休和收盘边界不向后跨。
+// TradeMinute 将 09:25 起的竞价和盘中分笔归入分钟表，午休和收盘边界不向后跨。
 func (s TradingSession) TradeMinute(minute int) (int, bool) {
-	if !s.AuctionMinute() || minute < 0 || minute > domesticClose {
+	if !s.AuctionMinute() || minute < 9*60+25 || minute > domesticClose {
 		return 0, false
 	}
-	end := min(max(minute+1, s.Open), domesticClose)
-	if end > s.LunchStart && end <= s.LunchEnd {
-		end = s.LunchStart
+	if minute <= s.LunchStart {
+		return min(max(minute+1, s.Open), s.LunchStart), true
 	}
-	return end, true
+	if minute < s.LunchEnd {
+		return 0, false
+	}
+	return min(minute+1, domesticClose), true
 }

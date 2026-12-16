@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,43 +36,85 @@ var HexKeys = "38 A7 C2 1D E0 6A 17 E2 D1 39 A2 40 9C BA 46 AF 42 C6 FF 05 74 EA
 const ZipURL = "http://www.tdx.com.cn/products/data/data/dbf/gbbq.zip"
 
 var downloadClient = &http.Client{Timeout: 30 * time.Second}
+var publishMu sync.Mutex
 
+// DownloadAndDecode 下载并返回本次归档中的股本记录。
 func DownloadAndDecode(dir string) (GBBQs, error) {
-	filename, err := Download(dir)
-	if err != nil {
-		return nil, err
-	}
-	bs, err := os.ReadFile(filename)
-	if err != nil {
-		return nil, err
-	}
-	return Decode(bs)
+	_, rows, err := download(dir)
+	return rows, err
 }
 
+// Download 校验并解压本次归档，成功后返回 dir/gbbq/gbbq 的路径。
 func Download(dir string) (string, error) {
-	os.MkdirAll(dir, 0777)
+	filename, _, err := download(dir)
+	return filename, err
+}
+
+func download(dir string) (string, GBBQs, error) {
+	dir = filepath.Clean(dir)
+	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
+		return "", nil, err
+	}
 	resp, err := downloadClient.Get(ZipURL)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("http code:%d", resp.StatusCode)
+		return "", nil, fmt.Errorf("http code:%d", resp.StatusCode)
 	}
-	zipFilename := filepath.Join(dir, "gbbq.zip")
-	w, err := os.Create(zipFilename)
+	tmp, err := os.MkdirTemp(dir, ".gbbq-")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	defer w.Close()
+	defer os.RemoveAll(tmp)
+	w, err := os.Create(filepath.Join(tmp, "gbbq.zip"))
+	if err != nil {
+		return "", nil, err
+	}
 	_, err = io.Copy(w, resp.Body)
-	if err != nil {
-		return "", err
+	if err := errors.Join(err, w.Close()); err != nil {
+		return "", nil, err
 	}
 	decodeDir := filepath.Join(dir, "gbbq")
-	os.MkdirAll(decodeDir, 0777)
-	err = extractZIP(zipFilename, decodeDir)
-	return filepath.Join(dir, "gbbq", "gbbq"), err
+	if err := os.MkdirAll(decodeDir, os.ModePerm); err != nil {
+		return "", nil, err
+	}
+	stage, err := os.MkdirTemp(decodeDir, ".gbbq-")
+	if err != nil {
+		return "", nil, err
+	}
+	defer os.RemoveAll(stage)
+	if err := extractZIP(w.Name(), stage, "gbbq"); err != nil {
+		return "", nil, err
+	}
+	bs, err := os.ReadFile(filepath.Join(stage, "gbbq"))
+	if err != nil {
+		return "", nil, err
+	}
+	rows, err := Decode(bs)
+	if err != nil {
+		return "", nil, err
+	}
+	root, err := os.OpenRoot(decodeDir)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+	// 只串行替换文件，避免同目录并发下载时混用不同归档的成员。
+	publishMu.Lock()
+	defer publishMu.Unlock()
+	if err := publishZIPFiles(root, filepath.Base(stage)); err != nil {
+		return "", nil, err
+	}
+	if err := os.Rename(w.Name(), filepath.Join(dir, "gbbq.zip")); err != nil {
+		return "", nil, err
+	}
+	// 最后替换股本文件，前面任一步骤失败时仍保留原数据。
+	if err := root.Rename(filepath.Join(filepath.Base(stage), "gbbq"), "gbbq"); err != nil {
+		return "", nil, err
+	}
+	return filepath.Join(decodeDir, "gbbq"), rows, nil
 }
 
 func Decode(content []byte) (GBBQs, error) {

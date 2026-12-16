@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 )
 
-func extractZIP(zipName, filePath string) error {
+func extractZIP(zipName, filePath, required string) error {
 	r, err := zip.OpenReader(zipName)
 	if err != nil {
 		return err
@@ -25,6 +26,7 @@ func extractZIP(zipName, filePath string) error {
 		return err
 	}
 	defer root.Close()
+	found := false
 	for _, k := range r.Reader.File {
 		name, err := filepath.Localize(path.Clean(k.Name))
 		if err != nil || strings.Contains(k.Name, "\\") {
@@ -48,7 +50,7 @@ func extractZIP(zipName, filePath string) error {
 				return err
 			}
 			defer f.Close()
-			w, err := root.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0666)
+			w, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0666)
 			if err != nil {
 				return err
 			}
@@ -57,6 +59,33 @@ func extractZIP(zipName, filePath string) error {
 		}(); err != nil {
 			return err
 		}
+		found = found || name == required
+	}
+	if required != "" && !found {
+		return fmt.Errorf("zip: missing regular file %q", required)
 	}
 	return nil
+}
+
+func publishZIPFiles(root *os.Root, stage string) error {
+	staged, err := fs.Sub(root.FS(), stage)
+	if err != nil {
+		return err
+	}
+	return fs.WalkDir(staged, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name == "." || name == "gbbq" {
+			return nil
+		}
+		local, err := filepath.Localize(name)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return root.MkdirAll(local, os.ModePerm)
+		}
+		return root.Rename(filepath.Join(stage, local), local)
+	})
 }

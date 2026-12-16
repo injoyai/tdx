@@ -58,6 +58,9 @@ func (code) Decode(bs []byte) (*CodeResp, error) {
 			Decimal:   int8(bs[20]),
 			LastPrice: float32Value(Uint32(bs[21:25])),
 		}
+		if !isFinite(sec.LastPrice) {
+			return nil, fmt.Errorf("证券列表记录 %d 的 LastPrice 无效: %v", i, sec.LastPrice)
+		}
 		bs = bs[29:]
 		resp.List = append(resp.List, sec)
 	}

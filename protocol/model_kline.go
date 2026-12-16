@@ -88,19 +88,20 @@ func (k *Kline) MaxDifference() float64 {
 	return k.High - k.Low
 }
 
-// RisePrice 返回价格涨跌额，单位与价格相同（元/指数点）；无昨收时相对开盘价计算。
+// RisePrice 返回价格涨跌额（元/指数点）。无昨收时相对开盘价计算，无价占位返回 0。
 func (k *Kline) RisePrice() float64 {
+	if !k.HasPrice() {
+		return 0
+	}
 	if k.Last == 0 {
-		//稍微数据准确点，没减去0这么夸张，还是不准的
 		return k.Close - k.Open
 	}
 	return k.Close - k.Last
-
 }
 
 // RiseRate 返回涨跌比例及可用性（0.01 表示 1%）；无昨收时相对开盘价计算。
 func (k *Kline) RiseRate() (float64, bool) {
-	if k == nil {
+	if !k.HasPrice() {
 		return 0, false
 	}
 	base := k.Last

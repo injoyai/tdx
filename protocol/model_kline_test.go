@@ -8,6 +8,18 @@ import (
 	"time"
 )
 
+func TestKlineRiseWithoutPrice(t *testing.T) {
+	empty := Trades(nil).Kline(time.Time{}, 0)
+	empty.Last = 9
+	if rate, ok := empty.RiseRate(); ok || rate != 0 || empty.RisePrice() != 0 {
+		t.Fatalf("无价竞价涨跌 %g, %v, %g", rate, ok, empty.RisePrice())
+	}
+	zero := &Kline{Last: 9}
+	if rate, ok := zero.RiseRate(); !ok || rate != -1 || zero.RisePrice() != -9 {
+		t.Fatalf("原生零价涨跌 %g, %v, %g", rate, ok, zero.RisePrice())
+	}
+}
+
 func TestKlineStringTime(t *testing.T) {
 	k := &Kline{Last: 10}
 	without := k.String()

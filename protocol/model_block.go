@@ -206,10 +206,20 @@ func (block) DecodeMeta(bs []byte) (*BlockMetaResp, error) {
 	return &BlockMetaResp{Size: Uint32(bs[:4])}, nil
 }
 
-// DecodeInfo 解析分块内容：去掉前 4 字节（块长度），其余为文件内容。
+// DecodeInfo 解析分块内容。空响应表示结束，非空响应的前 4 字节为块长度。
 func (block) DecodeInfo(bs []byte) (*BlockInfoResp, error) {
+	if len(bs) == 0 {
+		return &BlockInfoResp{}, nil
+	}
 	if len(bs) < 4 {
-		return &BlockInfoResp{Data: nil}, nil
+		return nil, io.ErrUnexpectedEOF
+	}
+	size := Uint32(bs[:4])
+	if uint64(size) > uint64(len(bs)-4) {
+		return nil, fmt.Errorf("文件分块长度 %d，实际 %d: %w", size, len(bs)-4, io.ErrUnexpectedEOF)
+	}
+	if int(size) != len(bs)-4 {
+		return nil, fmt.Errorf("文件分块长度 %d，实际 %d", size, len(bs)-4)
 	}
 	return &BlockInfoResp{Data: bs[4:]}, nil
 }

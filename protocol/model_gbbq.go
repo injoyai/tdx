@@ -112,7 +112,11 @@ func (gbbq) Decode(bs []byte) (*GbbqResp, error) {
 			g.C2 = float32Value(Uint32(bs[4:8])) * 1e4
 			g.C3 = float32Value(Uint32(bs[8:12])) * 1e4
 			g.C4 = float32Value(Uint32(bs[12:16])) * 1e4
-
+		}
+		for j, v := range [...]float64{g.C1, g.C2, g.C3, g.C4} {
+			if !isFinite(v) {
+				return nil, fmt.Errorf("股本变迁记录 %d 的 C%d 无效: %v", i, j+1, v)
+			}
 		}
 		bs = bs[16:]
 		resp.List = append(resp.List, g)

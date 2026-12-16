@@ -166,6 +166,10 @@ func (ts Trades) SideVolumes() (sell int64, buy int64) {
 
 // Kline 合并分时成交为一根 K 线；last 与分笔价格同单位（元/指数点），成交额为元。
 func (ts Trades) Kline(t time.Time, last float64) *Kline {
+	return ts.kline(t, last, SharesPerLot)
+}
+
+func (ts Trades) kline(t time.Time, last float64, tradeScale int64) *Kline {
 	k := &Kline{
 		Time:  t,
 		Last:  last,
@@ -191,7 +195,7 @@ func (ts Trades) Kline(t time.Time, last float64) *Kline {
 		k.Close = v.Price
 		k.Volume += int64(v.Volume)
 		k.Order += v.Number
-		k.Amount += v.Amount()
+		k.Amount += v.Price * float64(int64(v.Volume)*tradeScale)
 		first++
 	}
 	k.noPrice = first == 0 && last == 0
@@ -199,9 +203,13 @@ func (ts Trades) Kline(t time.Time, last float64) *Kline {
 }
 
 // Klines 将同一交易日的分笔合成沪深 241 根分钟线，date 为 YYYYMMDD。
-// 同分钟按输入顺序计算开收盘。盘后成交不参与合成，无盘中记录时返回空切片。
+// 同分钟按输入顺序计算开收盘。只计入 09:25～11:30 和 13:00～15:00，无盘中记录时返回空切片。
 // 首笔有效成交前空分钟四价为零，之后沿用上根收盘。成交额按每手百股计算。
 func (ts Trades) Klines(date string) (Klines, error) {
+	return ts.klines(date, SharesPerLot)
+}
+
+func (ts Trades) klines(date string, tradeScale int64) (Klines, error) {
 	day, err := parseTradeDay(date)
 	if err != nil {
 		return nil, err
@@ -227,7 +235,7 @@ func (ts Trades) Klines(date string) (Klines, error) {
 	out := make(Klines, 0, len(minutes241))
 	var last float64
 	for _, m := range minutes241 {
-		k := groups[m].Kline(day.Add(time.Duration(m)*time.Minute), last)
+		k := groups[m].kline(day.Add(time.Duration(m)*time.Minute), last, tradeScale)
 		last = k.Close
 		out = append(out, k)
 	}
@@ -240,13 +248,14 @@ type TradeCache struct {
 
 // CheckedMinutes 用标准历史分笔合成分钟，校验盘中量与日线业务量。结果仍按标准协议量计。
 func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules InstrumentRules) (Klines, error) {
-	if !rules.Trade.Fields.Price || !rules.Trade.Fields.Volume || rules.Trade.VolumeScale <= 0 || !rules.DayFields.Volume || rules.Day.VolumeScale <= 0 {
+	scale, minuteScale := rules.Trade.VolumeScale, rules.Minute.VolumeScale
+	if !rules.Trade.Fields.Price || !rules.Trade.Fields.Volume || scale <= 0 ||
+		!rules.IntradayFields.Volume || minuteScale <= 0 || !rules.DayFields.Volume || rules.Day.VolumeScale <= 0 {
 		return nil, errors.New("分笔补线缺少有效量价规则")
 	}
 	if len(trades) == 0 {
 		return nil, errors.New("历史分笔为空，保留缺口")
 	}
-	scale := rules.Trade.VolumeScale
 	var allLots, sessionLots int64
 	for _, trade := range trades {
 		if trade == nil {
@@ -255,8 +264,7 @@ func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules Instru
 		inSession := (trade.Time >= "09:25" && trade.Time <= "11:30") || (trade.Time >= "13:00" && trade.Time <= "15:00")
 		afterClose := trade.Time >= "15:05" && trade.Time <= "15:30"
 		if !(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 ||
-			(!inSession && !afterClose) || int64(trade.Volume) > math.MaxInt64/scale-allLots ||
-			int64(trade.Volume) > math.MaxInt64/SharesPerLot {
+			(!inSession && !afterClose) || int64(trade.Volume) > math.MaxInt64/scale-allLots {
 			return nil, errors.New("历史分笔时间或量价无效")
 		}
 		allLots += int64(trade.Volume)
@@ -271,9 +279,24 @@ func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules Instru
 	// 只有盘中分笔能进入 241 根。盘后量与缺少的盘中量可能恰好相抵，
 	// 因此含盘后合计仅用于诊断。
 	if !rules.MatchesDayVolume(sessionVolume, dailyVolume) {
-		return nil, fmt.Errorf("盘中分笔成交量与日线不一致，盘中 %d 股，含盘后 %d 股，日线 %d 股", sessionVolume, totalVolume, dailyVolume)
+		return nil, fmt.Errorf("盘中分笔成交量与日线不一致，盘中 %d，含盘后 %d，日线 %d", sessionVolume, totalVolume, dailyVolume)
 	}
 	ordered := slices.Clone(trades)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Time < ordered[j].Time })
-	return ordered.Klines(date)
+	ks, err := ordered.klines(date, scale)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range ks {
+		// 全日非负分笔总量已校验不会溢出。按分钟合计后再换算，允许同分钟零散成交合成整手。
+		volume := k.Volume * scale
+		if volume%minuteScale != 0 {
+			return nil, fmt.Errorf("%s 成交量 %d 无法按分钟倍率 %d 整除", k.Time.Format("15:04"), volume, minuteScale)
+		}
+		if math.IsInf(k.Amount, 0) {
+			return nil, fmt.Errorf("%s 成交额溢出", k.Time.Format("15:04"))
+		}
+		k.Volume = volume / minuteScale
+	}
+	return ks, nil
 }

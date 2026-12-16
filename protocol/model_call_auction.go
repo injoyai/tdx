@@ -86,6 +86,9 @@ func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
 			Unmatched: int64(int32(Uint32(bs[10:14]))),
 			Flag:      1,
 		}
+		if !isFinite(a.Price) {
+			return nil, fmt.Errorf("第 %d 条集合竞价价格无效: %v", i+1, a.Price)
+		}
 
 		// TDX 集合竞价协议未匹配量为 4 字节有符号数：正值=买盘未匹配（买盘排队），
 		// 负值=卖盘未匹配（卖盘排队）。原实现只读低 2 字节（int16），未匹配量超过

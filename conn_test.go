@@ -275,6 +275,9 @@ func TestConcurrentWritesDuringReconnect(t *testing.T) {
 							return
 						default:
 						}
+						_ = c.Closed()
+						_ = c.Err()
+						_ = c.GetKey()
 						if direct {
 							c.WriteString(string(protocol.MHeart.Frame().Bytes()))
 						} else if ex {
@@ -302,6 +305,82 @@ func TestConcurrentWritesDuringReconnect(t *testing.T) {
 			} else if r, err := c.GetCount(protocol.ExchangeSZ); err != nil || r != 1 {
 				t.Fatal("request failed after reconnect", r, err)
 			}
+		})
+	}
+}
+
+func TestReconnectAfterHandshakeFailure(t *testing.T) {
+	for _, mode := range []string{"enabled", "disabled", "close"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var attempts atomic.Int32
+				var first net.Conn
+				dial := func(context.Context) (ios.ReadWriteCloser, string, error) {
+					a, b := net.Pipe()
+					n := attempts.Add(1)
+					switch n {
+					case 1:
+						first = b
+						go io.Copy(io.Discard, b)
+					case 2:
+						b.Close() // TCP 已连通，但对端在握手写入前断开。
+					default:
+						go func() {
+							defer b.Close()
+							readTestFrame(b) // 握手
+							if h, _, err := readTestFrame(b); err == nil {
+								writeTestResponse(b, h, []byte{7, 0})
+							}
+							io.Copy(io.Discard, b)
+						}()
+					}
+					return a, conv.String(n), nil
+				}
+				c := newMarketClient()
+				defer c.Close()
+				c.standard.dial = func(ctx context.Context) (*StConn, error) {
+					return dialStContexts(c.lifecycle, ctx, dial, WithRedial(mode != "disabled"), WithLevel(LevelNone))
+				}
+				link, err := c.standardConn()
+				if err != nil {
+					t.Fatal(err)
+				}
+				first.Close()
+				synctest.Wait()
+				if !link.Closed() || link.Err() == nil || link.GetKey() != "1" {
+					t.Fatal("missing disconnect state", link.Err(), link.GetKey())
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if mode == "disabled" {
+					if _, err := c.GetCount(protocol.ExchangeSZ); err == nil || attempts.Load() != 1 {
+						t.Fatal("disabled redial did not preserve disconnect", attempts.Load(), err)
+					}
+					return
+				}
+				select {
+				case <-link.Done():
+					t.Fatal("handshake failure terminated the reconnect loop")
+				default:
+				}
+				if attempts.Load() != 2 || !link.Closed() || !errors.Is(link.Err(), io.ErrClosedPipe) {
+					t.Fatal("missing handshake error", attempts.Load(), link.Err())
+				}
+				if mode == "close" {
+					if err := c.Close(); err != nil || attempts.Load() != 2 {
+						t.Fatal("Close did not stop retries", attempts.Load(), err)
+					}
+					return
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if attempts.Load() != 3 || link.Closed() || link.Err() != nil || link.GetKey() != "3" {
+					t.Fatal("unexpected reconnect state", attempts.Load(), link.Err(), link.GetKey())
+				}
+				if n, err := c.GetCount(protocol.ExchangeSZ); err != nil || n != 7 {
+					t.Fatal("request failed after handshake retry", n, err)
+				}
+			})
 		})
 	}
 }
@@ -347,10 +426,11 @@ func TestCloseWhileWaitingForResponse(t *testing.T) {
 			// 已读完业务帧，保留连接但不发送响应。
 		}, WithRedial())
 		c.SetTimeout(time.Minute)
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		var requestErr error
-		go func() { _, requestErr = WithContext(ctx, c.protocolClient).GetCount(protocol.ExchangeSZ) }()
+		requestDone := make(chan error, 1)
+		go func() {
+			_, err := c.GetCount(protocol.ExchangeSZ)
+			requestDone <- err
+		}()
 		synctest.Wait()
 		key := conv.String(id)
 		if id == 0 || len(c.pending) != 1 || !c.wait.IsWait(key) {
@@ -364,10 +444,9 @@ func TestCloseWhileWaitingForResponse(t *testing.T) {
 		default:
 			t.Fatal("reconnect loop still active after Close")
 		}
-		cancel()
-		synctest.Wait()
-		if !errors.Is(requestErr, context.Canceled) && !errors.Is(requestErr, net.ErrClosed) {
-			t.Fatal("request did not stop on close or cancellation", requestErr)
+		closedAt := time.Now()
+		if err := <-requestDone; !errors.Is(err, net.ErrClosed) || time.Since(closedAt) != 0 {
+			t.Fatal("request did not stop on close", time.Since(closedAt), err)
 		}
 		if len(c.pending) != 0 || c.wait.IsWait(key) {
 			t.Fatal("closed connection retained the pending request")

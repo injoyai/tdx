@@ -1,10 +1,12 @@
 package gbbq
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -13,8 +15,8 @@ type downloadTransport func(*http.Request) (*http.Response, error)
 
 func (t downloadTransport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
 
-func TestDownloadAndDecode(t *testing.T) {
-	file := writeArchive(t, t.TempDir(), "gbbq", 0600)
+func serveArchive(t *testing.T, file string) {
+	t.Helper()
 	previous := downloadClient
 	t.Cleanup(func() { downloadClient = previous })
 	downloadClient = &http.Client{Transport: downloadTransport(func(*http.Request) (*http.Response, error) {
@@ -24,8 +26,69 @@ func TestDownloadAndDecode(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 	})}
-	if rows, err := DownloadAndDecode(t.TempDir()); err != nil || len(rows) != 0 {
+}
+
+func TestDownloadAndDecode(t *testing.T) {
+	serveArchive(t, writeArchive(t, t.TempDir(),
+		archiveEntry{"gbbq", 0600, emptyGBBQ},
+		archiveEntry{"nested/other.txt", 0600, "other"},
+	))
+	dir := t.TempDir()
+	if rows, err := DownloadAndDecode(dir); err != nil || len(rows) != 0 {
 		t.Fatalf("empty archive member: got %d records, err = %v", len(rows), err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "gbbq", "nested", "other.txt")); err != nil || string(b) != "other" {
+		t.Fatalf("additional member: got %q, err = %v", b, err)
+	}
+}
+
+func TestDownloadPreservesFileOnInvalidArchive(t *testing.T) {
+	valid := writeArchive(t, t.TempDir(), archiveEntry{"gbbq", 0600, emptyGBBQ})
+	original, err := os.ReadFile(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		entry archiveEntry
+	}{
+		{name: "missing", entry: archiveEntry{"other", 0600, emptyGBBQ}},
+		{name: "nested", entry: archiveEntry{"nested/gbbq", 0600, emptyGBBQ}},
+		{name: "directory", entry: archiveEntry{"gbbq/", os.ModeDir | 0700, ""}},
+		{name: "truncated", entry: archiveEntry{"gbbq", 0600, "\x01\x00\x00\x00"}},
+		{name: "badCRC", entry: archiveEntry{"gbbq", 0600, emptyGBBQ}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			serveArchive(t, valid)
+			dir := t.TempDir()
+			filename, err := Download(dir)
+			if err != nil || filename != filepath.Join(dir, "gbbq", "gbbq") {
+				t.Fatalf("Download returned %q, %v", filename, err)
+			}
+
+			file := writeArchive(t, t.TempDir(), tt.entry)
+			if tt.name == "badCRC" {
+				// ZIP 本地文件头 30 字节，未压缩的数据紧随文件名。
+				b := bytes.Clone(original)
+				b[30+len(tt.entry.name)] ^= 1
+				if err := os.WriteFile(file, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			serveArchive(t, file)
+			if _, err := DownloadAndDecode(dir); err == nil {
+				t.Error("DownloadAndDecode accepted invalid archive")
+			}
+			if name, err := Download(dir); err == nil || name != "" {
+				t.Errorf("Download returned %q, %v for invalid archive", name, err)
+			}
+			if b, err := os.ReadFile(filename); err != nil || string(b) != emptyGBBQ {
+				t.Errorf("previous file changed: %x, %v", b, err)
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, "gbbq.zip")); err != nil || !bytes.Equal(b, original) {
+				t.Errorf("previous archive changed: %v", err)
+			}
+		})
 	}
 }
 

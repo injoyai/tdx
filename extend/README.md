@@ -19,4 +19,8 @@ local.ReadDay／ReadMinute1／ReadMinute5 拒绝非完整 32 字节记录、非�
 
 `spider.Factor` 是第三方比例因子，与 `protocol.Factor` 的仿射复权模型不同，不能互换。
 
-`spider.GetTHSDayKline` 及其 Full/FactorFull 组合接口统一返回整数手成交量。同花顺数量必须是可表示的非负整数股数且能整除 100，否则报错，不再把零股静默四舍五入；Full 的不复权数据也通过 `KlineResp.Klines()` 适配。
+`spider.GetTHSDayKline` 及其 Full/FactorFull 组合接口统一返回整数手成交量。同花顺数量必须是可表示的非负整数股数且能整除 100，否则报错。Full 的不复权数据通过 `KlineResp.Klines()` 适配。
+
+同花顺地址只传六位代码。只有 `protocol.AddPrefix` 能还原请求市场的代码才会发送。例如 `000001` 对应 `sz.000001`，传入 `sh.000001` 会在请求前报错。无效日期和非有限价格也会报错。
+
+`GetTHSDayKlineFull` 以不复权日线的交易日顺序排列三组数据，在东八区匹配日期并补充成交额。`GetTHSDayKlineFactorFull` 还会拒绝零值或非有限的不复权收盘价，以及溢出的计算结果。同花顺组合查询和 `GetSinaFactorFull` 遇到日期缺失或重复时返回错误，不用 0 填补。

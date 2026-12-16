@@ -144,8 +144,14 @@ func TestConnectionLoggerConcurrentOptions(t *testing.T) {
 
 func TestDecodeErrorsUseConnectionLogger(t *testing.T) {
 	var buf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	c := pipeTestClient(t, false, func(s net.Conn) {
+	var c *testClient
+	logger := slog.New(slog.NewJSONHandler(frameTestWriter(func(p []byte) (int, error) {
+		if c.GetKey() != "offline-test" || c.Closed() || c.Err() != nil {
+			t.Error("unexpected connection state during decode error")
+		}
+		return buf.Write(p)
+	}), nil))
+	c = pipeTestClient(t, false, func(s net.Conn) {
 		if _, _, err := readTestFrame(s); err != nil {
 			return
 		}

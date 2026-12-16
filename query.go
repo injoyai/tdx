@@ -391,7 +391,14 @@ func (q *queries) getTrade(date, code string, start, count uint16, checkDay bool
 			return out, nil
 		}
 	}
-	return q.source.tradePage(date, code, start, count)
+	r, err := q.source.tradePage(date, code, start, count)
+	if err != nil {
+		return nil, err
+	}
+	if r.Count > int(count) {
+		return nil, errors.New("分笔响应数量超过请求数量")
+	}
+	return r, nil
 }
 
 // TradingCalendar 由调用方提供证券对应市场的交易日；中国市场历史日历使用 metadata.Workday。
@@ -422,9 +429,6 @@ func (q *queries) tradeAll(date, code string, checkDay bool) (*TradeResp, error)
 		r, err := q.getTrade(date, code, uint16(start), uint16(size), checkDay && start == 0)
 		if err != nil {
 			return nil, err
-		}
-		if r.Count > size {
-			return nil, errors.New("分笔响应数量超过请求数量")
 		}
 		if out == nil {
 			out = &TradeResp{Instrument: r.Instrument, Date: r.Date}

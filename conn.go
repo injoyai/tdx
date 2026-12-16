@@ -3,6 +3,7 @@ package tdx
 import (
 	"context"
 	"fmt"
+	"net"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,7 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		decode:      decode,
 		pending:     make(map[string]pendingRequest),
 		cancelRun:   cancel,
+		closing:     ctx.Done(),
 	}
 
 	cli.native, err = client.DialContext(connectCtx, cli.cancelableDial(dial), func(c *client.Client) {
@@ -47,6 +49,15 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 		c.SetOption(op...)                        //自定义选项
 		c.Event.OnReadFrom = protocol.ReadFrom    //分包
 		c.Event.OnDealMessage = cli.handleMessage //解析数据并处理
+		disconnect := c.Event.OnDisconnect
+		c.Event.OnDisconnect = func(c *client.Client, err error) {
+			cli.waitMu.Lock()
+			cli.writer.err = err
+			cli.waitMu.Unlock()
+			if disconnect != nil {
+				disconnect(c, err)
+			}
+		}
 		c.Event.OnConnected = func(c *client.Client) error {
 			defer func() { <-cli.writeGate }()
 			w := cli.wrapWriter(c)
@@ -54,17 +65,22 @@ func dialWithContexts(lifecycle, initial context.Context, dial ios.DialFunc, tim
 			timeout := cli.waitTimeout
 			cli.waitMu.Unlock()
 			parent := ctx
-			if connecting.Load() {
+			first := connecting.Load()
+			if first {
 				parent = connectCtx
 			}
 			handshake, stop := context.WithTimeout(parent, timeout)
 			defer stop()
 			// 初始化仍持有门控，握手直接写当次连接，完成后才允许业务帧。
 			if _, err := w.writeLocked(handshake, setup().Bytes()); err != nil {
-				c.Close()
-				return err
+				_ = c.CloseWithErr(err)
+				if first || ctx.Err() != nil {
+					return err
+				}
+				// 重连回调返回错误会终止 ios.Run。只结束当次连接，由原循环退避重连。
+				return nil
 			}
-			cli.goHeartbeat(w, c.Closer.Done(), heartbeat().Bytes())
+			cli.goHeartbeat(w, heartbeat().Bytes())
 			return nil
 		}
 	})
@@ -106,6 +122,7 @@ type conn struct {
 	writer      *frameWriter
 	writeGate   chan struct{}
 	cancelRun   context.CancelFunc
+	closing     <-chan struct{}
 }
 
 // Close 取消整个连接生命周期，关闭后不再重连。
@@ -127,13 +144,26 @@ func (cn *conn) Close() error {
 func (cn *conn) Done() <-chan struct{} { return cn.native.Done() }
 
 // Closed 报告当前连接是否已断开，不表示是否允许自动重连。
-func (cn *conn) Closed() bool { return cn.native.Closed() }
+func (cn *conn) Closed() bool { return cn.Err() != nil }
 
 // Err 返回当前连接的关闭原因。
-func (cn *conn) Err() error { return cn.native.Err() }
+func (cn *conn) Err() error {
+	cn.waitMu.Lock()
+	defer cn.waitMu.Unlock()
+	w := cn.writer
+	select {
+	case <-w.done:
+		if w.err != nil {
+			return w.err
+		}
+		return net.ErrClosed // 底层关闭信号先于断开回调，传输关闭失败时也可能跳过回调。
+	default:
+		return nil
+	}
+}
 
 // GetKey 返回当前连接地址标识。
-func (cn *conn) GetKey() string { return cn.native.GetKey() }
+func (cn *conn) GetKey() string { return cn.currentWriter().server }
 
 // handleMessage 处理服务器响应的数据
 func (cn *conn) handleMessage(c *client.Client, msg ios.Acker) {
@@ -157,25 +187,25 @@ func (cn *conn) handleMessage(c *client.Client, msg ios.Acker) {
 		}
 		return
 	}
-	cn.waitMu.Lock()
-	defer cn.waitMu.Unlock()
 	key := conv.String(f.MsgID)
+	cn.waitMu.Lock()
 	req, ok := cn.pending[key]
+	delete(cn.pending, key)
+	cn.waitMu.Unlock()
 	if !ok {
 		return // 握手、心跳及已清理的迟到响应没有等待者。
 	}
-	delete(cn.pending, key)
+	// 解码和应用日志回调可能查询连接状态，不能持有 waitMu。
+	var resp any
 	if f.Type != req.command {
-		cn.wait.Done(key, nil, fmt.Errorf("消息 %d 响应命令不匹配，期望 %#04x，收到 %#04x", f.MsgID, req.command, f.Type))
-		return
-	}
-	resp, err := cn.decode(f, req.cache)
-	if err != nil {
+		err = fmt.Errorf("消息 %d 响应命令不匹配，期望 %#04x，收到 %#04x", f.MsgID, req.command, f.Type)
+	} else if resp, err = cn.decode(f, req.cache); err != nil {
 		cn.logger().Error("解码行情响应失败", "msg_id", f.MsgID, "err", err)
-		cn.wait.Done(key, nil, err)
-		return
+		resp = nil
 	}
-	cn.wait.Done(key, resp)
+	cn.waitMu.Lock()
+	defer cn.waitMu.Unlock()
+	cn.wait.Done(key, resp, err)
 }
 
 // SetTimeout 设置超时时间
@@ -252,6 +282,8 @@ func (cn *conn) SendFrameContext(parent context.Context, f *protocol.Frame, cach
 	select {
 	case r := <-done:
 		return r.value, r.err
+	case <-cn.closing:
+		return nil, net.ErrClosed
 	case <-ctx.Done():
 		return nil, timeoutError()
 	}

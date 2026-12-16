@@ -19,6 +19,8 @@ type frameWriter struct {
 	conn   io.Closer
 	gate   chan struct{}
 	server string
+	done   <-chan struct{}
+	err    error // 断开回调写入，受 conn.waitMu 保护。
 }
 
 // Write 经握手门控和请求超时写入完整字节，重连后仍使用同一入口。
@@ -90,7 +92,10 @@ func (cn *conn) wrapWriter(native *client.Client) *frameWriter {
 	if cn.writeGate == nil {
 		cn.writeGate = make(chan struct{}, 1)
 	}
-	w := &frameWriter{writer: native.MoreWriter, conn: native.Origin(), gate: cn.writeGate, server: native.GetKey()}
+	w := &frameWriter{
+		writer: native.MoreWriter, conn: native.Origin(), gate: cn.writeGate,
+		server: native.GetKey(), done: native.Closer.Done(),
+	}
 	cn.writer = w
 	if cn.output == nil {
 		outer := ios.NewMoreWrite(ios.WriteFunc(func(bs []byte) (int, error) {
@@ -109,14 +114,14 @@ func (cn *conn) wrapWriter(native *client.Client) *frameWriter {
 	return w
 }
 
-func (cn *conn) goHeartbeat(w *frameWriter, done <-chan struct{}, bs []byte) {
+func (cn *conn) goHeartbeat(w *frameWriter, bs []byte) {
 	// 心跳绑定当次连接的关闭信号，不能读取重连时会被重置的底层 Closer。
 	go func() {
 		tick := time.NewTicker(30 * time.Second)
 		defer tick.Stop()
 		for {
 			select {
-			case <-done:
+			case <-w.done:
 				return
 			case <-tick.C:
 				cn.waitMu.Lock()
