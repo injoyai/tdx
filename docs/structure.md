@@ -106,3 +106,29 @@ tdx/
 `lib/gbbq` 在包内解压并解析股本文件。
 
 单元测试与实现同目录。SDK 公开跨包行为放在 `tests/integration`，市场规则验收放在 `tests/acceptance`。示例独立运行，生成数据写入本仓的 `output` 目录。
+
+## 验证
+
+默认测试使用离线样本，覆盖行情查询、协议解析、指标计算和本地文件读写。
+
+```sh
+go test ./...
+```
+
+`go test .` 仅运行根包测试，`go test ./...` 也会运行[跨包测试](../tests/integration/README.md)。
+
+爬虫和扩展行情的实连测试需显式启用。运行前请查看[真实数据测试约束](../PROJECT_RULES.md#85-真实数据测试授权与限流)。
+
+```sh
+TDX_SPIDER_LIVE=1 go test ./extend/spider -run '^Test(GetSinaFactor.*|NewSpiderTHS)$'
+TDX_EXHQ_LIVE=1 go test . -run '^TestExLive$'
+```
+
+标准和扩展行情的历史连通性记录见[行情服务器](servers.md#历史测试记录)。
+
+## 参考项目
+
+- [`gotdx`](https://github.com/bensema/gotdx)
+- [`mootdx`](https://github.com/mootdx/mootdx)
+- [`tdx2db`](https://github.com/jing2uo/tdx2db)
+- [`niexq-tdx`](https://github.com/niexqc/niexq-tdx)
