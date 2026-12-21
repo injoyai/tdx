@@ -4,7 +4,7 @@
 
 用 Go 查询沪深北、港股、美股和期货行情。一个客户端就能批量获取不同市场的报价，也可以读取历史 K 线、逐笔查看成交、计算前后复权价格，或离线分析通达信本地文件。
 
-🚀 [快速开始](#快速开始) · 🛠 [功能一览](#功能一览) · 🌏 [证券代码](#证券代码) · 📚 [可运行示例](examples/README.md) · [从 v1 升级](docs/v2-migration.md)
+🚀 [快速开始](#快速开始) · 🛠 [功能一览](#功能一览) · 🌏 [证券代码](#证券代码) · [本地计算](#本地计算) · 📚 [可运行示例](examples/README.md)
 
 ## 快速开始
 
@@ -69,8 +69,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | [分时与分笔](#分时与分笔成交) | 当日分时、历史分时、成交明细 | `GetMinute`、`GetHistoryMinute`、`GetTrade`、`GetHistoryTradeDay` |
 | [集合竞价](docs/unified-client.md#竞价拆分) | 竞价快照、从首分钟拆出开盘竞价 | `GetCallAuction`、`tdx.SplitAuction` |
 | [板块与指数](#板块与指数成分) | 概念、地域、风格、指数成分及板块指数代码 | `GetBlockData`、`GetBlockDataWithIndex`、`GetSpBlock` |
-| [股本与复权](#复权日线与技术指标) | 股本变迁、除权除息、前复权和后复权 | `GetGbbq`、`protocol.ApplyQFQ`、`protocol.ApplyHFQ` |
-| 技术指标 | 移动平均线、趋势、强弱和波动指标 | `MA`、`EMA`、`MACD`、`RSI`、`BOLL`、`VWAP` |
+| [股本变迁](docs/queries.md#股本变迁与复权) | 股本变动、除权除息记录 | `GetGbbq` |
 | [财务与 F10](#财务与-f10-公司资料) | 财务信息、公司资料、通达信和申万行业归属 | `GetFinanceInfo`、`GetCompanyCategory`、`GetCompanyContent`、`GetTdxHy` |
 | [盘后数据](#个股统计与盘后报表) | 个股统计、资金流向、新股申购、报表文件 | `GetTdxStat`、`GetTdxStat2`、`GetXgsg`、`GetZHBFiles` |
 | [本地行情](#本地行情文件) | 读写通达信日线、1 分钟线和 5 分钟线 | `local.ReadDay`、`local.ReadMinute1`、`local.ReadMinute5` |
@@ -214,7 +213,12 @@ if b := protocol.SpBlockByName(indexes, "中证2000"); b != nil {
 
 成分代码共七位，首位表示市场（0 深圳、1 上海、2 北京），后六位是证券代码。详见[板块与指数示例](docs/queries.md#板块与指数成分)。
 
-## 复权日线与技术指标
+## 本地计算
+
+通达信提供原始行情和股本变迁记录。取得数据后，SDK 在本地计算复权价格和技术指标。
+
+- **日线复权**　使用 `protocol.ApplyQFQ` 计算前复权价格，使用 `protocol.ApplyHFQ` 计算后复权价格。
+- **技术指标**　`protocol.Klines` 提供 `MA`、`EMA`、`MACD`、`RSI`、`BOLL` 和 `VWAP` 方法。
 
 下面用同一只股票的日线和除权除息记录计算前复权、后复权价格，再用前复权收盘价计算 5 日和 20 日均线。
 
@@ -340,8 +344,6 @@ if len(ks) >= 20 {
 | 只查港股、美股、期货等扩展行情 | `tdx.DialExDefault()` 或 `tdx.DialEx(addr)` | 7727 |
 
 遇到连接超时，可查看[服务器列表与指定地址示例](docs/servers.md)。需要限制整次查询的耗时可用 [`tdx.WithContext`](docs/unified-client.md#使用)，诊断连接问题可开启[调试日志](docs/unified-client.md#日志)。
-
-从 v1 升级时，根包和子包的导入路径都要加上 `/v2`。接口和字段变化见 [v2 迁移指南](docs/v2-migration.md)。
 
 ---
 
