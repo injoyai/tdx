@@ -2,9 +2,9 @@
 
 [![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&logo=go)](https://golang.org) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Go Reference](https://pkg.go.dev/badge/github.com/injoyai/tdx/v2.svg)](https://pkg.go.dev/github.com/injoyai/tdx/v2)
 
-用 Go 查询沪深北、港股、美股和期货行情。一个客户端就能批量获取不同市场的报价，也可以读取历史 K 线、逐笔查看成交、计算前后复权价格，或离线分析通达信本地文件。
+**当前 v2 是 AI 重构版。** 用一个 Go 客户端就能批量查询沪深北、港股、美股和期货行情，读取历史 K 线和分笔成交，计算前后复权价格，或离线分析通达信本地文件。
 
-🚀 [快速开始](#快速开始) · 🛠 [功能一览](#功能一览) · 🌏 [证券代码](#证券代码) · [本地计算](#本地计算) · 📚 [可运行示例](examples/README.md)
+🚀 [快速开始](#快速开始) · 🛠 [功能一览](#功能一览) · 🌏 [证券代码](#证券代码) · [添加市场](#添加市场) · [本地计算](#本地计算) · 📚 [可运行示例](examples/README.md)
 
 ## 快速开始
 
@@ -344,6 +344,51 @@ if len(ks) >= 20 {
 | 只查港股、美股、期货等扩展行情 | `tdx.DialExDefault()` 或 `tdx.DialEx(addr)` | 7727 |
 
 遇到连接超时，可查看[服务器列表与指定地址示例](docs/servers.md)。需要限制整次查询的耗时可用 [`tdx.WithContext`](docs/unified-client.md#使用)，诊断连接问题可开启[调试日志](docs/unified-client.md#日志)。
+
+## 添加市场
+
+如果扩展行情服务器（7727）提供了 SDK 尚未内置的市场，且日线和一分钟线沿用现有报文格式，可以在应用启动时注册，无需修改 SDK。
+
+1. **确认市场编号和代码。** 用 `c.GetMarkets()` 查看服务器返回的市场编号，用 [`c.GetInstruments()`](docs/unified-client.md#扩展品种发现) 核对该市场的证券代码。市场出现在列表中，并不保证服务器提供所需周期的数据。
+2. **定义并注册市场。** `Key` 是查询前缀，`Exchange` 是协议市场编号，二者都不能与已注册市场冲突。`CodePattern` 匹配点号后的完整代码，保留大小写。每个进程只需注册一次。
+3. **先验证代码解析，再查询行情。** 下面的程序可以离线运行。`demoex`、编号 `249` 和代码 `Aa12` 仅用于演示。
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/injoyai/tdx/v2/protocol"
+)
+
+func main() {
+	m, err := protocol.NewMarket(protocol.MarketDef{
+		Key:         "demoex",
+		Exchange:    249,
+		CodePattern: "[A-Z][a-z][0-9]{2}",
+		Security:    protocol.SecurityStock,
+	})
+	if err != nil {
+		panic(err)
+	}
+	if err := protocol.Register(m); err != nil {
+		panic(err)
+	}
+
+	i, err := protocol.ParseInstrument("demoex.Aa12")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("市场编号 %d，证券代码 %s\n", i.Exchange, i.Code)
+}
+```
+
+程序应输出 `市场编号 249，证券代码 Aa12`。接入真实市场时，替换示例中的市场定义和证券代码。注册成功后，在同一进程中用[快速开始](#快速开始)里的客户端调用 `c.GetKlineDay(code, 0, 20)` 或 `c.GetKlineMinute(code, 0, 20)`，其中 `code` 按 `市场.代码` 填写。
+
+示例只配置了 K 线价格。确认单位后，可用 `DayVolumeScale` 和 `MinuteVolumeScale` 分别设置日线和分钟线的成交量倍率。两个周期的成交额倍率相同时可用 `AmountScale`。未设置倍率的量额字段不可用。
+
+接入标准行情（7709）、同一市场下的多个品类，或需要支持报价和分笔时，可实现 `protocol.Market`，将同一市场的品类对象一次传给 `protocol.Register`。详见[市场注册示例与行情规则](docs/unified-client.md#注册行情市场)。
 
 ---
 
