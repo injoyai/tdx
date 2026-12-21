@@ -1,20 +1,20 @@
-# 通达信行情 Go SDK
+# 📈 通达信行情 Go SDK
 
-[![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&logo=go)](https://golang.org) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&logo=go)](https://golang.org) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Go Reference](https://pkg.go.dev/badge/github.com/injoyai/tdx/v2.svg)](https://pkg.go.dev/github.com/injoyai/tdx/v2)
 
-用一个 Go 客户端查询沪深北、港股、美股和期货的报价、K 线、分时与分笔成交。还可以查询板块成分、财务资料和除权除息记录，计算复权日线，读写通达信本地行情文件。
+用 Go 查询沪深北、港股、美股和期货行情。一个客户端就能批量获取不同市场的报价，也可以读取历史 K 线、逐笔查看成交、计算前后复权价格，或离线分析通达信本地文件。
+
+🚀 [快速开始](#快速开始) · 🛠 [功能一览](#功能一览) · 🌏 [证券代码](#证券代码) · 📚 [可运行示例](examples/README.md) · [从 v1 升级](docs/v2-migration.md)
 
 ## 快速开始
 
-需要 Go 1.25 或更高版本。在线查询需要能连接通达信行情服务器。
-
-在已有 Go Modules 项目中安装 SDK。新项目请先运行 `go mod init example.com/quotes`。
+需要 **Go 1.25+**。在 Go 项目中安装依赖。新建项目时，先在空目录运行 `go mod init example.com/quotes`。
 
 ```sh
 go get github.com/injoyai/tdx/v2@latest
 ```
 
-将下面的代码保存为 `main.go`，运行 `go run main.go`。程序会打印两只股票的证券代码、最新价和成交量，以及上证指数最近 5 根日线的日期和收盘价。
+将以下代码保存为 `main.go`，运行 `go run main.go`，即可查看平安银行、浦发银行的最新价和买卖一档，以及上证指数最近 5 根日线。
 
 ```go
 package main
@@ -34,7 +34,8 @@ func main() {
 		panic(err)
 	}
 	for _, q := range quotes {
-		fmt.Println(q.Instrument, q.Price, q.Volume)
+		fmt.Printf("%s 最新价 %.2f  买一 %.2f  卖一 %.2f  成交量 %d 股\n",
+			q.Instrument, q.Price, q.Bid[0], q.Ask[0], q.Volume)
 	}
 
 	bars, err := c.GetKlineDay("sh.000001", 0, 5)
@@ -42,57 +43,315 @@ func main() {
 		panic(err)
 	}
 	for _, k := range bars.List {
-		fmt.Println(k.Time, k.Close)
+		fmt.Printf("%s 开 %.2f  高 %.2f  低 %.2f  收 %.2f\n",
+			k.Time, k.Open, k.High, k.Low, k.Close)
 	}
 }
 ```
 
-`NewClient` 在首次查询时连接服务器，按证券代码自动选择行情服务。示例关闭了自动重连。查询港股时，可在同一个客户端上调用 `c.GetKlineDay("hk.00700", 0, 5)`。
+`NewClient` 在首次查询时联网，后续查询复用连接。示例关闭了自动重连，长期运行的程序可用 `tdx.NewClient()` 保留默认重连行为。
 
-## 证券代码怎么写
+**已克隆本仓库？** 在项目根目录可以直接运行以下示例。
 
-推荐使用 `市场.代码`。**`000001` 表示深圳股票，查询上证指数请写 `sh.000001`。**
+```sh
+go run ./examples/GetQuote sz.000001 hk.00700 us.AAPL
+go run ./examples/GetKline -code sh.000001 -count 5
+go run ./examples/GetCodeAll -exchange 2 -all
+```
 
-| 市场或品种 | 示例 |
+## 功能一览
+
+| 功能 | 可以查什么 | 常用方法 |
+|---|---|---|
+| [实时报价](#跨市场报价与证券列表) | 最新价、昨收、成交量、五档买卖盘 | `GetQuote` |
+| 证券名录 | 市场、证券数量、代码和名称 | `GetMarkets`、`GetCount`、`GetCode`、`GetCodeAll` |
+| [K 线](#历史-k-线) | 分钟、日、周、月、季、年线，支持指数 | `GetKline`、`GetKlineAll`、`GetKlineUntil` |
+| [分时与分笔](#分时与分笔成交) | 当日分时、历史分时、成交明细 | `GetMinute`、`GetHistoryMinute`、`GetTrade`、`GetHistoryTradeDay` |
+| [集合竞价](docs/unified-client.md#竞价拆分) | 竞价快照、从首分钟拆出开盘竞价 | `GetCallAuction`、`tdx.SplitAuction` |
+| [板块与指数](#板块与指数成分) | 概念、地域、风格、指数成分及板块指数代码 | `GetBlockData`、`GetBlockDataWithIndex`、`GetSpBlock` |
+| [股本与复权](#复权日线与技术指标) | 股本变迁、除权除息、前复权和后复权 | `GetGbbq`、`protocol.ApplyQFQ`、`protocol.ApplyHFQ` |
+| 技术指标 | 移动平均线、趋势、强弱和波动指标 | `MA`、`EMA`、`MACD`、`RSI`、`BOLL`、`VWAP` |
+| [财务与 F10](#财务与-f10-公司资料) | 财务信息、公司资料、通达信和申万行业归属 | `GetFinanceInfo`、`GetCompanyCategory`、`GetCompanyContent`、`GetTdxHy` |
+| [盘后数据](#个股统计与盘后报表) | 个股统计、资金流向、新股申购、报表文件 | `GetTdxStat`、`GetTdxStat2`、`GetXgsg`、`GetZHBFiles` |
+| [本地行情](#本地行情文件) | 读写通达信日线、1 分钟线和 5 分钟线 | `local.ReadDay`、`local.ReadMinute1`、`local.ReadMinute5` |
+
+## 证券代码
+
+推荐使用 `市场.代码`。市场前缀不区分大小写，沪深北还可省略点，如 `SH600000`。A 股支持六位数字简写，B 股须带市场前缀。
+
+> **注意**　`000001` 和 `sz.000001` 都表示平安银行。查询上证指数请用 `sh.000001`。
+
+| 市场或品种 | 代码示例 |
 |---|---|
 | 沪深北 A 股 | `sh.600000`、`sz.000001`、`bj.920001` |
-| 指数、基金、可转债 | `sh.000001`、`bj.899050`、`sz.159915`、`sh.110075` |
-| 港股、港股指数 | `hk.00700`、`hk.HSI` |
+| 沪深 B 股 | `sh.900901`、`sz.200012` |
+| 指数与板块 | `sh.000001`、`sz.399001`、`bj.899050`、`sh.880741` |
+| 基金与可转债 | `sz.159915`、`sh.110075` |
+| 港股、香港基金及指数 | `hk.00700`、`hk.02800`、`hk.HSI` |
 | 美股 | `us.AAPL`、`us.BRK.B` |
+| 中证指数、国际指数 | `csi.000300`、`wi.A_IXIC` |
 | 期货 | `cff.IF2609`、`shf.cu2609`，查询时请换成所需合约 |
 
-市场前缀不区分大小写。沪深北可以省略点，如 `SH600000`。A 股还可只写六位数字，B 股须带市场前缀，如 `sh.900901`。更多写法见[代码与市场](docs/unified-client.md#代码与市场)。
+也可以指定品种，例如 `sh/stock.600000`、`hk/fund.02800`、`hk/index.HSI`。完整列表见[代码与市场](docs/unified-client.md#代码与市场)。
 
-## 常用查询
+---
 
-| 想查什么 | 调用示例 |
+以下在线示例可分别放在快速开始的 `defer c.Close()` 之后，替换余下的查询代码。使用 `protocol` 的示例还需导入 `github.com/injoyai/tdx/v2/protocol`。
+
+## 跨市场报价与证券列表
+
+在一次调用中传入多个市场的代码，返回的报价与输入顺序一致。价格沿用各品种的原币种或报价单位，股票成交量以股计，可转债和期货以张计。
+
+```go
+quotes, err := c.GetQuote("sh.600000", "hk.00700", "us.AAPL")
+if err != nil {
+	panic(err)
+}
+for _, q := range quotes {
+	fmt.Println(q.Instrument, "最新价", q.Price, "昨收", q.PreClose, "成交量", q.Volume)
+}
+```
+
+查询指定市场的证券名称时，`GetCode` 从偏移量 0 开始分页。下面打印上海市场的前 20 条记录。
+
+```go
+page, err := c.GetCode(protocol.ExchangeSH, 0, 20)
+if err != nil {
+	panic(err)
+}
+for _, item := range page.List {
+	fmt.Println(item.Instrument, item.Name)
+}
+```
+
+只需要股票、指数或基金代码时，分别用 `GetStockCodeAll()`、`GetIndexCodeAll()` 或 `GetETFCodeAll()`。查询多个扩展市场的名录时，建议一次获取[完整品种表](docs/unified-client.md#扩展品种发现)后自行筛选。
+
+## 历史 K 线
+
+`GetKlineDay(code, start, count)` 从最新端偏移 `start` 根，单页可请求 1 到 800 根。换成分钟线或周线时，只需更换方法名。
+
+| 查询目标 | 调用示例 |
 |---|---|
-| 最新价和五档买卖盘 | `c.GetQuote("sh.600000", "hk.00700")` |
-| 最近 20 根一分钟 K 线 | `c.GetKlineMinute("sz.000001", 0, 20)` |
-| 全部可用日线 | `c.GetKlineDayAll("sh.600000")` |
-| 当日分时和最近 30 笔成交 | `c.GetMinute("sz.000001")`、`c.GetTrade("sz.000001", 0, 30)` |
-| 指定日期的分时和全天分笔 | `c.GetHistoryMinute("20261009", "sz.000001")`、`c.GetHistoryTradeDay("20261009", "sz.000001")` |
-| 沪深北股票代码 | `c.GetStockCodeAll()` |
-| 集合竞价 | `c.GetCallAuction("sh.600000")` |
+| 最近 20 根一分钟线 | `c.GetKlineMinute("sz.000001", 0, 20)` |
+| 最近 100 根五分钟线 | `c.GetKline5Minute("hk.00700", 0, 100)` |
+| 跳过最近 5 根，取之前的 10 根日线 | `c.GetKlineDay("sh.000001", 5, 10)` |
+| 全部可用周线 | `c.GetKlineWeekAll("us.AAPL")` |
+| 指定日期区间的一分钟线，包含首尾两日 | `c.GetKlineRange("sz.000001", "20261008", "20261009")` |
 
-- **分页**　`GetKlineDay(code, 0, 5)` 从最新一根开始，最多取 5 根。单页可请求 1 到 800 根，实际数量取决于服务器保留的数据。按日期停止可用 `GetKlineDayUntil`。
-- **价格和数量**　价格沿用品种的原币种或报价单位。股票成交量和五档数量以股计，可转债和期货以张计。K 线的 `Amount` 为 `nil` 时表示成交额不可用。
-- **时间**　日线及更长周期返回日期，日内 K 线返回日期和时分。美股日内 K 线使用纽约当地时间，自动处理夏令时。
+**按日期读取日线**。例如，从最近一天向前读到 2026 年 10 月 1 日。停止条件命中的那根也会返回，下面的循环只打印起始日及之后的记录。
 
-## 更多用法
+```go
+const since = "2026-10-01"
+days, err := c.GetKlineDayUntil("sz.000001", func(k tdx.Kline) bool {
+	return k.Time <= since
+})
+if err != nil {
+	panic(err)
+}
+for _, k := range days.List {
+	if k.Time >= since {
+		fmt.Println(k.Time, k.Close, k.Volume)
+	}
+}
+```
 
-- [可运行示例](examples/README.md) · [查询接口与分页](docs/unified-client.md#查询接口) · [跨市场查询](docs/queries.md#扩展行情)
-- [板块与指数成分](docs/queries.md#板块与指数成分) · [股本变迁与复权](docs/queries.md#股本变迁与复权) · [财务与公司资料](docs/queries.md#财务与公司资料) · [盘后报表与个股统计](docs/queries.md#盘后报表与个股统计)
-- [本地行情文件和第三方数据源](extend/README.md) · [连接设置](docs/servers.md) · [超时与取消](docs/unified-client.md#使用) · [日志配置](docs/unified-client.md#日志)
-- 从 v1 升级时，根包和子包的导入路径都要加上 `/v2`，详见 [v2 迁移指南](docs/v2-migration.md)。
+日线及更长周期的时间格式为 `YYYY-MM-DD`，日内 K 线为 `YYYY-MM-DD HH:MM`。美股日内 K 线使用纽约当地时间，自动处理夏令时。`Amount` 为 `nil` 表示该周期的成交额不可用。详见[周期、分页与返回字段](docs/unified-client.md#查询接口)。
 
-## 免责声明
+## 分时与分笔成交
+
+画分时图用 `GetMinute(code)`，查看最新成交用 `GetTrade(code, 0, 30)`。查询历史数据时，交易日写成 `YYYYMMDD`。
+
+```go
+const date, code = "20261009", "sz.000001"
+minutes, err := c.GetHistoryMinute(date, code)
+if err != nil {
+	panic(err)
+}
+fmt.Println("分时记录数", minutes.Count)
+
+ticks, err := c.GetHistoryTradeDay(date, code)
+if err != nil {
+	panic(err)
+}
+for _, t := range ticks.List {
+	if t.Price != nil {
+		fmt.Println(t.Time, *t.Price, t.Volume)
+	}
+}
+```
+
+只取一页历史分笔可用 `c.GetHistoryTrade(date, code, 0, 30)`。服务器没有保留该交易日的日线时，历史分笔返回空列表。
+
+**开盘集合竞价**　`GetCallAuction` 查询竞价快照。一分钟 K 线默认保留原生首分钟。如需单列 09:30 竞价，可将 09:31 首分钟和同日分笔传给 [`tdx.SplitAuction`](docs/unified-client.md#竞价拆分)。
+
+## 板块与指数成分
+
+`GetBlockDataWithIndex` 同时返回板块名称、成分和可匹配的板块指数代码。只取成分时用 `GetBlockData`，可省去额外的报表下载。
+
+```go
+blocks, err := c.GetBlockDataWithIndex(protocol.BlockFileGN)
+if err != nil {
+	panic(err)
+}
+for _, b := range blocks {
+	fmt.Printf("%s  指数代码 %s  成分数 %d\n", b.Name, b.Index, len(b.Codes))
+}
+```
+
+- **概念、地域与风格**　概念板块用 `protocol.BlockFileGN`，地域与风格用 `protocol.BlockFileFG`。
+- **沪深 300**　用 `c.GetBlockData(protocol.BlockFileZS)` 获取指数板块列表。
+- **中证 500、1000、2000 等大型指数**　普通板块文件每个板块最多容纳 400 个成分，这些指数用 `GetSpBlock` 查询。
+
+```go
+indexes, err := c.GetSpBlock()
+if err != nil {
+	panic(err)
+}
+if b := protocol.SpBlockByName(indexes, "中证2000"); b != nil {
+	fmt.Println(b.Name, len(b.Codes), b.Codes)
+}
+```
+
+成分代码共七位，首位表示市场（0 深圳、1 上海、2 北京），后六位是证券代码。详见[板块与指数示例](docs/queries.md#板块与指数成分)。
+
+## 复权日线与技术指标
+
+下面用同一只股票的日线和除权除息记录计算前复权、后复权价格，再用前复权收盘价计算 5 日和 20 日均线。
+
+```go
+const code = "sh.600519"
+days, err := c.GetKlineDayAll(code)
+if err != nil {
+	panic(err)
+}
+ks, err := days.Klines()
+if err != nil {
+	panic(err)
+}
+gb, err := c.GetGbbq(code)
+if err != nil {
+	panic(err)
+}
+
+var events protocol.XRXDs
+for _, row := range gb.List {
+	if row.IsXRXD() {
+		events = append(events, row.XRXD())
+	}
+}
+factors := events.Pre(ks).Factors()
+qfq := protocol.ApplyQFQ(ks, factors)
+hfq := protocol.ApplyHFQ(ks, factors)
+for i, k := range ks {
+	fmt.Printf("%s 原价 %.2f  前复权 %.2f  后复权 %.2f\n",
+		k.Time.Format("2006-01-02"), k.Close, qfq[i].Close, hfq[i].Close)
+}
+if len(qfq) >= 20 {
+	fmt.Printf("MA5 %.2f  MA20 %.2f\n", qfq.MA(5), qfq.MA(20))
+}
+```
+
+复权价格四舍五入到分，成交量和成交额保持原值。`Klines()` 将标准行情的成交量转为整数手，无法整除时会报错。另见[复权算法](docs/gbbq_除权除息与复权算法.md)和[原始股本文件](docs/queries.md#原始股本文件)。
+
+## 财务与 F10 公司资料
+
+`GetFinanceInfo` 返回股本、股东户数、净利润等信息。股票股本以股计，金额以元计。获取 F10 正文时先读分类目录，再按所选条目的文件名和位置读取内容。
+
+```go
+const code = "sh.600000"
+fi, err := c.GetFinanceInfo(code)
+if err != nil {
+	panic(err)
+}
+fmt.Printf("总股本 %.0f 股  股东 %.0f 户  归母净利润 %.2f 元\n",
+	fi.ZongGuBen, fi.GuDongRenShu, fi.JingLiRun)
+
+cats, err := c.GetCompanyCategory(code)
+if err != nil {
+	panic(err)
+}
+if len(cats) > 0 {
+	cat := cats[0]
+	text, err := c.GetCompanyContent(code, cat.Filename, cat.Start, cat.Length)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(text)
+}
+```
+
+查询全市场行业归属用 `c.GetTdxHy()`，其中 `TdxHy` 是通达信行业代码，`SwHy` 是申万行业代码。
+
+## 个股统计与盘后报表
+
+例如，从全市场统计中取出沪市浦发银行的市盈率、股息率和近 5 日涨跌幅。
+
+```go
+stats, err := c.GetTdxStat()
+if err != nil {
+	panic(err)
+}
+for _, s := range stats {
+	if s.Market == uint8(protocol.ExchangeSH) && s.Code == "600000" {
+		fmt.Printf("%s  滚动市盈率 %.2f  股息率 %.2f%%  5日涨跌幅 %.2f%%\n",
+			s.Date, s.PETTM, s.DivYield, s.Chg5)
+	}
+}
+```
+
+| 需要的数据 | 调用方式 |
+|---|---|
+| 资金流向与板块归属 | `c.GetTdxStat2()`，用 `protocol.StockBlockIndex` 按股票代码索引板块 |
+| 新股名称、申购日期与发行价 | `c.GetXgsg()` |
+| 板块名称与指数代码、概念简称与全称 | `c.GetTdxZs()`、`c.GetTdxBk()` |
+| 原始报表压缩包 | `c.GetReportFile("zhb.zip")` |
+| 解压后的报表文件 | `c.GetZHBFiles()`，按文件名读取内容 |
+
+完整示例见[盘后报表与个股统计](docs/queries.md#盘后报表与个股统计)。
+
+## 本地行情文件
+
+已用通达信客户端下载历史数据时，可以离线读取 `vipdoc` 下的文件。导入 `github.com/injoyai/tdx/v2/extend/local`，将示例路径替换为包含 `vipdoc` 的安装目录。
+
+```go
+ks, err := local.ReadDay("C:/通达信", "sz000001")
+if err != nil {
+	panic(err)
+}
+if len(ks) >= 20 {
+	fmt.Println("最近 20 根日线收盘均价", ks.MA(20))
+}
+```
+
+| 文件 | 读取 | 编码 |
+|---|---|---|
+| 日线 `.day` | `local.ReadDay` | `local.WriteDay` |
+| 一分钟线 `.lc1` | `local.ReadMinute1` | `local.WriteMinute1` |
+| 五分钟线 `.lc5` | `local.ReadMinute5` | `local.WriteMinute5` |
+
+写入方法只返回字节，由调用方决定保存位置。另见[本地文件与第三方数据源](extend/README.md)。
+
+## 🌐 行情服务器与连接设置
+
+| 使用场景 | 连接方式 | 默认端口 |
+|---|---|---|
+| 跨市场查询 | `tdx.NewClient()` 自动选择服务 | 按市场选择 |
+| 只查沪深北行情 | `tdx.DialDefault()` 或 `tdx.Dial(addr)` | 7709 |
+| 只查港股、美股、期货等扩展行情 | `tdx.DialExDefault()` 或 `tdx.DialEx(addr)` | 7727 |
+
+遇到连接超时，可查看[服务器列表与指定地址示例](docs/servers.md)。需要限制整次查询的耗时可用 [`tdx.WithContext`](docs/unified-client.md#使用)，诊断连接问题可开启[调试日志](docs/unified-client.md#日志)。
+
+从 v1 升级时，根包和子包的导入路径都要加上 `/v2`。接口和字段变化见 [v2 迁移指南](docs/v2-migration.md)。
+
+---
+
+## ⚠️ 免责声明
 
 1. 本项目仅供 **学习、研究和技术交流** 使用，禁止用于任何商业或非法用途。
 2. 使用本项目产生的任何数据、损失或法律责任，作者 **不承担任何责任**。
 3. 对第三方服务器或服务的访问，用户需自行遵守相关法律法规及服务协议。
 4. 请勿将本项目用于侵犯他人权益或违反监管规定的行为。
 
-## 许可证
+## 📄 许可证
 
 [MIT License](LICENSE)
