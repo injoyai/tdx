@@ -458,12 +458,26 @@ func tradeDay(t time.Time) time.Time {
 // OHLC 按当日因子复权，昨收按上一交易日因子复权，缺失昨收保留零值。
 // 首日缺少前一交易日因子时沿用当日因子。价格四舍五入到分，成交量/额不变。
 // fs 由 (XRXDs).Pre(ks).Factors() 或 Gbbq.GetFactors 生成。返回新切片, 不改原 ks。
-func ApplyQFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, true) }
+func ApplyQFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, (*Factor).QFQPrice) }
 
 // ApplyHFQ 用后复权因子把不复权日线整段转为后复权日线。见 ApplyQFQ。
-func ApplyHFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, false) }
+func ApplyHFQ(ks Klines, fs []*Factor) Klines { return applyFQ(ks, fs, (*Factor).HFQPrice) }
 
-func applyFQ(ks Klines, fs []*Factor, qfq bool) Klines {
+// ApplyQFQFull 与 ApplyQFQ 的用法相同，价格保留 float64 计算结果，不舍入到分。
+func ApplyQFQFull(ks Klines, fs []*Factor) Klines {
+	return applyFQ(ks, fs, func(f *Factor, raw float64) float64 {
+		return math.FMA(raw, f.QFQMul, f.QFQAdd)
+	})
+}
+
+// ApplyHFQFull 与 ApplyHFQ 的用法相同，价格保留 float64 计算结果，不舍入到分。
+func ApplyHFQFull(ks Klines, fs []*Factor) Klines {
+	return applyFQ(ks, fs, func(f *Factor, raw float64) float64 {
+		return math.FMA(raw, f.HFQMul, f.HFQAdd)
+	})
+}
+
+func applyFQ(ks Klines, fs []*Factor, price func(*Factor, float64) float64) Klines {
 	// 调用方可传入完整因子和截取后的日线。按因子日期衔接昨收，
 	// 避免把除权日的新因子用于除权前的收盘价。
 	earlier := func(i, j int) bool { return fs[i].Time.Before(fs[j].Time) }
@@ -479,10 +493,6 @@ func applyFQ(ks Klines, fs []*Factor, qfq bool) Klines {
 	for i, k := range ks {
 		nk := *k
 		if j, ok := fm[tradeDay(k.Time)]; ok {
-			price := (*Factor).QFQPrice
-			if !qfq {
-				price = (*Factor).HFQPrice
-			}
 			if k.Last != 0 {
 				nk.Last = price(fs[max(0, j-1)], k.Last)
 			}

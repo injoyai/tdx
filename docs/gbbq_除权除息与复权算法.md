@@ -58,8 +58,10 @@ c = (分红 − 配股 × 配股价) / 10
 hfq = (qfq − B0) / A0      (A0,B0) = 最早交易日的 QFQ 系数
 ```
 
-### 2.4 价格输出舍入:四舍五入(ROUND_HALF_UP)
-复权价由 `Factor.QFQPrice(raw)` 和 `Factor.HFQPrice(raw)` 输出，只在最后取整到分。恰好半分时向远离零的方向舍入，例如 5.015 得到 5.02，−18.545 得到 −18.55。
+### 2.4 价格输出精度
+`ApplyQFQ` 和 `ApplyHFQ` 分别调用 `Factor.QFQPrice(raw)` 和 `Factor.HFQPrice(raw)`，只在最后取整到分。恰好半分时向远离零的方向舍入，例如 5.015 得到 5.02，−18.545 得到 −18.55。
+
+`ApplyQFQFull` 和 `ApplyHFQFull` 使用相同的日期对齐和昨收规则，直接返回公开系数的 `math.FMA(raw, Mul, Add)` 结果。例如原价 1.237 元、乘数 0.5、偏移 0 时，返回 0.6185 元。由于 `float64` 有表示误差，自行舍入到分可能在半分边界与原接口不同。
 
 `Factors()` 按事件用有理数合成系数，后复权从最早日正向合成逆变换，等价于上面的锚定公式。同一复权阶段共享只读系数。常规价格用浮点乘加，接近半分时按原价的十进制值与精确系数重算。误差界只用于选择计算路径，不调整价格。
 
@@ -124,8 +126,7 @@ gbbq 文件常含**已公告但 ex-day 在未来**的除权记录。前复权锚
   - `XRXDs.Pre(ks)` 把全部事件挂到各 `PreKline`(按日期位置复合的前置)
   - `PreKlines.Factors()` 输出每日仿射系数 `Factor{QFQMul,QFQAdd,HFQMul,HFQAdd}`
   - `Factor.QFQPrice(raw)` / `Factor.HFQPrice(raw)` 仿射 + 四舍五入得复权价
-  - `roundHalfUpYuan` 逢五进一到 2 位小数
+  - `ApplyQFQFull` / `ApplyHFQFull` 保留浮点计算结果
 - v2 仅保留仿射复权入口；旧比例字段与方法已删除，精确复权使用 `QFQPrice/HFQPrice`。
 - 通过 `Client.GetGbbq` 查询证券的股本事件，使用 `protocol.ApplyQFQ(ks, fs)` 和 `protocol.ApplyHFQ(ks, fs)` 计算复权行情。
-- 测试:`protocol/model_gbbq_test.go`(600519 股改复合 / 000651 配股+大送转 / 舍入边界 /
-  已知特例 / HFQ 一致性),全部用通达信实盘值断言。
+- `protocol/model_gbbq_test.go` 使用通达信历史样本核对按分舍入的结果，并用构造样本验证 Full 接口的小数精度和昨收衔接。

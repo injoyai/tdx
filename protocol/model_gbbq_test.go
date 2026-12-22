@@ -514,6 +514,28 @@ var ev000651 = []fixEvent{
 	{20260123, 10.0, 0.0, 0.0, 0.0},
 }
 
+func TestApplyFQFull(t *testing.T) {
+	ks := Klines{
+		{Time: fixDate(20260105), Open: 1.235, High: 1.239, Low: 1.231, Close: 1.237, Volume: 10, Amount: 1237},
+		{Time: fixDate(20260106), Last: 1.237, Close: 0.619},
+	}
+	fs := XRXDs{{Time: ks[1].Time, Songzhuangu: 10}}.Pre(ks).Factors()
+	q, h := ApplyQFQFull(ks, fs), ApplyHFQFull(ks, fs)
+	if q[0].Open != 0.6175 || q[0].High != 0.6195 || q[0].Low != 0.6155 || q[0].Close != 0.6185 ||
+		q[1].Last != 0.6185 || q[1].Close != 0.619 {
+		t.Fatal("前复权价格精度错误", q[0], q[1])
+	}
+	if h[0].Close != 1.237 || h[1].Last != 1.237 || h[1].Close != 1.238 {
+		t.Fatal("后复权价格精度错误", h[0], h[1])
+	}
+	if q[0].Volume != 10 || q[0].Amount != 1237 || ks[0].Close != 1.237 || ks[1].Close != 0.619 {
+		t.Fatal("复权不应改变成交量、成交额或输入价格")
+	}
+	if ApplyQFQ(ks, fs)[0].Close != 0.62 || ApplyHFQ(ks, fs)[1].Close != 1.24 {
+		t.Fatal("原有复权接口应继续四舍五入到分")
+	}
+}
+
 func TestAdjustedLastUsesPreviousTradingDay(t *testing.T) {
 	first := time.Date(2025, 1, 6, 0, 0, 0, 0, Location())
 	ex := first.AddDate(0, 0, 1)
@@ -521,7 +543,7 @@ func TestAdjustedLastUsesPreviousTradingDay(t *testing.T) {
 		closePrice := event.Pre(10)
 		ks := Klines{{Time: first, Close: 10}, {Time: ex.AddDate(0, 0, 1), Last: 10, Close: closePrice}}
 		fs := (XRXDs{&event}).Pre(ks).Factors()
-		for _, apply := range []func(Klines, []*Factor) Klines{ApplyQFQ, ApplyHFQ} {
+		for _, apply := range []func(Klines, []*Factor) Klines{ApplyQFQ, ApplyHFQ, ApplyQFQFull, ApplyHFQFull} {
 			out := apply(ks, fs)
 			rate, ok := out[1].RiseRate()
 			if out[0].Last != 0 || out[1].Last != out[0].Close || !ok || rate != 0 {

@@ -72,7 +72,7 @@ func printBlocks(c tdx.StClient) error {
 
 ## 股本变迁与复权
 
-用同一只股票的除权除息事件和未复权日线计算因子。前复权和后复权都会生成新切片，价格四舍五入到分，成交量和成交额保持不变。计算公式和样本对照见[复权算法](gbbq_除权除息与复权算法.md)。
+用同一只证券的除权除息事件和未复权日线计算因子。下例的前后复权价格四舍五入到分。需要保留浮点计算结果时，可改用 `protocol.ApplyQFQFull(ks, fs)` 和 `protocol.ApplyHFQFull(ks, fs)`。两种方式都生成新切片，成交量和成交额保持不变。计算公式和样本对照见[复权算法](gbbq_除权除息与复权算法.md)。
 
 ```go
 func adjustedDays(c tdx.StClient, code string) (protocol.Klines, protocol.Klines, error) {

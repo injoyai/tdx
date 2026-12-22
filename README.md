@@ -256,7 +256,9 @@ if len(qfq) >= 20 {
 }
 ```
 
-复权价格四舍五入到分，成交量和成交额保持原值。`Klines()` 将标准行情的成交量转为整数手，无法整除时会报错。另见[复权算法](docs/gbbq_除权除息与复权算法.md)和[原始股本文件](docs/queries.md#原始股本文件)。
+上例的复权价格四舍五入到分。ETF 回测或指标计算需要保留更多小数时，可改用 `protocol.ApplyQFQFull(ks, factors)` 和 `protocol.ApplyHFQFull(ks, factors)`，直接使用 `float64` 计算结果。
+
+复权保留成交量和成交额。`Klines()` 将标准行情的成交量转为整数手，无法整除时会报错。另见[复权算法](docs/gbbq_除权除息与复权算法.md)和[原始股本文件](docs/queries.md#原始股本文件)。
 
 ## 财务与 F10 公司资料
 
