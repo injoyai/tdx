@@ -18,7 +18,6 @@ type klineRequest struct {
 	i        protocol.Instrument
 	info     *protocol.InstrumentRules
 	rule     protocol.KlineRule
-	scale    int64
 }
 
 func (q *queries) prepareKline(req *klineRequest, count uint16) error {
@@ -37,11 +36,9 @@ func (q *queries) prepareKline(req *klineRequest, count uint16) error {
 		req.i, req.info = i, &info
 	}
 	req.rule = req.info.Kline(req.category, protocol.KlinePage)
-	scale, err := klineVolumeScale(req.i, req.rule)
-	if err != nil {
+	if err := checkKlineRule(req.i, req.rule); err != nil {
 		return err
 	}
-	req.scale = scale
 	return q.connect()
 }
 

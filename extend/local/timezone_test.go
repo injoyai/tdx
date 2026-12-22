@@ -14,7 +14,7 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	time.Local = time.UTC
 	defer func() { time.Local = old }()
 	at := time.Date(2026, 10, 20, 9, 31, 0, 0, protocol.Location())
-	data, err := WriteMinute5("sz.000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 1, Amount: 1000}})
+	data, err := WriteMinute5("sz.000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 100, Amount: 1000}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	day, err := WriteDay("sz.000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 1}})
+	day, err := WriteDay("sz.000001", protocol.Klines{{Time: at, Open: 10, High: 10, Low: 10, Close: 10, Volume: 100}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestAdaptersUseExchangeTimezone(t *testing.T) {
 	if !local[0].Time.Equal(online) {
 		t.Errorf("same minute clock: local=%s, protocol=%s, Unix delta=%d seconds", local[0].Time, online, local[0].Time.Unix()-online.Unix())
 	}
-	trades := protocol.Trades{{Time: at.Format("15:04"), Price: 10, Volume: 1}}
+	trades := protocol.Trades{{Time: at.Format("15:04"), Price: 10, Volume: 100, Amount: 1000}}
 	bars, err := trades.Klines(at.Format("20060102"))
 	if err != nil || len(bars) != 241 {
 		t.Fatal(len(bars), err)

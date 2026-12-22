@@ -48,7 +48,7 @@ type ExInstrument struct {
 	Desc     string
 }
 
-// ExQuote 扩展单品种五档行情。
+// ExQuote 扩展单品种五档行情。未匹配市场规则时数量保留报文值。
 type ExQuote struct {
 	Market    uint8
 	Code      string
@@ -58,15 +58,15 @@ type ExQuote struct {
 	Low       float64    // 最低价，原始浮点值，原币种/报价单位
 	Price     float64    // 最新价，原币种/报价单位
 	KaiCang   uint32     // 开仓
-	ZongLiang uint32     // 总量
-	XianLiang uint32     // 现量
-	NeiPan    uint32     // 内盘
-	WaiPan    uint32     // 外盘
+	ZongLiang int64      // 总量
+	XianLiang int64      // 现量
+	NeiPan    int64      // 内盘
+	WaiPan    int64      // 外盘
 	ChiCang   uint32     // 持仓
 	Bid       [5]float64 // 买一至买五价格，原币种/报价单位
-	BidVol    [5]uint32
+	BidVol    [5]int64
 	Ask       [5]float64 // 卖一至卖五价格，原币种/报价单位
-	AskVol    [5]uint32
+	AskVol    [5]int64
 }
 
 // ExKline 扩展K线一根。
@@ -77,28 +77,31 @@ type ExKline struct {
 	Low      float64 // 最低价，原始浮点值，原币种/报价单位
 	Close    float64 // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
 	Position uint32  // 原始整数值，期货为持仓
-	Trade    uint32  // 成交量
+	Trade    int64   // 按品种换算为股、份或张，未匹配市场规则时保留报文值
 	Price    float64 // 结算价，原币种/报价单位
 	Amount   float64 // Position 字节按 float32 重解释，港美股周期 4 日线及分钟线为原币种成交额
 }
 
-// ExMinuteTick 扩展分时一笔。Hour*60+Minute 保留源分钟编号，跨午夜后 Hour 可大于 23。
+// ExMinuteTick 扩展分时一笔。未匹配市场规则时 Volume 为报文值。
+// Hour*60+Minute 保留源分钟编号，跨午夜后 Hour 可大于 23。
 type ExMinuteTick struct {
 	Hour         int
 	Minute       int
 	Price        float64 // 分时价格，原币种/报价单位
 	AvgPrice     float64 // 分时均价，原币种/报价单位
-	Volume       uint32
+	Volume       int64
+	Amount       *float64
 	OpenInterest uint32
 }
 
-// ExTradeTick 扩展分笔成交一笔。
+// ExTradeTick 扩展分笔成交一笔。未匹配市场规则时 Volume 为报文值。
 type ExTradeTick struct {
 	Hour       int
 	Minute     int
 	Second     int    // 由市场的分笔编码决定，无秒数时为 0
 	Price      uint32 // 原始整数价格，尺度未确认；不可直接当作元值或自行除以100/1000
-	Volume     uint32
+	Volume     int64
+	Amount     *float64
 	ZengCang   int32  // 增仓
 	Nature     uint16 // 原始成交标记
 	NatureName string
@@ -113,11 +116,11 @@ type ExRangeKline struct {
 	Low             float64 // 最低价，原始浮点值，原币种/报价单位
 	Close           float64 // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
 	Position        uint32  // 原始字节，港美股按 float32 解释为成交额，期货为持仓
-	Trade           uint32
+	Trade           int64   // 按品种换算为股、份或张，未匹配市场规则时保留报文值
 	SettlementPrice float64 // 结算价，原币种/报价单位
 }
 
-// QuoteListItem 批量行情列表项(期货 category=3 / 港股 category=2)。
+// QuoteListItem 批量行情列表项(期货 category=3 / 港股 category=2)。未匹配市场规则时数量保留报文值。
 type QuoteListItem struct {
 	Market    uint8
 	Code      string
@@ -126,15 +129,15 @@ type QuoteListItem struct {
 	High      float64    // 最高价，原始浮点值，原币种/报价单位
 	Low       float64    // 最低价，原始浮点值，原币种/报价单位
 	Price     float64    // 现价/卖出价，原币种/报价单位
-	ZongLiang uint32     // 总量
+	ZongLiang int64      // 总量
 	Amount    float64    // 原始总金额字段，单位/统计口径待确认
-	Inner     uint32     // 内盘
-	Outer     uint32     // 外盘
+	Inner     int64      // 内盘
+	Outer     int64      // 外盘
 	ChiCang   uint32     // 持仓(期货)
 	Bid       [5]float64 // 买一至买五价格，原币种/报价单位
-	BidVol    [5]uint32
+	BidVol    [5]int64
 	Ask       [5]float64 // 卖一至卖五价格，原币种/报价单位
-	AskVol    [5]uint32
+	AskVol    [5]int64
 }
 
 // ---- 协议单例 ----
@@ -265,6 +268,7 @@ func (exHq) DecodeQuote(bs []byte) (*ExQuote, error) {
 	if len(bs) < 150 {
 		return nil, io.ErrUnexpectedEOF
 	}
+	rule := exQuoteRule(bs)
 	q := &ExQuote{Market: bs[0], Code: cutAtNull(bs[1:10])}
 	r := &exReader{b: bs, p: 14} // 跳过 10(market+code) + 4
 	q.PreClose = r.f32()
@@ -274,24 +278,27 @@ func (exHq) DecodeQuote(bs []byte) (*ExQuote, error) {
 	q.Price = r.f32()
 	q.KaiCang = r.u32()
 	r.skip(4)
-	q.ZongLiang = r.u32()
-	q.XianLiang = r.u32()
+	q.ZongLiang = r.volume(rule)
+	q.XianLiang = r.volume(rule)
 	r.skip(4)
-	q.NeiPan = r.u32()
-	q.WaiPan = r.u32()
+	q.NeiPan = r.volume(rule)
+	q.WaiPan = r.volume(rule)
 	r.skip(4)
 	q.ChiCang = r.u32()
+	if rule != nil && rule.NoDepth {
+		rule.Fields.Volume = false
+	}
 	for i := 0; i < 5; i++ {
 		q.Bid[i] = r.f32()
 	}
 	for i := 0; i < 5; i++ {
-		q.BidVol[i] = r.u32()
+		q.BidVol[i] = r.volume(rule)
 	}
 	for i := 0; i < 5; i++ {
 		q.Ask[i] = r.f32()
 	}
 	for i := 0; i < 5; i++ {
-		q.AskVol[i] = r.u32()
+		q.AskVol[i] = r.volume(rule)
 	}
 	if r.err != nil {
 		return nil, r.err
@@ -299,10 +306,45 @@ func (exHq) DecodeQuote(bs []byte) (*ExQuote, error) {
 	return q, nil
 }
 
+// 直接解码未接入的扩展市场时保留报文数量。已接入市场按规则区分成交量和缺量。
+func exRules(bs []byte, id uint8) (InstrumentRules, bool) {
+	i := Instrument{Exchange: Exchange(id), Code: cutAtNull(bs[1:10])}
+	info, ok := i.Rules()
+	return info, ok && info.Protocol == ProtocolExtended
+}
+
+func exQuoteRule(bs []byte) *QuoteRule {
+	if info, ok := exRules(bs, bs[0]); ok {
+		return &info.Quote
+	}
+	return nil
+}
+
 // ---- K线 ----
 
 // ExBarsCache K线解析所需上下文(category 决定时间编码)。
-type ExBarsCache struct{ Category uint8 }
+type ExBarsCache struct {
+	Category uint8
+	Rule     *KlineRule // 连接已解析的规则，省略时按响应头解析
+}
+
+func exBarRule(bs []byte, category uint8, mode KlineMode) *KlineRule {
+	if info, ok := exRules(bs, bs[0]); ok {
+		rule := info.Kline(category, mode)
+		return &rule
+	}
+	return nil
+}
+
+func exBarVolume(rule *KlineRule, raw uint32) (int64, error) {
+	if rule == nil {
+		return int64(raw), nil
+	}
+	if !rule.Fields.Volume {
+		return 0, nil
+	}
+	return rule.ToStorageVolume(int64(raw))
+}
 
 // FrameBars K线请求。
 func (exHq) FrameBars(category uint8, market uint8, code string, start, count uint16) *Frame {
@@ -338,6 +380,10 @@ func (exHq) DecodeBarsPage(bs []byte, c ExBarsCache) ([]ExKline, int, error) {
 	if cnt > r.remain()/recordSize {
 		return nil, 0, io.ErrUnexpectedEOF
 	}
+	rule := c.Rule
+	if rule == nil {
+		rule = exBarRule(bs, c.Category, KlinePage)
+	}
 	out := make([]ExKline, 0, cnt)
 	day := c.Category == TypeKlineDay || c.Category == TypeKlineDay2
 	for i := 0; i < cnt; i++ {
@@ -356,7 +402,10 @@ func (exHq) DecodeBarsPage(bs []byte, c ExBarsCache) ([]ExKline, int, error) {
 		low := r.f32()
 		cls := r.f32()
 		position := r.u32()
-		trade := r.u32()
+		trade, err := exBarVolume(rule, r.u32())
+		if err != nil {
+			return nil, 0, err
+		}
 		price := r.f32()
 		if r.err != nil {
 			return nil, 0, r.err
@@ -383,8 +432,8 @@ func (exHq) FrameMinute(market uint8, code string) *Frame {
 }
 
 // DecodeMinute 解析当日分时(头部 12 字节)。
-func (exHq) DecodeMinute(bs []byte) ([]ExMinuteTick, error) {
-	return decodeExMinute(bs, 12)
+func (exHq) DecodeMinute(bs []byte, rules ...TickRule) ([]ExMinuteTick, error) {
+	return decodeExMinute(bs, 12, rules)
 }
 
 // FrameHistMinute 历史分时请求。
@@ -397,11 +446,18 @@ func (exHq) FrameHistMinute(market uint8, code string, date uint32) *Frame {
 }
 
 // DecodeHistMinute 解析历史分时(头部 20 字节)。
-func (exHq) DecodeHistMinute(bs []byte) ([]ExMinuteTick, error) {
-	return decodeExMinute(bs, 20)
+func (exHq) DecodeHistMinute(bs []byte, rules ...TickRule) ([]ExMinuteTick, error) {
+	return decodeExMinute(bs, 20, rules)
 }
 
-func decodeExMinute(bs []byte, headerLen int) ([]ExMinuteTick, error) {
+func exTickVolume(rule *TickRule, raw uint32) (int64, *float64, error) {
+	if rule == nil {
+		return int64(raw), nil, nil
+	}
+	return rule.VolumeAmount(int64(raw))
+}
+
+func decodeExMinute(bs []byte, headerLen int, rules []TickRule) ([]ExMinuteTick, error) {
 	if len(bs) < headerLen {
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -409,6 +465,12 @@ func decodeExMinute(bs []byte, headerLen int) ([]ExMinuteTick, error) {
 	r := &exReader{b: bs, p: headerLen}
 	if num > r.remain()/18 {
 		return nil, io.ErrUnexpectedEOF
+	}
+	var rule *TickRule
+	if len(rules) > 0 {
+		rule = &rules[0]
+	} else if info, ok := exRules(bs, bs[0]); ok {
+		rule = &info.TimeShare
 	}
 	out := make([]ExMinuteTick, 0, num)
 	// 首根使用日内分钟数，后续编号可跨午夜，单日分时覆盖首根起的 24 小时内。
@@ -426,11 +488,14 @@ func decodeExMinute(bs []byte, headerLen int) ([]ExMinuteTick, error) {
 		if r.err != nil {
 			return nil, r.err
 		}
-		vol := r.u32()
+		vol, amount, err := exTickVolume(rule, r.u32())
+		if err != nil {
+			return nil, err
+		}
 		amt := r.u32()
 		out = append(out, ExMinuteTick{
 			Hour: raw / 60, Minute: raw % 60,
-			Price: price, AvgPrice: avg, Volume: vol, OpenInterest: amt,
+			Price: price, AvgPrice: avg, Volume: vol, Amount: amount, OpenInterest: amt,
 		})
 	}
 	return out, nil
@@ -438,10 +503,11 @@ func decodeExMinute(bs []byte, headerLen int) ([]ExMinuteTick, error) {
 
 // ---- 分笔成交 ----
 
-// ExTradeCache 分笔解析上下文。Nature 指定品种的成交性质编码，留空时使用市场默认编码。
+// ExTradeCache 分笔解析上下文。Rule 由请求传入，省略时读取响应头。Nature 可指定成交性质编码。
 type ExTradeCache struct {
 	Market uint8
 	Nature *TradeNature
+	Rule   *TickRule // 请求已解析的分笔规则
 }
 
 // FrameTrade 当日分笔请求。
@@ -476,9 +542,20 @@ func (exHq) DecodeTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	out := make([]ExTradeTick, 0, num)
+	if c.Market == 0 {
+		c.Market = bs[0]
+	}
+	rule := c.Rule
+	if rule == nil {
+		if info, ok := exRules(bs, c.Market); ok {
+			rule = &info.Trade
+		}
+	}
 	var tradeNature TradeNature
 	if c.Nature != nil {
 		tradeNature = *c.Nature
+	} else if rule != nil && (c.Rule != nil || rule.Supported) {
+		tradeNature = rule.Nature
 	} else {
 		tradeNature = market.TradeNatureOf(Exchange(c.Market))
 	}
@@ -493,9 +570,13 @@ func (exHq) DecodeTrade(bs []byte, c ExTradeCache) ([]ExTradeTick, error) {
 		zengcang := r.i32()
 		direction := r.u16()
 		dir, name := tradeNature.Decode(direction, volume, zengcang)
+		qty, amount, err := exTickVolume(rule, volume)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, ExTradeTick{
 			Hour: raw / 60, Minute: raw % 60, Second: tradeNature.Second(direction),
-			Price: price, Volume: volume, ZengCang: zengcang,
+			Price: price, Volume: qty, Amount: amount, ZengCang: zengcang,
 			Nature: direction, NatureName: name, Direction: dir,
 		})
 	}
@@ -522,7 +603,7 @@ func (exHq) FrameBarsRange(market uint8, code string, date, date2 uint32) *Frame
 }
 
 // DecodeBarsRange 解析历史K线区间。
-func (exHq) DecodeBarsRange(bs []byte) ([]ExRangeKline, error) {
+func (exHq) DecodeBarsRange(bs []byte, rules ...KlineRule) ([]ExRangeKline, error) {
 	if len(bs) < 14 {
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -530,6 +611,12 @@ func (exHq) DecodeBarsRange(bs []byte) ([]ExRangeKline, error) {
 	cnt := int(r.u16())
 	if cnt > r.remain()/32 {
 		return nil, io.ErrUnexpectedEOF
+	}
+	var rule *KlineRule
+	if len(rules) > 0 {
+		rule = &rules[0]
+	} else {
+		rule = exBarRule(bs, TypeKlineMinute, KlineRange)
 	}
 	out := make([]ExRangeKline, 0, cnt)
 	for i := 0; i < cnt; i++ {
@@ -543,7 +630,10 @@ func (exHq) DecodeBarsRange(bs []byte) ([]ExRangeKline, error) {
 		low := r.f32()
 		cls := r.f32()
 		position := r.u32()
-		trade := r.u32()
+		trade, err := exBarVolume(rule, r.u32())
+		if err != nil {
+			return nil, err
+		}
 		settle := r.f32()
 		if r.err != nil {
 			return nil, r.err
@@ -588,14 +678,15 @@ func (exHq) DecodeQuoteList(bs []byte, c ExQuoteListCache) ([]QuoteListItem, err
 	}
 	out := make([]QuoteListItem, 0, num)
 	for i := 0; i < num; i++ {
+		rule := exQuoteRule(bs[r.p:])
 		market := r.u8()
 		code := decodeGBKName(r.bytes(9))
 		base := r.p // 数据块 140 字节有效,整体步进 290
 		it := QuoteListItem{Market: market, Code: code}
 		if c.Category == 2 {
-			parseExHK(r, &it)
+			parseExHK(r, &it, rule)
 		} else {
-			parseExFutures(r, &it)
+			parseExFutures(r, &it, rule)
 		}
 		if r.err != nil {
 			return nil, r.err
@@ -607,7 +698,7 @@ func (exHq) DecodeQuoteList(bs []byte, c ExQuoteListCache) ([]QuoteListItem, err
 }
 
 // parseExHK 港股批量行情块(140 字节)。
-func parseExHK(rd *exReader, it *QuoteListItem) {
+func parseExHK(rd *exReader, it *QuoteListItem, rule *QuoteRule) {
 	rd.skip(4) // HuoYueDu
 	it.PreClose = rd.f32()
 	it.Open = rd.f32()
@@ -616,28 +707,28 @@ func parseExHK(rd *exReader, it *QuoteListItem) {
 	it.Price = rd.f32()
 	rd.skip(4) // 0
 	rd.skip(4) // MaiRuJia(参考)
-	it.ZongLiang = rd.u32()
+	it.ZongLiang = rd.volume(rule)
 	rd.skip(4) // XianLiang
 	it.Amount = rd.f32()
 	rd.skip(8) // 2 未知
-	it.Inner = rd.u32()
-	it.Outer = rd.u32()
+	it.Inner = rd.volume(rule)
+	it.Outer = rd.volume(rule)
 	for i := 0; i < 5; i++ {
 		it.Bid[i] = rd.f32()
 	}
 	for i := 0; i < 5; i++ {
-		it.BidVol[i] = rd.u32()
+		it.BidVol[i] = rd.volume(rule)
 	}
 	for i := 0; i < 5; i++ {
 		it.Ask[i] = rd.f32()
 	}
 	for i := 0; i < 5; i++ {
-		it.AskVol[i] = rd.u32()
+		it.AskVol[i] = rd.volume(rule)
 	}
 }
 
 // parseExFutures 期货批量行情块(140 字节)。
-func parseExFutures(rd *exReader, it *QuoteListItem) {
+func parseExFutures(rd *exReader, it *QuoteListItem, rule *QuoteRule) {
 	rd.skip(4) // BiShu
 	it.PreClose = rd.f32()
 	it.Open = rd.f32()
@@ -646,16 +737,16 @@ func parseExFutures(rd *exReader, it *QuoteListItem) {
 	it.Price = rd.f32() // MaiChu(卖出)
 	rd.skip(4)          // KaiCang
 	rd.skip(4)          // 未知
-	it.ZongLiang = rd.u32()
+	it.ZongLiang = rd.volume(rule)
 	rd.skip(4) // XianLiang
 	it.Amount = rd.f32()
-	it.Inner = rd.u32()   // NeiPan
-	it.Outer = rd.u32()   // WaiPan
-	rd.skip(4)            // 未知 float
-	it.ChiCang = rd.u32() // ChiCangLiang
-	it.Ask[0] = rd.f32()  // MaiRuJia
-	rd.skip(16)           // 4 未知
-	it.AskVol[0] = rd.u32()
+	it.Inner = rd.volume(rule) // NeiPan
+	it.Outer = rd.volume(rule) // WaiPan
+	rd.skip(4)                 // 未知 float
+	it.ChiCang = rd.u32()      // ChiCangLiang
+	it.Ask[0] = rd.f32()       // MaiRuJia
+	rd.skip(16)                // 4 未知
+	it.AskVol[0] = rd.volume(rule)
 }
 
 // exReader 小端游标读取器。
@@ -663,6 +754,19 @@ type exReader struct {
 	b   []byte
 	p   int
 	err error
+}
+
+func (r *exReader) volume(rule *QuoteRule) int64 {
+	raw := r.u32()
+	if rule == nil {
+		return int64(raw)
+	}
+	if r.err != nil || !rule.Fields.Volume {
+		return 0
+	}
+	var volume int64
+	volume, r.err = (KlineInfo{VolumeScale: rule.VolumeScale}).ToStorageVolume(int64(raw))
+	return volume
 }
 
 func (r *exReader) u8() uint8 {

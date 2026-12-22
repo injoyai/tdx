@@ -31,7 +31,7 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 	i, rule := req.i, req.rule
 	out := &KlineResp{Instrument: i}
 	frame := protocol.MEx.FrameBarsAt(rule.Category, i.Exchange.Uint8(), i.Code, start, count)
-	result, err := c.SendFrame(frame, exBarsPageCache{Category: rule.Category})
+	result, err := c.SendFrame(frame, exBarsPageCache{Category: rule.Category, Rule: &rule})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -40,7 +40,7 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 		return nil, 0, errors.New("K线响应数量超过请求数量")
 	}
 	for j := range page.bars {
-		row, err := extendedKline(req.code, &page.bars[j], req.info, rule, req.scale)
+		row, err := extendedKline(req.code, &page.bars[j], req.info, rule)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -49,18 +49,13 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 	return out, page.count, nil
 }
 
-func extendedKline(code string, raw *protocol.ExKline, info *protocol.InstrumentRules, rule protocol.KlineRule, scale int64) (Kline, error) {
+func extendedKline(code string, raw *protocol.ExKline, info *protocol.InstrumentRules, rule protocol.KlineRule) (Kline, error) {
 	at, err := info.KlineTime(rule.Category, raw.Datetime)
 	if err != nil {
 		return Kline{}, err
 	}
 	row := Kline{Time: at, Open: raw.Open, High: raw.High, Low: raw.Low, Close: raw.Close, Extended: raw}
-	if scale > 0 {
-		row.Volume, err = scaleVolume(int64(raw.Trade), scale)
-		if err != nil {
-			return Kline{}, err
-		}
-	}
+	row.Volume = raw.Trade
 	if rule.Fields.Amount {
 		if rule.AmountField == protocol.AmountInPosition {
 			raw.Amount = float64(math.Float32frombits(raw.Position))
@@ -121,13 +116,9 @@ func (c *ExConn) quotes(routes []quoteRequest) ([]Quote, error) {
 				return nil, err
 			}
 		}
-		u := Quote{Instrument: i, PreClose: q.PreClose, Open: q.Open, High: q.High, Low: q.Low, Price: q.Price, Volume: int64(q.ZongLiang), Bid: q.Bid, Ask: q.Ask, Extended: q}
-		for n := 0; n < 5; n++ {
-			u.BidVolume[n], u.AskVolume[n] = int64(q.BidVol[n]), int64(q.AskVol[n])
-		}
-		if err := u.applyRule(r.rule); err != nil {
-			return nil, err
-		}
+		u := Quote{Instrument: i, PreClose: q.PreClose, Open: q.Open, High: q.High, Low: q.Low, Price: q.Price, Volume: q.ZongLiang, Bid: q.Bid, Ask: q.Ask, Extended: q}
+		u.BidVolume, u.AskVolume = q.BidVol, q.AskVol
+		u.applyRule(r.rule)
 		out[j] = u
 	}
 	return out, nil
@@ -321,17 +312,13 @@ func (c *ExConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 		}
 		frame = protocol.MEx.FrameHistMinute(i.Exchange.Uint8(), i.Code, marketDate(day))
 	}
-	result, err := c.SendFrame(frame)
+	result, err := c.SendFrame(frame, rule)
 	if err != nil {
 		return nil, err
 	}
 	ticks := result.([]protocol.ExMinuteTick)
 	for j := range ticks {
 		k := &ticks[j]
-		volume, amount, err := tickVolumeAmount(int64(k.Volume), rule)
-		if err != nil {
-			return nil, err
-		}
 		var price float64
 		if rule.Fields.Price {
 			price = k.Price / rule.PriceDivisor
@@ -339,7 +326,7 @@ func (c *ExConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 				return nil, fmt.Errorf("%s 的分时价格溢出", i)
 			}
 		}
-		out.List = append(out.List, Minute{Time: info.TimeShareTime(day, k.Hour, k.Minute), Price: price, Volume: volume, Amount: amount, Extended: k})
+		out.List = append(out.List, Minute{Time: info.TimeShareTime(day, k.Hour, k.Minute), Price: price, Volume: k.Volume, Amount: k.Amount, Extended: k})
 	}
 	out.Count = len(out.List)
 	return out, nil
@@ -360,17 +347,13 @@ func (c *ExConn) tradePage(date string, i protocol.Instrument, info *protocol.In
 		}
 		frame = protocol.MEx.FrameHistTrade(i.Exchange.Uint8(), i.Code, marketDate(day), start, count)
 	}
-	result, err := c.SendFrame(frame, protocol.ExTradeCache{Market: i.Exchange.Uint8(), Nature: &rule.Nature})
+	result, err := c.SendFrame(frame, protocol.ExTradeCache{Rule: &rule})
 	if err != nil {
 		return nil, err
 	}
 	ticks := result.([]protocol.ExTradeTick)
 	for j := range ticks {
 		k := &ticks[j]
-		volume, amount, err := tickVolumeAmount(int64(k.Volume), rule)
-		if err != nil {
-			return nil, err
-		}
 		var price *float64
 		if rule.Fields.Price {
 			value, ok := info.ExtendedTradePrice(k.Price)
@@ -383,13 +366,13 @@ func (c *ExConn) tradePage(date string, i protocol.Instrument, info *protocol.In
 		if err != nil {
 			return nil, err
 		}
-		out.List = append(out.List, Trade{Date: date, Time: at, Price: price, Volume: volume, Amount: amount, Direction: k.Direction, Extended: k})
+		out.List = append(out.List, Trade{Date: date, Time: at, Price: price, Volume: k.Volume, Amount: k.Amount, Direction: k.Direction, Extended: k})
 	}
 	out.Count = len(out.List)
 	return out, nil
 }
 
-// GetQuoteList 获取扩展市场分页报价，保留原始字段和单位。
+// GetQuoteList 获取扩展市场分页报价，成交量与盘口量按品种换算为股、份或张。
 func (c *ExConn) GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error) {
 	if err := checkQuoteList(market, category); err != nil {
 		return nil, err
@@ -435,11 +418,10 @@ func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) 
 		return nil, err
 	}
 	rule := info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)
-	scale, err := klineVolumeScale(i, rule)
-	if err != nil {
+	if err := checkKlineRule(i, rule); err != nil {
 		return nil, err
 	}
-	bars, err := c.readKlineRange(i, from, to)
+	bars, err := c.readKlineRange(i, from, to, rule)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +431,7 @@ func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) 
 			Datetime: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close,
 			Position: k.Position, Trade: k.Trade, Price: k.SettlementPrice,
 		}
-		row, err := extendedKline(code, raw, &info, rule, scale)
+		row, err := extendedKline(code, raw, &info, rule)
 		if err != nil {
 			return nil, err
 		}
@@ -465,7 +447,7 @@ func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) 
 	return out, nil
 }
 
-func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) ([]*protocol.ExRangeKline, error) {
+func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time, rule protocol.KlineRule) ([]*protocol.ExRangeKline, error) {
 	type window struct{ from, to time.Time }
 	pending := []window{{from, to}}
 	bars := make(map[string]*protocol.ExRangeKline)
@@ -475,7 +457,7 @@ func (c *ExConn) readKlineRange(i protocol.Instrument, from, to time.Time) ([]*p
 		w := pending[n]
 		pending = pending[:n]
 		frame := protocol.MEx.FrameBarsRange(i.Exchange.Uint8(), i.Code, marketDate(w.from), marketDate(w.to))
-		result, err := c.SendFrame(frame)
+		result, err := c.SendFrame(frame, rule)
 		if err != nil {
 			return nil, fmt.Errorf("%s 分钟区间 %s 至 %s: %w", i.QueryCode(), w.from.Format(time.DateOnly), w.to.Format(time.DateOnly), err)
 		}
@@ -642,15 +624,24 @@ func (*ExConn) decode(f *protocol.Response, val any) (resp any, err error) {
 		resp, err = protocol.MEx.DecodeBars(f.Data, val.(protocol.ExBarsCache))
 
 	case protocol.TypeExMinute:
+		if rule, ok := val.(protocol.TickRule); ok {
+			return protocol.MEx.DecodeMinute(f.Data, rule)
+		}
 		resp, err = protocol.MEx.DecodeMinute(f.Data)
 
 	case protocol.TypeExHistMinute:
+		if rule, ok := val.(protocol.TickRule); ok {
+			return protocol.MEx.DecodeHistMinute(f.Data, rule)
+		}
 		resp, err = protocol.MEx.DecodeHistMinute(f.Data)
 
 	case protocol.TypeExTrade, protocol.TypeExHistTrade:
 		resp, err = protocol.MEx.DecodeTrade(f.Data, val.(protocol.ExTradeCache))
 
 	case protocol.TypeExBarsRange:
+		if rule, ok := val.(protocol.KlineRule); ok {
+			return protocol.MEx.DecodeBarsRange(f.Data, rule)
+		}
 		resp, err = protocol.MEx.DecodeBarsRange(f.Data)
 
 	default:

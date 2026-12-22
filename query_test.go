@@ -403,7 +403,7 @@ func TestMinuteKlinesUseBusinessFields(t *testing.T) {
 	}
 	first := ks[0]
 	if first.Time.Format(protocol.TimeLayout) != "2026-10-09 09:32" || first.Open != 11 || first.High != 12 ||
-		first.Low != 10 || first.Close != 11 || first.Volume != 2 || first.Amount != 2200 || ks[:1].VWAP() != 11 || ks[1].Last != 11 {
+		first.Low != 10 || first.Close != 11 || first.Volume != 200 || first.Amount != 2200 || ks[:1].VWAP() != 11 || ks[1].Last != 11 {
 		t.Fatal(ks)
 	}
 	raw, err := r.StandardResponse()
@@ -442,6 +442,10 @@ func TestMinuteVolumeKeepsRemainder(t *testing.T) {
 		k := r.List[0]
 		if k.Time != "2026-10-09 09:32" || k.Volume != 150 || k.Amount == nil || *k.Amount != 1500 {
 			t.Fatalf("minute volume truncated: %s %d %v", k.Time, k.Volume, k.Amount)
+		}
+		ks, err := r.Klines()
+		if err != nil || ks[0].Volume != 150 || ks.VWAP() != 10 || k.Standard.Volume != 150 {
+			t.Fatal("分钟零股或原始协议量错误", ks, err)
 		}
 	}
 }
@@ -569,7 +573,7 @@ func TestMinute241KeepsAuctionWhenItExceedsNativeVolume(t *testing.T) {
 	})
 	r = splitFirstMinute(t, c, r, err)
 	bar, rest := r.List[0], r.List[1]
-	if bar.Volume != 100 || bar.Amount == nil || *bar.Amount != 1000 || bar.Standard.Volume != 1 {
+	if bar.Volume != 100 || bar.Amount == nil || *bar.Amount != 1000 || bar.Standard.Volume != 100 {
 		t.Fatal("首分钟量额不足时仍应保留竞价分笔", bar)
 	}
 	if rest.Volume != 0 || rest.Amount == nil || *rest.Amount != 0 || rest.Standard.Volume != 0 || rest.Standard.Amount != 0 {
@@ -593,7 +597,7 @@ func splitTestAuction(t *testing.T, v Kline, trades []Trade) (Kline, Kline) {
 	return auction, rest
 }
 
-func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
+func TestMinute241StandardVolumeAlreadyNormalized(t *testing.T) {
 	for _, tc := range []struct {
 		minuteScale, tradeScale, auction int64
 	}{
@@ -606,7 +610,7 @@ func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
 		price, amount := 10.0, 2000.0
 		first := Kline{
 			Time: "2026-11-20 09:31", Open: price, High: price, Low: price, Close: price,
-			Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 200 / tc.minuteScale},
+			Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 200},
 		}
 		i := protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600000"}
 		rule, err := market.NewAuctionRule(i.Exchange, rules)
@@ -615,9 +619,9 @@ func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
 		}
 		trades := []Trade{{
 			Date: "20261120", Time: "09:25:00", Price: &price, Volume: tc.auction,
-			Standard: &protocol.Trade{Volume: int(tc.auction / tc.tradeScale)},
+			Standard: &protocol.Trade{Volume: tc.auction},
 		}}
-		auction, rest := splitAuction(rule, rules.Minute.VolumeScale, rule.Start(first.Time), first, trades)
+		auction, rest := splitAuction(rule, rule.Start(first.Time), first, trades)
 		if auction.Volume != tc.auction || rest.Volume != 200-tc.auction {
 			t.Fatal("unexpected auction split", auction, rest)
 		}
@@ -626,7 +630,7 @@ func TestMinute241StandardVolumeUsesMinuteScale(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := tc.auction / tc.minuteScale
+		want := tc.auction
 		if a, b := raw.List[0].Volume, raw.List[1].Volume; a != want || a+b != first.Standard.Volume {
 			t.Errorf("%+v: got %d + %d, want %d + %d", tc, a, b, want, first.Standard.Volume-want)
 		}
@@ -651,9 +655,9 @@ func TestMinute241CorrectedVolumeExceedsRaw(t *testing.T) {
 	}
 	corrected := 1000.0
 	first.Volume, first.Amount = 100, &corrected
-	trades := []Trade{{Date: "20261120", Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 1}}}
-	auction, rest := splitAuction(rule, rules.Minute.VolumeScale, rule.Start(first.Time), first, trades)
-	if auction.Volume != 100 || *auction.Amount != 1000 || auction.Standard.Volume != 10 ||
+	trades := []Trade{{Date: "20261120", Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 100}}}
+	auction, rest := splitAuction(rule, rule.Start(first.Time), first, trades)
+	if auction.Volume != 100 || *auction.Amount != 1000 || auction.Standard.Volume != 100 ||
 		rest.Volume != 0 || *rest.Amount != 0 || rest.Standard.Volume != 0 || raw != saved || amount != 500 {
 		t.Fatalf("原始量不足不应阻止按业务量拆分或改变输入: %+v %+v", auction, rest)
 	}
@@ -673,7 +677,7 @@ func TestMinute241AuctionOrder(t *testing.T) {
 	price, amount := 10.0, 2000.0
 	first := Kline{
 		Time: "2026-10-09 09:31", Open: price, High: price, Low: price, Close: price,
-		Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 2, Amount: amount, Order: 11},
+		Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 200, Amount: amount, Order: 11},
 	}
 	trades := []Trade{
 		{Time: "09:24:59", Price: &price, Volume: 100, Standard: &protocol.Trade{Number: 3}},
@@ -695,10 +699,10 @@ func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 	amount, auctionPrice, first, last := 3000.0, 9.0, 10.0, 11.0
 	original := Kline{
 		Time: "2026-10-09 09:31", Open: 9, High: 11, Low: 9, Close: 11, Volume: 300, Amount: &amount,
-		Standard: &protocol.Kline{Open: 9, High: 11, Low: 9, Close: 11, Volume: 3, Amount: 3000},
+		Standard: &protocol.Kline{Open: 9, High: 11, Low: 9, Close: 11, Volume: 300, Amount: 3000},
 	}
 	trades := []Trade{
-		{Time: "09:25:00", Price: &auctionPrice, Volume: 100, Standard: &protocol.Trade{Time: "09:25", Volume: 1}},
+		{Time: "09:25:00", Price: &auctionPrice, Volume: 100, Standard: &protocol.Trade{Time: "09:25", Volume: 100}},
 		{Time: "09:30:00", Price: &first, Volume: 100},
 		{Time: "09:30:00", Price: &last, Volume: 100},
 	}
@@ -725,6 +729,19 @@ func TestMinute241RebuildsContinuousPricesFromTrades(t *testing.T) {
 	}
 }
 
+func TestSplitAuctionUsesExplicitAmount(t *testing.T) {
+	price, amount, total := 10.0, 999.0, 2100.0
+	first := Kline{Time: "2026-10-09 09:31", Open: 10, High: 11, Low: 10, Close: 11, Volume: 200, Amount: &total}
+	trades := []Trade{{
+		Time: "09:25:00", Price: &price, Volume: 100, Amount: &amount,
+		Standard: &protocol.Trade{Time: "09:25", Price: price, Volume: 100, Amount: 1000},
+	}}
+	auction, rest := splitTestAuction(t, first, trades)
+	if *auction.Amount != 999 || *rest.Amount != 1101 {
+		t.Fatalf("竞价金额 %g，连续成交金额 %g", *auction.Amount, *rest.Amount)
+	}
+}
+
 func TestMinute241MatchesNativeAmountPrecision(t *testing.T) {
 	price := 10.123
 	for _, totalVolume := range []int64{100, 200} {
@@ -732,9 +749,9 @@ func TestMinute241MatchesNativeAmountPrecision(t *testing.T) {
 		original := Kline{
 			Time: "2026-10-09 09:31", Open: price, High: price, Low: price, Close: price,
 			Volume: totalVolume, Amount: &wireAmount,
-			Standard: &protocol.Kline{Volume: totalVolume / 100, Amount: wireAmount},
+			Standard: &protocol.Kline{Volume: totalVolume, Amount: wireAmount},
 		}
-		trades := []Trade{{Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 1}}}
+		trades := []Trade{{Time: "09:25:00", Price: &price, Volume: 100, Standard: &protocol.Trade{Volume: 100}}}
 		auction, rest := splitTestAuction(t, original, trades)
 		if auction.Volume != 100 || rest.Volume != totalVolume-100 || *auction.Amount+*rest.Amount != wireAmount {
 			t.Fatalf("原生成交额精度下应拆分且量额守恒，原生量 %d: %+v %+v", totalVolume, auction, rest)
@@ -748,7 +765,7 @@ func TestMinute241MatchesNativeAmountPrecision(t *testing.T) {
 	amount := float64(float32(2024.7))
 	first := Kline{
 		Time: "2026-10-09 09:31", Open: auctionPrice, High: tradePrice, Low: auctionPrice, Close: tradePrice,
-		Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 2, Amount: amount},
+		Volume: 200, Amount: &amount, Standard: &protocol.Kline{Volume: 200, Amount: amount},
 	}
 	auction, rest := splitTestAuction(t, first, []Trade{
 		{Time: "09:25:00", Price: &auctionPrice, Volume: 100},
@@ -1185,14 +1202,11 @@ func TestUnifiedConvenienceAndRange(t *testing.T) {
 				}
 				if !extended {
 					row := r.List[0]
-					want := row.Standard.Volume
-					switch {
-					case protocol.IsIntraday(r.Category):
+					want := int64(1_000_000)
+					if protocol.IsIntraday(r.Category) {
 						want = 0
-					default:
-						want *= protocol.SharesPerLot
 					}
-					if row.Standard.UpCount != 3 || row.Volume != want {
+					if row.Standard.UpCount != 3 || row.Volume != want || row.Standard.Volume != want {
 						t.Fatal("incorrect index decoding or volume conversion", r)
 					}
 				}
@@ -1228,7 +1242,7 @@ func TestUnifiedConvenienceAndRange(t *testing.T) {
 				if err != nil || raw.List[0].UpCount != 3 {
 					t.Fatal(raw, err)
 				}
-				if r.List[0].Volume != 0 || raw.List[0].Volume != 100 ||
+				if r.List[0].Volume != 0 || raw.List[0].Volume != 0 ||
 					r.List[0].Amount == nil || *r.List[0].Amount != 1000 {
 					t.Fatal("incorrect index range volume or amount", r)
 				}
@@ -2034,7 +2048,7 @@ func TestUnifiedAuctionMinute(t *testing.T) {
 		t.Fatal("auction amount units changed", r)
 	}
 	ks, err := r.Klines()
-	if err != nil || len(ks) != 2 || ks[0].Volume != 1 || ks[1].Volume != 0 || ks.VWAP() != 10 ||
+	if err != nil || len(ks) != 2 || ks[0].Volume != 100 || ks[1].Volume != 0 || ks.VWAP() != 10 ||
 		ks[0].Time.Format(protocol.TimeLayout) != r.List[0].Time || ks[1].Last != ks[0].Close {
 		t.Fatal("auction conversion", ks, err)
 	}

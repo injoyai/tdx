@@ -24,25 +24,17 @@ func checkQuoteRule(i protocol.Instrument, rule protocol.QuoteRule) error {
 	return nil
 }
 
-// klineVolumeScale validates the declared query support and volume field.
-func klineVolumeScale(i protocol.Instrument, rule protocol.KlineRule) (int64, error) {
+func checkKlineRule(i protocol.Instrument, rule protocol.KlineRule) error {
 	if err := checkSupport(i, fmt.Sprintf("K线周期 %d", rule.Category), rule.Supported); err != nil {
-		return 0, err
+		return err
 	}
 	if rule.Fields.Amount && (rule.AmountField == protocol.NoKlineAmount || !(rule.AmountScale > 0 && rule.AmountScale <= math.MaxFloat64/math.MaxFloat32)) {
-		return 0, fmt.Errorf("%s 周期 %d 的成交额规则无效", i, rule.Category)
+		return fmt.Errorf("%s 周期 %d 的成交额规则无效", i, rule.Category)
 	}
-	if !rule.Fields.Volume {
-		return 0, nil
+	if rule.Fields.Volume && rule.VolumeScale <= 0 {
+		return fmt.Errorf("%s 周期 %d 的成交量倍率无效", i, rule.Category)
 	}
-	if rule.VolumeScale <= 0 {
-		return 0, fmt.Errorf("%s 周期 %d 的成交量倍率无效", i, rule.Category)
-	}
-	return rule.VolumeScale, nil
-}
-
-func scaleVolume(volume, scale int64) (int64, error) {
-	return (protocol.KlineInfo{VolumeScale: scale}).ToStorageVolume(volume)
+	return nil
 }
 
 func checkTickRule(i protocol.Instrument, operation string, rule protocol.TickRule) error {
@@ -61,47 +53,8 @@ func checkTickRule(i protocol.Instrument, operation string, rule protocol.TickRu
 	return nil
 }
 
-func tickVolumeAmount(raw int64, rule protocol.TickRule) (int64, *float64, error) {
-	var volume int64
-	var amount *float64
-	if rule.Fields.Volume {
-		value, err := scaleVolume(raw, rule.VolumeScale)
-		if err != nil {
-			return 0, nil, err
-		}
-		volume = value
-	}
-	if rule.Fields.Amount {
-		value, err := scaleVolume(raw, rule.AmountScale)
-		if err != nil {
-			return 0, nil, err
-		}
-		number := float64(value)
-		amount = &number
-	}
-	return volume, amount, nil
-}
-
-func (q *Quote) scaleVolume(scale int64) (err error) {
-	q.Volume, err = scaleVolume(q.Volume, scale)
-	if err != nil {
-		return err
-	}
-	for n := range q.BidVolume {
-		q.BidVolume[n], err = scaleVolume(q.BidVolume[n], scale)
-		if err != nil {
-			return err
-		}
-		q.AskVolume[n], err = scaleVolume(q.AskVolume[n], scale)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// applyRule removes unavailable quote fields before normalizing quantities.
-func (q *Quote) applyRule(rule protocol.QuoteRule) error {
+// applyRule 清除市场未提供的字段，数量已在解码时换算。
+func (q *Quote) applyRule(rule protocol.QuoteRule) {
 	if !rule.Fields.Price {
 		q.PreClose, q.Open, q.High, q.Low, q.Price = 0, 0, 0, 0, 0
 	}
@@ -113,9 +66,7 @@ func (q *Quote) applyRule(rule protocol.QuoteRule) error {
 	}
 	if !rule.Fields.Volume {
 		q.Volume = 0
-		return nil
 	}
-	return q.scaleVolume(rule.VolumeScale)
 }
 
 func (k *Kline) applyFields(fields protocol.Fields) {

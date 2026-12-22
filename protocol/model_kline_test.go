@@ -67,11 +67,11 @@ func TestNormalizeKlineVolume(t *testing.T) {
 		cache  KlineCache
 		want   int64
 	}{
-		{name: "stock minute", volume: 43600, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.600000"}, want: 436},
-		{name: "sh convertible bond minute", volume: 436, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.110075"}, want: 436},
-		{name: "sz convertible bond minute", volume: 534, cache: KlineCache{Type: TypeKlineMinute, Code: "sz.123064"}, want: 534},
-		{name: "stock day", volume: 43600, cache: KlineCache{Type: TypeKlineDay, Code: "sh.600000"}, want: 43600},
-		{name: "block day keeps whole lots", volume: 3_234_047, cache: KlineCache{Type: TypeKlineDay2, Kind: KindIndex, Code: "sh.880741"}, want: 3_234_047},
+		{name: "stock minute", volume: 43600, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.600000"}, want: 43600},
+		{name: "sh convertible bond minute", volume: 436, cache: KlineCache{Type: TypeKlineMinute, Code: "sh.110075"}, want: 4360},
+		{name: "sz convertible bond minute", volume: 534, cache: KlineCache{Type: TypeKlineMinute, Code: "sz.123064"}, want: 5340},
+		{name: "stock day", volume: 43600, cache: KlineCache{Type: TypeKlineDay, Code: "sh.600000"}, want: 4360000},
+		{name: "block day shares", volume: 3_234_047, cache: KlineCache{Type: TypeKlineDay2, Kind: KindIndex, Code: "sh.880741"}, want: 323_404_700},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -90,8 +90,8 @@ func TestFiveMinuteWithoutDayRules(t *testing.T) {
 	if r := rules.Kline(TypeKline5Minute, KlinePage); !r.Supported || r.Fields != rules.IntradayFields {
 		t.Errorf("5-minute rule without a daily category: %+v", r)
 	}
-	if got := rules.StandardKlineVolume(150, TypeKline5Minute, rules.Kind); got != 100 {
-		t.Errorf("5-minute index volume = %d, want 100", got)
+	if got := rules.StandardKlineVolume(150, TypeKline5Minute, rules.Kind); got != 0 {
+		t.Errorf("5-minute index volume = %d, want 0", got)
 	}
 }
 
@@ -143,7 +143,7 @@ func TestKlineWireVolumePreserved(t *testing.T) {
 		t.Fatalf("got %d records", len(resp.List))
 	}
 	k := resp.List[0]
-	if k.Volume != 1 || k.WireVolume() != 150 || k.Amount != 1500 {
+	if k.Volume != 150 || k.WireVolume() != 150 || k.Amount != 1500 {
 		t.Fatalf("Volume=%d WireVolume=%d Amount=%v", k.Volume, k.WireVolume(), k.Amount)
 	}
 	if k.Time.Format(time.TimeOnly) != "09:32:00" {
@@ -184,14 +184,15 @@ func TestKlineDecodeVolumeAndAmountBounds(t *testing.T) {
 	}
 	// 2^62 可以转成 int64，但指数乘以 100 会回绕成零。
 	reject(KindIndex, 1<<62, 1, "成交量")
-	max := math.Nextafter32(1<<63, 0)
+	reject(KindStock, 1<<62, 1, "成交量")
+	max := math.Nextafter32(float32(math.MaxInt64/SharesPerLot), 0)
 	got, err := decode(KindStock, max, 12.5)
 	if err != nil || got == nil || len(got.List) != 2 || got.List[1].WireVolume() != int64(max) || got.List[1].Amount != 12.5 {
 		t.Fatalf("valid boundary: got %v, %v", got, err)
 	}
-	limit := math.Nextafter32(float32(math.MaxInt64/SharesPerLot), 0)
+	limit := math.Nextafter32(float32(math.MaxInt64/(SharesPerLot*SharesPerLot)), 0)
 	got, err = decode(KindIndex, limit, math.MaxFloat32)
-	if err != nil || got == nil || len(got.List) != 2 || got.List[1].Volume != int64(limit)*SharesPerLot || got.List[1].Amount != math.MaxFloat32 {
+	if err != nil || got == nil || len(got.List) != 2 || got.List[1].Volume != int64(limit)*SharesPerLot*SharesPerLot || got.List[1].Amount != math.MaxFloat32 {
 		t.Fatalf("valid index boundary: got %v, %v", got, err)
 	}
 }
@@ -243,9 +244,9 @@ func TestKlineDecodeUsesProvidedRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 按 sh.600000 解析会除以 100 得到 1，使用传入规则应保留 150。
-	if got := resp.List[0].Volume; got != 150 {
-		t.Fatalf("成交量 %d, want 150", got)
+	// 按股票规则为 150 股，显式转债规则为 1500 张。
+	if got := resp.List[0].Volume; got != 1500 {
+		t.Fatalf("成交量 %d, want 1500", got)
 	}
 }
 

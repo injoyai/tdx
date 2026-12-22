@@ -28,7 +28,7 @@ type KlineResp struct {
 	List  []*Kline
 }
 
-// Kline 的价格使用 float64 元值（指数为点），成交额为元；成交量保留标准协议口径。
+// Kline 的价格使用 float64 元值（指数为点），成交额为元；成交量单位见 Volume。
 type Kline struct {
 	Last      float64   // 昨收价，元（指数为点）
 	Open      float64   // 开盘价，元（指数为点）
@@ -36,19 +36,19 @@ type Kline struct {
 	Low       float64   // 最低价，元（指数为点）
 	Close     float64   // 收盘价/该周期最新价，元（指数为点）
 	Order     int       //成交单数,不一定有值
-	Volume    int64     // 原始量：股票通常为手、标准指数为股；指标/本地文件须先统一为手
+	Volume    int64     // 股、份或张；无可用成交量时为 0。
 	Amount    float64   // 成交额，元
 	Time      time.Time // 标准报价复用此结构时没有时间，保留零值
 	UpCount   int       //上涨数量,指数有效
 	DownCount int       //下跌数量,指数有效
 
-	wireVolume int64 // 标准协议解码得到的原始数量槽位，供按证券与周期规则无损换算
+	wireVolume int64 // 标准协议解码得到的原始数量槽位，仅供核对报文
 	noPrice    bool  // 合成或补齐的分钟尚无已知价格，区别于原始零价
 }
 
 // WireVolume 返回标准协议解码得到的原始成交数量槽位。
 //
-// 该值未做任何取整，供统一入口按证券和周期规则换算为最小单位；Volume 字段保持既有单位契约。
+// 仅用于核对报文。计算时直接使用已换算的 Volume。
 // 由本地文件、指标或其他协议构造的 Kline 返回 0。
 func (k *Kline) WireVolume() int64 {
 	if k == nil {
@@ -226,9 +226,9 @@ func (kline) Decode(bs []byte, c KlineCache) (*KlineResp, error) {
 			return nil, fmt.Errorf("K线记录 %d: 成交额无效 %v", i, k.Amount)
 		}
 		k.wireVolume = int64(volume)
-		k.Volume = info.StandardKlineVolume(k.wireVolume, c.Type, c.Kind)
-		if k.Volume < 0 {
-			return nil, fmt.Errorf("K线记录 %d: 成交量 %d 换算溢出", i, k.wireVolume)
+		k.Volume, err = info.StandardKlineBusinessVolume(k.wireVolume, c.Type, c.Kind)
+		if err != nil {
+			return nil, fmt.Errorf("K线记录 %d: 成交量换算失败: %w", i, err)
 		}
 		resp.List = append(resp.List, k)
 	}
@@ -240,6 +240,9 @@ func (kline) Decode(bs []byte, c KlineCache) (*KlineResp, error) {
 func klineRules(c KlineCache) InstrumentRules {
 	if c.Rules != nil {
 		return *c.Rules
+	}
+	if c.Code == "" && c.Kind == KindIndex {
+		return IndexRules()
 	}
 	return standardMarketInfo(c.Code)
 }
@@ -374,24 +377,18 @@ func (ks Klines) ATR(n int) float64 {
 	return atr
 }
 
-// VWAP 按总成交额（元）除以总成交数量计算均价。每个 Volume 单位固定代表 100 个最小单位。
-// 标准行情先用 KlineResp.Klines 换算。总量为零时返回 0。指数成交额与成交股数的比值不能表示指数点位。
+// VWAP 按总成交额（元）除以总成交数量计算均价。Volume 使用股、份或张。
+// 标准行情使用 KlineResp.Klines 返回的记录。总量为零时返回 0。指数成交额与成交股数的比值不能表示指数点位。
 func (ks Klines) VWAP() float64 {
-	if len(ks) == 0 {
+	var volume, amount float64
+	for _, k := range ks {
+		volume += float64(k.Volume)
+		amount += k.Amount
+	}
+	if volume <= 0 {
 		return 0
 	}
-	var volSum int64
-	var amtSum float64
-	var vwap float64
-
-	for i := 0; i < len(ks); i++ {
-		volSum += ks[i].Volume
-		amtSum += ks[i].Amount
-		if volSum > 0 {
-			vwap = amtSum / float64(volSum) / SharesPerLot
-		}
-	}
-	return vwap
+	return amount / volume
 }
 
 // LastPrice 返回最后一根收盘价，单位与输入价格相同。

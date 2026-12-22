@@ -37,15 +37,15 @@
 5. **tdxstat.cfg**：全市场逐股统计，35字段，无名称字段。名称需另从 `tdxbjmore.cfg`/板块文件等获取。
 6. **退市股票历史样本（2026-08）**：原代码在线数据可能已清退，不能假定线上服务器保留退市股历史，也不能由以下样本推断所有退市品种。部分退市品种使用新三板代码(400/420，市场44)。当时实测：标准行情7709 `GetKlineDay("600001"/"sh600001")` 返回0条、`GetQuote(sh600001)` 全零；扩展行情7727 当时的旧接口 `ExQuote/ExBars` 在 market 0/1/2/44 × (原代码/`T600001`) 全部返回全零（对照组 `sz000609` 正常）。这些是历史观测；当前公开业务接口统一为 `Get*`，原始任意市场请求使用 `SendFrame` 与 `protocol.MEx.Frame*`。客户端能显示退市股(如 `T600001`)是通过【功能→定制品种→退市品种管理】绑定"自设市场+原代码"后，其历史日线缓存于本地 `<安装目录>/T0002/ds_cache/`，文件命名 `<市场标识>#<代码>.~~~day`(实测 `100#T600001.~~~day`/`100#T600003.~~~day`，`100#` 为缓存命名空间/市场标识，`~~~day` 为日线缓存后缀)，非实时行情服务器提供、也不在 `vipdoc/lday` 下。**缓存格式与标准 `.day` 不同**：头部14字节(`[0:10]`保留 + `[10:14]` uint32 记录数)，之后每条32字节——`[0:4]`uint32日期YYYYMMDD、`[4:20]`4×float32开/高/低/收(**元**)、`[20:24]`float32成交额(元)、`[24:28]`uint32成交量(股)、`[28:32]`保留。
 7. **板块指数(880xxx/881xxx)编码约定**：`protocol.IsIndex/AddPrefix` 已识别板块指数——880xxx(概念/风格/地区)、881xxx(行业)归属上海交易所(ExchangeSH)，`AddPrefix("880741")`→`sh880741`，`IsIndex("sh880741")`=true。板块指数日K线用自动识别指数的 `GetKlineDay`(指数解析, 量×100/涨跌家数)、实时行情用 `GetQuote` 均可直接获取；`GetQuote` 对指数类(含板块指数)跳过元数据价格修正，标准报价不依赖全局 `DefaultCodes` 初始化。板块指数不在 `GetCodeAll`/`DefaultCodes` 股票代码列表内。板块成分查询使用 `GetBlockData` / `GetSpBlock`。
-8. **可转债(标准行情7709)**：`protocol.AddPrefix` 已识别可转债前缀——沪市(110/111/113/118)→`sh`、深市(123/125/126/127/128)→`sz`。沪深可转债日线走类型 4（每手 10 张），旧类型 9 报文与周月季年线按千张换算。统一 `List` 保留张数，不能整除 100 时 `Klines()` 拒绝转换。日K线 `GetKlineDay`/分钟线直接可用，统一返回浮点价格，标准模型价格现也为浮点元值，整数厘只存在于线上编码中。实时行情 `GetQuote` 由当前 `StConn` 使用同一连接读取所属交易所代码表，并在该连接内缓存精度元数据，不依赖 `DefaultCodes`、数据库或额外连接。价格按代码的 `Decimal` 校准（`Decimal=4` 时原始价格÷100）；缺少元数据返回错误，不猜测精度。
+8. **可转债(标准行情7709)**：`protocol.AddPrefix` 已识别可转债前缀——沪市(110/111/113/118)→`sh`、深市(123/125/126/127/128)→`sz`。沪深可转债日线走类型 4（每手 10 张），旧类型 9 报文与周月季年线按千张换算。统一 `List` 和 `Klines()` 均保留张数，无需整百。日K线 `GetKlineDay`/分钟线直接可用，统一返回浮点价格，标准模型价格现也为浮点元值，整数厘只存在于线上编码中。实时行情 `GetQuote` 由当前 `StConn` 使用同一连接读取所属交易所代码表，并在该连接内缓存精度元数据，不依赖 `DefaultCodes`、数据库或额外连接。价格按代码的 `Decimal` 校准（`Decimal=4` 时原始价格÷100）；缺少元数据返回错误，不猜测精度。
 9. **期货（扩展行情 7727）** 使用 `NewClient()` 或 `DialExDefault()`，合约如 `cff.IF2612`、`shf.RB2701`，不能假定连续或主力代码可用。批量行情按市场路由的 `QuoteListCategory` 请求，协议市场编号为中金所 47、上期所及能源中心 30、郑商所 28、大商所 29、广期所 66。日线请求映射为类型 4。成交量读 `Extended.Trade`，持仓读 `Extended.Position`，已结算日线的结算价对照 `Extended.Price`。底层协议的持仓与成交额共用字节，统一期货 K 线 `Amount=nil`、`Extended.Amount=0`，不可将持仓位模式解作成交额。原始扩展品种协议分页 start 为全局品种序号，统一 `GetCode(exchange,start,count)` 按市场过滤后分页，不能互换偏移语义。
 10. **`DecodeCode` 通用代码解析**：已泛化支持多市场——A股(6位数字自动补前缀, 行为不变)、港股(5位纯数字如 `00700`/`hk00700`)、美股(纯字母如 `AAPL`/`usBRK.B`, 最长前缀匹配避免 `SHOP` 被误拆为 `sh`+`OP`)、期货(需显式前缀如 `cffIF2609`/`dceA2609`, 裸合约如 `IF2609` 因无法确定交易所而报错提示用前缀)。另支持带点后缀格式 `000001.SZ`/`600000.SH`/`00700.HK`/`AAPL.US`/`IF2609.CFF`(后缀=交易所缩写, 大小写均可; 美股点代码 `BRK.B` 因后缀 B 非交易所而按美股代码解析)。前缀支持小写缩写/大写/中文名(如 `上海600000`)。注意: 标准行情7709的 Frame(model_quote/model_kline 等)只接受 A股 6 位定长代码；统一业务入口使用 `protocol.ParseInstrument` 解析与路由，港股/美股/期货走扩展行情7727的同名 `Get*`，不使用标准行情帧。代码能解析不代表相应市场已接入行情路由。
 
-- **v2 指标与复权契约**：指标统一由 `protocol.Klines` 实现；VWAP 输入量为手、金额为元，统一行情返回的股数须先换算。复权使用仿射 Mul/Add 和 QFQPrice/HFQPrice，不再提供旧纯比例入口；第三方爬虫的比例模型独立保留。
+- **v2 指标与复权契约**：指标统一由 `protocol.Klines` 实现；VWAP 以总成交额（元）除以总成交量（股、份或张）。标准行情直接使用 `KlineResp.Klines()`，不再换算为手。复权使用仿射 Mul/Add 和 QFQPrice/HFQPrice，不再提供旧纯比例入口；第三方爬虫的比例模型独立保留。
 
 - **请求等待依赖约束**：`base/maps/wait` 的等待注册与响应完成不能并发修改同一回调列表。内部 conn 在发送前完整注册异步回调，并由同一互斥锁保护注册/处理/清理；超时通过 `Client.SetTimeout` 配置，直接修改具体连接的 `Wait` 不调整请求计时器。
 
-- **统一行情 API 与连接边界**：单页行情消费者可依赖 KlineReader。NewClient 按市场懒建标准／扩展连接，Dial* 返回 StConn，DialEx* 返回 ExConn；具体连接不暴露可修改的 ios 协议回调。单协议连接不额外建立另一种协议连接。统一结果保留 Standard/Extended 原始字段；未知单位不推测换算，发现市场不代表行情路由已支持。接口与迁移以 docs/unified-client.md 和 docs/v2-migration.md 为准。
+- **统一行情 API 与连接边界**：单页行情消费者可依赖 KlineReader。NewClient 按市场懒建标准／扩展连接，Dial* 返回 StConn，DialEx* 返回 ExConn；具体连接不暴露可修改的 ios 协议回调。单协议连接不额外建立另一种协议连接。统一结果保留 Standard/Extended 解码字段；未知单位不推测换算，发现市场不代表行情路由已支持。接口与迁移以 docs/unified-client.md 和 docs/v2-migration.md 为准。
 
 - **市场差异集中在市场实现**：市场源码通过 `init` 内置注册，应用可在启动时调用 `protocol.Register`。路由新增 `RouteInfo.Session`（`TradingSession`）声明从记录序号推导钟面的交易时段，沪深北共用 `DomesticSession`；历史分时解码按该声明推导时间，未声明时段报错。分钟查询和停止条件均使用原生分钟，调用方可用 `tdx.SplitAuction` 独立拆分首分钟。`CodeSource` 之外由 `RouteInfo.Report` 选择报表成员与解析器，未知来源不回退普通分页；板块补录用目标路由生成代码。市场中间件通过 `MarketID.Use` 注册，注册表进程内共享。分笔合成使用 `TradeResp.StandardDayTrades` 核对交易日，再由 `protocol.Trades.CheckedMinutes` 校验日线业务量。标准分钟量按原量槽与倍率一次组合换算并保留余数。
 
@@ -66,8 +66,8 @@
   - `00~01` uint16 日期(year=num/2048+2004, month=(num%2048)/100, day=num%2048%100)
   - `02~03` uint16 当日分钟数(0点起)
   - `04~19` 4×float32 开/高/低/收(元)，`20~23` float32 额(元)，`24~27` uint32 量(股票为股、指数为手)，`28~31` 保留
-- 本地文件读写约定：`protocol` 模型价格及成交额为 `float64` 元值；`ReadDay/ReadMinute1/ReadMinute5` 返回及 `WriteDay/WriteMinute1/WriteMinute5` 输入的 `protocol.Kline.Volume` 为协议百股单位（手）。统一业务结果的成交量及五档量使用最小单位（股票为股、期货为张），不再有单位字段；原始 `Standard/Extended` 与 `StandardResponse()` 保留协议单位。交给 VWAP 或本地编码器前使用 `KlineResp.Klines()`，它将统一股数转为整数手并拒绝截断零股。
-- **成交量单位差异（指数 vs 股票）**：`.day/.lc1/.lc5` 的 `24~27` 字段，**指数(如 sh000001/sz399001/bj899050)单位是"手"，原值即手**；**股票单位是"股"**，需 ÷100 转手。`ReadDay/ReadMinute1/ReadMinute5/WriteDay/WriteMinute1/WriteMinute5` 已按 `protocol.IsIndex(c)` 区分处理（指数不÷100；写入时股票×100转股、指数原样写手）。判断时用 decodeCode 已带前缀的 c 直接 `IsIndex(c)`，勿再拼前缀。
+- 本地文件读写约定：`ReadDay/ReadMinute1/ReadMinute5` 返回及 `WriteDay/WriteMinute1/WriteMinute5` 输入的 `protocol.Kline.Volume` 与统一行情 `List.Volume` 一致，使用股、份或张。`Standard/Extended` 与 `StandardResponse()` 在协议解码时已按市场规则换算数量，统计和合成不再乘倍率。
+- **成交量单位差异（指数 vs 股票）**：`.day/.lc1/.lc5` 的 `24~27` 字段中，股票按股原样读写，保留零股。指数（含板块和中证指数）文件按手存储，读取时乘 100，写入时除以 100，无法整除则报错。换算由 `extend/local` 完成，调用方不要重复处理。
 - API：`ReadDay(dir, code)`、`ReadMinute1(dir, code)`、`ReadMinute5(dir, code)`；code 需带交易所前缀(如 `sz000001`)，本地文件名为 `sz000001.day` 格式。
 - **写入**：`WriteDay(code, ks) ([]byte, error)`、`WriteMinute1(code, ks)`、`WriteMinute5(code, ks)`（均 `([]byte, error)`），与读取格式对称，**只返回通达信格式字节流、不落盘**，由调用方自由决定如何写入/使用（如自行 `os.WriteFile` 到 `./output/lc1/vipdoc/...`）。code 需带交易所前缀用于判断指数/股票。均在 `extend/local.go`。
 
@@ -90,4 +90,4 @@
 - **扩展 `GetCode` 会全量扫描品种表**：无跨查询缓存，每次调用重新分页读取约 11 万条品种（约 141 次请求、2.5 分钟）。需要多市场代码时应在应用层缓存一次 `GetInstruments` 结果；服务端报告总数略高于可读条数（2026-11-20 为 110,953/110,895）属已知现象。
 - **美股日线与分时**　开盘前可能返回盘前临时日线或单点分时。跨源核对选已收盘交易日。样本中同一源日期的分钟钟面会从 23:59 回到 00:00，自动合页按源时间字符串排序。检查交易时段首尾时保留报文顺序，不能用市场调度时区改写源日期。已收盘样本也存在量额差异，见[美股专项](docs/market-data-audit.md#美股分钟量额)。
 - **复权事件按交易日生效**：gbbq 事件时间为 15:00，本地 `.day` 日线为 00:00，同一交易日必须视为同一阶段。`Factors` 用东八区交易日期比较（`tradeDay`），不能用完整时刻，也不能用 `Truncate(24*time.Hour)`。
-- **241 竞价金额**：拆分金额必须基于统一业务量（`Price × Volume`）或契约明确的 `Trade.Amount`，不能再套用 `Standard.Amount()` 的固定每手百股算法，否则非 100 倍市场（如验收市场 10 倍）金额放大。
+- **241 竞价金额**：标准有量分笔按厘价乘已换算的股数、份数或张数精确累加，避免浮点乘积在拆分时引入舍入差。标准指数分笔的数量槽存放金额，解码到 `Trade.Amount`，`Volume` 为 0。

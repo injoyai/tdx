@@ -9,10 +9,17 @@ import (
 
 type historyMinute struct{}
 
-// MinuteCache carries the market session needed to derive clocks for layouts
-// whose records have no timestamp of their own.
+// MinuteCache 提供分时钟面和数量规则。未指定规则时按标准股票处理。
 type MinuteCache struct {
 	Session TradingSession
+	Rule    *TickRule
+}
+
+func minuteRule(cache []MinuteCache) TickRule {
+	if len(cache) > 0 && cache[0].Rule != nil {
+		return *cache[0].Rule
+	}
+	return StockRules().TimeShare
 }
 
 func (m historyMinute) Frame(date, code string) (*Frame, error) {
@@ -59,6 +66,7 @@ func (historyMinute) Decode(bs []byte, cache ...MinuteCache) (*MinuteResp, error
 		resp.List = make([]PriceNumber, 0, resp.Count)
 	}
 
+	rule := minuteRule(cache)
 	var lastPrice int64
 	for i := uint16(0); i < resp.Count; i++ {
 		price := int64(d.number())
@@ -73,11 +81,11 @@ func (historyMinute) Decode(bs []byte, cache ...MinuteCache) (*MinuteResp, error
 		if err != nil {
 			return nil, err
 		}
-		resp.List = append(resp.List, PriceNumber{
-			Time:   clock,
-			Price:  float64(lastPrice) / 100,
-			Number: number,
-		})
+		k := PriceNumber{Time: clock, Price: float64(lastPrice) / 100}
+		if err := k.setVolume(number, rule); err != nil {
+			return nil, err
+		}
+		resp.List = append(resp.List, k)
 	}
 	return resp, nil
 }

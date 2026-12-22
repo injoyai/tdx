@@ -77,7 +77,7 @@ func TestCSIFileVolume(t *testing.T) {
 		for _, code := range []string{"csi.000300", "csi/index.000300", "CSI.h30533"} {
 			t.Run(code+format.ext, func(t *testing.T) {
 				at := time.Date(2026, 12, 14, 13, 5, 0, 0, protocol.Location())
-				data, err := format.write(code, protocol.Klines{{Time: at, Volume: 140_000}})
+				data, err := format.write(code, protocol.Klines{{Time: at, Volume: 14_000_000}})
 				if err != nil || len(data) != 32 {
 					t.Fatalf("写入 %d 字节，错误 %v", len(data), err)
 				}
@@ -89,8 +89,8 @@ func TestCSIFileVolume(t *testing.T) {
 				dir := t.TempDir()
 				writeLocalFixture(t, dir, code, format.sub, format.ext, data)
 				rows, err := format.read(dir, code)
-				if err != nil || len(rows) != 1 || rows[0].Volume != 140_001 {
-					t.Fatalf("期望读出 140001 手，得到 %v，错误 %v", rows, err)
+				if err != nil || len(rows) != 1 || rows[0].Volume != 14_000_100 {
+					t.Fatalf("期望读出 14000100 股，得到 %v，错误 %v", rows, err)
 				}
 			})
 		}
@@ -98,12 +98,12 @@ func TestCSIFileVolume(t *testing.T) {
 }
 
 func TestCSIDayVolumeLimit(t *testing.T) {
-	row := &protocol.Kline{Time: time.Date(2026, 12, 14, 0, 0, 0, 0, protocol.Location()), Volume: math.MaxUint32}
+	row := &protocol.Kline{Time: time.Date(2026, 12, 14, 0, 0, 0, 0, protocol.Location()), Volume: math.MaxUint32 * protocol.SharesPerLot}
 	data, err := WriteDay("csi.000905", protocol.Klines{row})
 	if err != nil || len(data) != 32 || binary.LittleEndian.Uint32(data[24:28]) != math.MaxUint32 {
 		t.Fatal("指数成交量上限应按手校验", data, err)
 	}
-	row.Volume++
+	row.Volume += protocol.SharesPerLot
 	if data, err := WriteDay("csi.000905", protocol.Klines{row}); err == nil || data != nil {
 		t.Fatal("写入了超出 uint32 的成交量")
 	}
@@ -135,7 +135,7 @@ func TestReadDay(t *testing.T) {
 			k := ks[0]
 			if k.Time.Format("20060102") != "20260708" || k.Open != 10.5 ||
 				k.High != 11 || k.Low != 10 || k.Close != 10.8 ||
-				k.Volume != 200 || k.Amount != 216000 {
+				k.Volume != 20000 || k.Amount != 216000 {
 				t.Fatalf("unexpected daily record: %+v", k)
 			}
 		})
@@ -185,7 +185,7 @@ func TestReadMinute(t *testing.T) {
 				}
 				k := ks[0]
 				if k.Time.Format("2006010215:04") != "2026070809:31" ||
-					k.Close != float64(float32(10.8)) || k.Volume != 200 || k.Amount != 216000 {
+					k.Close != float64(float32(10.8)) || k.Volume != 20000 || k.Amount != 216000 {
 					t.Fatalf("unexpected minute record: %+v", k)
 				}
 			})
@@ -283,11 +283,11 @@ func TestWriteMinutePartialDay(t *testing.T) {
 	}
 }
 
-// TestWriteDayVolume 验证日线成交量单位: 股票写 手×100=股,指数原样写手
+// TestWriteDayVolume 验证日线成交量单位: 股票写股数，指数写手数
 func TestWriteDayVolume(t *testing.T) {
 	k := &protocol.Kline{
 		Open: 10.5, High: 11.0, Low: 10.0, Close: 10.8,
-		Amount: 15534, Volume: 13808, Time: time.Date(2026, 7, 8, 0, 0, 0, 0, time.Local),
+		Amount: 15534, Volume: 1380800, Time: time.Date(2026, 7, 8, 0, 0, 0, 0, time.Local),
 	}
 	ks := protocol.Klines{k}
 	// 股票
@@ -299,14 +299,14 @@ func TestWriteDayVolume(t *testing.T) {
 		t.Fatalf("日线长度 = %d, want 32", len(bs))
 	}
 	if v := binary.LittleEndian.Uint32(bs[24:28]); v != 1380800 {
-		t.Fatalf("股票成交量 = %d, want 1380800(手×100)", v)
+		t.Fatalf("股票成交量 = %d, want 1380800(股)", v)
 	}
-	// 指数: 原样写手
+	// 指数按手写入
 	bs2, err := WriteDay("sh.000001", ks)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v := binary.LittleEndian.Uint32(bs2[24:28]); v != 13808 {
-		t.Fatalf("指数成交量 = %d, want 13808(原样手)", v)
+		t.Fatalf("指数成交量 = %d, want 13808(手)", v)
 	}
 }

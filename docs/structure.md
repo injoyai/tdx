@@ -26,7 +26,7 @@ tdx/
 
 `tdx` 依赖 `protocol`。仓内的 `extend` 通过 SDK 公开接口接入。`tdx` 和 `protocol` 必须能独立构建和使用，不得为兼容扩展增加或保留字段、方法、序列化规则、默认值或特殊分支。扩展自行负责数据兼容和迁移。
 
-协议模型按报文定义字段和单位。标准连接在连接内保存报价 Decimal，用于协议价格校准。`protocol` 按协议口径合并分钟记录，处理原始数量、成交单数和涨跌家数。
+协议解码按市场规则将成交量和盘口量一次换算为股、份或张。标准连接在连接内保存报价 Decimal，用于协议价格校准。`protocol` 合并分钟记录时直接累加成交量和成交额。
 
 ## 市场与品类规则
 
@@ -59,7 +59,7 @@ tdx/
 
 标准专用查询在公开入口解析一次证券代码。统一 Client 在建连前校验，直连时由 `StConn` 校验。集合竞价、股本变迁、F10 和财务查询共用各自的请求实现，直接传递 `Instrument`，避免转回字符串再解析。财务查询还要在入口校验品类是否支持。
 
-标准分笔用 `MTrade.FrameInstrument` 或 `MHistoryTrade.FrameInstrument` 直接封装已解析的证券。连接将本次查询的 `rules.Trade` 随请求传给 `protocol.DecodeTradePage`，各页使用相同的价格除数。直接调用底层 `Frame` 和 `Decode` 的代码仍可传入字符串代码和 `protocol.TradeCache{Code: code}`。
+标准分笔用 `MTrade.FrameInstrument` 或 `MHistoryTrade.FrameInstrument` 直接封装已解析的证券。连接将本次查询的 `rules.Trade` 随请求传给 `protocol.DecodeTradePage`，各页使用相同的价格除数与量额倍率。直接调用底层 `Frame` 和 `Decode` 的代码仍可传入字符串代码和 `protocol.TradeCache{Code: code}`。
 
 ### 标准行情的当日分时
 

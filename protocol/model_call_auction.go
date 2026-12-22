@@ -60,7 +60,8 @@ Decode
 2d02 33333b41 ee030000 4dfcffff 0033
 2e02 3d0a3b41 1a060000 9e010000 0000
 */
-func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
+// Decode 使用请求品种的分笔数量规则。省略规则时按标准股票处理。
+func (callAuction) Decode(bs []byte, rules ...TickRule) (*CallAuctionResp, error) {
 
 	if len(bs) < 2 {
 		return nil, errors.New("数据长度不足")
@@ -75,6 +76,10 @@ func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
 		List:  make([]*CallAuction, 0, count),
 	}
 
+	rule := StockRules().Trade
+	if len(rules) > 0 {
+		rule = rules[0]
+	}
 	bs = bs[2:]
 
 	for i := uint16(0); i < resp.Count; i++ {
@@ -104,6 +109,15 @@ func (callAuction) Decode(bs []byte) (*CallAuctionResp, error) {
 			a.Unmatched = -a.Unmatched
 		}
 
+		var err error
+		a.Match, _, err = rule.VolumeAmount(a.Match)
+		if err != nil {
+			return nil, err
+		}
+		a.Unmatched, _, err = rule.VolumeAmount(a.Unmatched)
+		if err != nil {
+			return nil, err
+		}
 		resp.List = append(resp.List, a)
 
 		bs = bs[16:]
@@ -120,7 +134,7 @@ type CallAuctionResp struct {
 type CallAuction struct {
 	Time      string  // 报文时分秒 HH:MM:SS，快照可能跨日保留，无法据此确定交易日
 	Price     float64 // 集合竞价价格，元；保留源 float32 精度，不截断到厘
-	Match     int64   //匹配量
-	Unmatched int64   //未匹配量（已取绝对值，方向见 Flag）
+	Match     int64   // 匹配量（股、份或张）
+	Unmatched int64   // 未匹配量（股、份或张，方向见 Flag）
 	Flag      int8    //标志,1表示未匹配量是买单（买盘排队），-1表示未匹配量是卖单（卖盘排队）
 }

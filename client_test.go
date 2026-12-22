@@ -369,7 +369,7 @@ func TestMarketClientTicks(t *testing.T) {
 				wantDirection = 0
 			}
 			if err != nil || trade.Count != 1 || trade.List[0].Direction != wantDirection ||
-				minute.List[0].Amount != nil || trade.List[0].Amount != nil {
+				minute.List[0].Amount != nil || (code != "sz.000001" && trade.List[0].Amount != nil) {
 				t.Fatal(trade, err)
 			}
 			wantMinute, wantTrade := int64(123), int64(100)
@@ -387,8 +387,10 @@ func TestMarketClientTicks(t *testing.T) {
 				if wantDirection == 0 && trade.List[0].Extended.NatureName != "" {
 					t.Fatal("unsupported direction has a trade nature", trade.List[0].Extended)
 				}
-			} else if trade.List[0].Price == nil || *trade.List[0].Price != 10 {
-				t.Fatal("standard price changed", trade)
+			} else if trade.List[0].Price == nil || *trade.List[0].Price != 10 ||
+				trade.List[0].Amount == nil || *trade.List[0].Amount != 1000 ||
+				trade.List[0].Standard.Volume != wantTrade || minute.List[0].Standard.Number != wantMinute {
+				t.Fatal("standard tick fields changed", minute, trade)
 			}
 		}
 	}
@@ -1281,10 +1283,10 @@ func TestKlinesVolumeValidation(t *testing.T) {
 		volume, raw, want int64
 		valid             bool
 	}{
-		{12300, 123, 123, true},   // 股票原始量为百股，统一量为股。
-		{12300, 12300, 123, true}, // 原始解码已是最小单位的记录。
+		{12300, 123, 12300, true},   // 股票原始量为百股，统一量为股。
+		{12300, 12300, 12300, true}, // 原始解码已是最小单位的记录。
 		{0, 0, 0, true},
-		{12301, 12301, 0, false},
+		{12301, 123, 12301, true},
 		{-100, 0, 0, false},
 	} {
 		r := &KlineResp{List: []Kline{{Volume: tc.volume, Standard: &protocol.Kline{Volume: tc.raw}}}}
@@ -1308,7 +1310,7 @@ func TestKlinesBeyondLegacyResponseCount(t *testing.T) {
 	if err != nil || len(ks) != len(r.List) {
 		t.Fatalf("slice conversion failed: count=%d err=%v", len(ks), err)
 	}
-	if ks[0] == raw || ks[0].Volume != 200 || raw.Volume != 20000 || ks[0].Close != 10.8 {
+	if ks[0] == raw || ks[0].Volume != 20000 || raw.Volume != 20000 || ks[0].Close != 10.8 {
 		t.Fatal("conversion changed raw fields", ks[0], raw)
 	}
 	if _, err := r.StandardResponse(); err == nil {

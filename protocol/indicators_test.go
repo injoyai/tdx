@@ -5,16 +5,18 @@ import (
 	"testing"
 )
 
-func TestVWAPConvertsLotsToShares(t *testing.T) {
+func TestVWAPUsesBusinessVolume(t *testing.T) {
 	tests := []struct {
 		name string
 		ks   Klines
 		want float64
 	}{
 		{"empty", nil, 0},
+		{"odd shares", Klines{{Volume: 151, Amount: 1510}}, 10},
 		{"zero volume", Klines{{Volume: 0, Amount: 0}}, 0},
-		{"one trade", Klines{{Volume: 1, Amount: 1000}}, 10},
-		{"weighted", Klines{{Volume: 1, Amount: 1000}, {Volume: 3, Amount: 6000}}, 17.5},
+		{"large volume", Klines{{Volume: 1 << 62, Amount: 1 << 62}, {Volume: 1 << 62, Amount: 3 << 62}}, 2},
+		{"one trade", Klines{{Volume: 100, Amount: 1000}}, 10},
+		{"weighted", Klines{{Volume: 100, Amount: 1000}, {Volume: 300, Amount: 6000}}, 17.5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,8 +88,8 @@ func TestRSINoLossAndWindowChanges(t *testing.T) {
 
 func TestKlineIndicators(t *testing.T) {
 	ks := Klines{
-		{High: 11, Low: 9, Close: 10, Volume: 1, Amount: 1000},
-		{High: 13, Low: 11, Close: 12, Volume: 3, Amount: 3600},
+		{High: 11, Low: 9, Close: 10, Volume: 100, Amount: 1000},
+		{High: 13, Low: 11, Close: 12, Volume: 300, Amount: 3600},
 		{High: 12, Low: 10, Close: 11},
 		{High: 14, Low: 12, Close: 13},
 		{High: 15, Low: 13, Close: 14},
@@ -120,8 +122,8 @@ func TestMAInvalidPeriod(t *testing.T) {
 
 func TestIndicatorsPreserveFractionalPrices(t *testing.T) {
 	ks := Klines{
-		{High: 1.0002, Low: 1.0000, Close: 1.0001, Volume: 1, Amount: 100.01},
-		{High: 1.0005, Low: 1.0003, Close: 1.0004, Volume: 2, Amount: 200.08},
+		{High: 1.0002, Low: 1.0000, Close: 1.0001, Volume: 100, Amount: 100.01},
+		{High: 1.0005, Low: 1.0003, Close: 1.0004, Volume: 200, Amount: 200.08},
 	}
 	for _, tc := range []struct {
 		name      string

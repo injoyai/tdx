@@ -32,7 +32,7 @@ func TestConsistencyIndexConsumers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.Volume != 20000 || ks[0] == k {
+	if k.Volume != 20000 || ks[0].Volume != 20000 || ks[0] == k {
 		t.Fatal("conversion mutated source")
 	}
 	if got := binary.LittleEndian.Uint32(bs[24:28]); got != 200 {

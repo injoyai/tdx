@@ -21,19 +21,15 @@ type TradeResp struct {
 type Trade struct {
 	Time   string  // HH:MM，不含交易日期和时区
 	Price  float64 // 成交价，元（指数为点）
-	Volume int     // 原始量槽位，股票每手百股、可转债每手十张，标准指数为百元
-	Status int     //0是买，1是卖，2中性/汇总 中途也可能出现2,例20241115(sz.000001)的14:56
-	Number int     //单数,历史数据该字段无效
+	Volume int64   // 股、份或张，标准指数为 0
+	Amount float64 // 成交额（元），优先取报文金额，量价齐全时可估算，缺失时为 0
+	Status int     // 0是买，1是卖，2中性/汇总 中途也可能出现2,例20241115(sz.000001)的14:56
+	Number int     // 单数,历史数据该字段无效
 }
 
 func (t *Trade) String() string {
-	return fmt.Sprintf("%s \t%-6g \t%-6g \t%-6d(手) \t%-4d(单) \t%-4s",
-		t.Time, t.Price, t.Amount(), t.Volume, t.Number, t.StatusString())
-}
-
-// Amount 按股票每手百股计算成交额（元）。其他品种应使用统一 Client 的量额口径。
-func (t *Trade) Amount() float64 {
-	return t.Price * float64(ToShares(int64(t.Volume)))
+	return fmt.Sprintf("%s \t%-6g \t成交量:%d \t成交额:%g \t%-4d(单) \t%-4s",
+		t.Time, t.Price, t.Volume, t.Amount, t.Number, t.StatusString())
 }
 
 func (t *Trade) StatusString() string {
@@ -47,7 +43,7 @@ func (t *Trade) StatusString() string {
 	}
 }
 
-// AvgVolume 返回平均每单成交量。单数不可用（Number <= 0）时返回 0。
+// AvgVolume 返回每单平均股数、份数或张数。单数不可用（Number <= 0）时返回 0。
 func (t *Trade) AvgVolume() float64 {
 	if t.Number <= 0 {
 		return 0
@@ -55,12 +51,12 @@ func (t *Trade) AvgVolume() float64 {
 	return float64(t.Volume) / float64(t.Number)
 }
 
-// AvgAmount 按股票每手百股返回平均每单成交额（元）。单数不可用时返回 0。
+// AvgAmount 返回平均每单成交额（元）。单数不可用时返回 0。
 func (t *Trade) AvgAmount() float64 {
 	if t.Number <= 0 {
 		return 0
 	}
-	return t.AvgVolume() * t.Price * SharesPerLot
+	return t.Amount / float64(t.Number)
 }
 
 // IsBuy 是否是买单
@@ -122,7 +118,14 @@ func decodeTrades(bs []byte, historical bool, code string, rule *TickRule) (*Tra
 		return resp, nil
 	}
 	if rule == nil {
-		info := standardMarketInfo(code)
+		i, err := ParseInstrument(code)
+		if err != nil {
+			return nil, err
+		}
+		info, ok := i.Rules()
+		if !ok || info.Protocol != ProtocolStandard {
+			return nil, fmt.Errorf("%s 缺少标准分笔规则", code)
+		}
 		rule = &info.Trade
 	}
 	validDivisor := rule.PriceDivisor > 0 && isFinite(rule.PriceDivisor)
@@ -151,13 +154,25 @@ func decodeTrades(bs []byte, historical bool, code string, rule *TickRule) (*Tra
 		lastPrice += int64(values[0]) // 先累计线上整数分，再换算为元。
 		mt := &Trade{
 			Time:   fmt.Sprintf("%02d:%02d", clock/60, clock%60),
-			Volume: values[1],
 			Status: values[2],
 		}
 		if validDivisor {
 			mt.Price = float64(lastPrice) / 100 / rule.PriceDivisor
 			if !isFinite(mt.Price) {
 				return nil, fmt.Errorf("成交记录 %d: 分笔价格溢出", i)
+			}
+		}
+		volume, amount, err := rule.VolumeAmount(int64(values[1]))
+		if err != nil {
+			return nil, fmt.Errorf("成交记录 %d: %w", i, err)
+		}
+		mt.Volume = volume
+		if amount != nil {
+			mt.Amount = *amount
+		} else if rule.Fields.Price && rule.Fields.Volume {
+			mt.Amount = mt.Price * float64(mt.Volume)
+			if !isFinite(mt.Amount) {
+				return nil, fmt.Errorf("成交记录 %d: 成交额溢出", i)
 			}
 		}
 		if !historical {
@@ -172,25 +187,21 @@ func decodeTrades(bs []byte, historical bool, code string, rule *TickRule) (*Tra
 
 type Trades []*Trade
 
-// SideVolumes 返回主动卖出和主动买入的股数，沿用原 Status 分类口径。
+// SideVolumes 返回主动卖出和主动买入的股数、份数或张数，沿用原 Status 分类口径。
 func (ts Trades) SideVolumes() (sell int64, buy int64) {
 	for _, v := range ts {
 		switch v.Status {
 		case 0: //买
-			buy += ToShares(int64(v.Volume))
+			buy += v.Volume
 		case 1: //卖
-			sell += ToShares(int64(v.Volume))
+			sell += v.Volume
 		}
 	}
 	return
 }
 
-// Kline 合并分时成交为一根 K 线；last 与分笔价格同单位（元/指数点），成交额为元。
+// Kline 合成一根 K 线，跳过非正价的有量分笔，保留指数的报文金额。
 func (ts Trades) Kline(t time.Time, last float64) *Kline {
-	return ts.kline(t, last, SharesPerLot)
-}
-
-func (ts Trades) kline(t time.Time, last float64, tradeScale int64) *Kline {
 	k := &Kline{
 		Time:  t,
 		Last:  last,
@@ -202,8 +213,14 @@ func (ts Trades) kline(t time.Time, last float64, tradeScale int64) *Kline {
 	first := 0
 	for _, v := range ts {
 		if v.Price <= 0 {
+			// 指数分笔的金额独立于点位，零点位也要保留报文金额。
+			if v.Volume == 0 {
+				k.Amount += v.Amount
+			}
 			continue
 		}
+		k.Volume += v.Volume
+		k.Amount += v.Amount
 		switch first {
 		case 0:
 			k.Open = v.Price
@@ -214,9 +231,7 @@ func (ts Trades) kline(t time.Time, last float64, tradeScale int64) *Kline {
 			k.Low = conv.Select(k.Low > v.Price, v.Price, k.Low)
 		}
 		k.Close = v.Price
-		k.Volume += int64(v.Volume)
 		k.Order += v.Number
-		k.Amount += v.Price * float64(int64(v.Volume)*tradeScale)
 		first++
 	}
 	k.noPrice = first == 0 && last == 0
@@ -228,9 +243,9 @@ func (t *Trade) minuteOfDay() (int, bool) {
 	return minutes(at), err == nil && len(t.Time) == len("15:04")
 }
 
-// Klines 将同一交易日的分笔合成沪深 241 根分钟线，date 为 YYYYMMDD。
+// Klines 将同一交易日的标准分笔合成沪深 241 根分钟线，date 为 YYYYMMDD。
 // 同分钟按输入顺序计算开收盘。只计入 09:25～11:30 和 13:00～15:00，无盘中记录时返回空切片。
-// 首笔有效成交前空分钟四价为零，之后沿用上根收盘。成交额按每手百股计算。
+// 首笔有效成交前空分钟四价为零，之后沿用上根收盘。成交量为股、份或张。
 func (ts Trades) Klines(date string) (Klines, error) {
 	day, err := parseTradeDay(date)
 	if err != nil {
@@ -249,17 +264,17 @@ func (ts Trades) Klines(date string) (Klines, error) {
 			groups[end] = append(groups[end], v)
 		}
 	}
-	return minuteKlines(day, groups, SharesPerLot), nil
+	return minuteKlines(day, groups), nil
 }
 
-func minuteKlines(day time.Time, groups map[int]Trades, tradeScale int64) Klines {
+func minuteKlines(day time.Time, groups map[int]Trades) Klines {
 	if len(groups) == 0 {
 		return Klines{}
 	}
 	out := make(Klines, 0, len(minutes241))
 	var last float64
 	for _, m := range minutes241 {
-		k := groups[m].kline(day.Add(time.Duration(m)*time.Minute), last, tradeScale)
+		k := groups[m].Kline(day.Add(time.Duration(m)*time.Minute), last)
 		last = k.Close
 		out = append(out, k)
 	}
@@ -267,21 +282,20 @@ func minuteKlines(day time.Time, groups map[int]Trades, tradeScale int64) Klines
 }
 
 type TradeCache struct {
-	Code string // 用于确定价格倍率
+	Code string // 用于确定价格和量额倍率
 }
 
-// CheckedMinutes 用标准历史分笔合成分钟，校验盘中量与日线业务量。结果仍按标准协议量计。
+// CheckedMinutes 用标准历史分笔合成分钟，校验盘中量与日线业务量。返回的成交量与日线使用相同的最小单位。
 func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules InstrumentRules) (Klines, error) {
-	scale, minuteScale := rules.Trade.VolumeScale, rules.Minute.VolumeScale
-	if !rules.Trade.Fields.Price || !rules.Trade.Fields.Volume || scale <= 0 ||
-		!rules.IntradayFields.Volume || minuteScale <= 0 || !rules.DayFields.Volume || rules.Day.VolumeScale <= 0 {
+	if !rules.Trade.Fields.Price || !rules.Trade.Fields.Volume ||
+		!rules.IntradayFields.Volume || !rules.DayFields.Volume || rules.Day.VolumeScale <= 0 {
 		return nil, errors.New("分笔补线缺少有效量价规则")
 	}
 	if len(trades) == 0 {
 		return nil, errors.New("历史分笔为空，保留缺口")
 	}
 	groups := make(map[int]Trades)
-	var allLots, sessionLots int64
+	var totalVolume, sessionVolume int64
 	for _, trade := range trades {
 		if trade == nil {
 			return nil, errors.New("历史分笔包含空记录")
@@ -289,19 +303,18 @@ func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules Instru
 		minute, ok := trade.minuteOfDay()
 		end, inSession := DomesticSession.TradeMinute(minute)
 		if !ok || (!inSession && !DomesticSession.IsAfterHoursTrade(minute)) ||
-			!(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 || int64(trade.Volume) > math.MaxInt64/scale-allLots {
+			!(trade.Price > 0) || math.IsInf(trade.Price, 0) || trade.Volume < 0 || trade.Volume > math.MaxInt64-totalVolume || !isFinite(trade.Amount) {
 			return nil, errors.New("历史分笔时间或量价无效")
 		}
-		allLots += int64(trade.Volume)
+		totalVolume += trade.Volume
 		if inSession {
-			sessionLots += int64(trade.Volume)
+			sessionVolume += trade.Volume
 			groups[end] = append(groups[end], trade)
 		}
 	}
-	if sessionLots == 0 {
+	if sessionVolume == 0 {
 		return nil, errors.New("历史分笔没有有效成交量，保留缺口")
 	}
-	sessionVolume, totalVolume := sessionLots*scale, allLots*scale
 	// 只有盘中分笔能进入 241 根。盘后量与缺少的盘中量可能恰好相抵，
 	// 因此含盘后合计仅用于诊断。
 	if !rules.MatchesDayVolume(sessionVolume, dailyVolume) {
@@ -315,17 +328,11 @@ func (trades Trades) CheckedMinutes(date string, dailyVolume int64, rules Instru
 	for _, group := range groups {
 		sort.SliceStable(group, func(i, j int) bool { return group[i].Time < group[j].Time })
 	}
-	ks := minuteKlines(day, groups, scale)
+	ks := minuteKlines(day, groups)
 	for _, k := range ks {
-		// 全日非负分笔总量已校验不会溢出。按分钟合计后再换算，允许同分钟零散成交合成整手。
-		volume := k.Volume * scale
-		if volume%minuteScale != 0 {
-			return nil, fmt.Errorf("%s 成交量 %d 无法按分钟倍率 %d 整除", k.Time.Format("15:04"), volume, minuteScale)
-		}
 		if math.IsInf(k.Amount, 0) {
 			return nil, fmt.Errorf("%s 成交额溢出", k.Time.Format("15:04"))
 		}
-		k.Volume = volume / minuteScale
 	}
 	return ks, nil
 }

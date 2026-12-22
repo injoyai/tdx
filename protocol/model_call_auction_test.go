@@ -85,8 +85,8 @@ func TestCallAuctionDecodeUnmatchedSideAndWidth(t *testing.T) {
 		if c.item.Flag != c.wantFlag {
 			t.Errorf("%s: Flag = %d, want %d", c.name, c.item.Flag, c.wantFlag)
 		}
-		if c.item.Unmatched != c.wantUn {
-			t.Errorf("%s: Unmatched = %d, want %d（旧实现只读低 2 字节会截断）", c.name, c.item.Unmatched, c.wantUn)
+		if c.item.Unmatched != c.wantUn*100 {
+			t.Errorf("%s: Unmatched = %d, want %d（旧实现只读低 2 字节会截断）", c.name, c.item.Unmatched, c.wantUn*100)
 		}
 		if got := c.item.Price; got != float64(float32(c.wantPrice)) {
 			t.Errorf("%s: Price = %v, want %v", c.name, got, c.wantPrice)
@@ -99,8 +99,8 @@ func TestCallAuctionDecodeUnmatchedSideAndWidth(t *testing.T) {
 	if got := resp.List[2].Time; got != "09:24:57" {
 		t.Errorf("时间解析 = %q, want 09:24:57", got)
 	}
-	if got := resp.List[0].Match; got != 725 {
-		t.Errorf("匹配量 = %d, want 725", got)
+	if got := resp.List[0].Match; got != 72500 {
+		t.Errorf("匹配量 = %d, want 72500", got)
 	}
 }
 
@@ -117,8 +117,8 @@ func TestCallAuctionDecodeInt16TruncationFlipsSign(t *testing.T) {
 		t.Fatalf("Decode 失败: %v", err)
 	}
 	item := resp.List[0]
-	if item.Unmatched != 109912 {
-		t.Errorf("Unmatched = %d, want 109912（int16 截断会读成 -21160）", item.Unmatched)
+	if item.Unmatched != 10991200 {
+		t.Errorf("Unmatched = %d, want 10991200（int16 截断会读成 -21160）", item.Unmatched)
 	}
 	if item.Flag != 1 {
 		t.Errorf("Flag = %d, want 1（协议正值=买盘未匹配；int16 截断低 16 位 0xAD58 为负，旧代码会误判成卖）", item.Flag)
@@ -131,7 +131,7 @@ func TestCallAuctionDecodeInt16TruncationFlipsSign(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode 失败: %v", err)
 	}
-	if resp2.List[0].Unmatched != 30000 || resp2.List[0].Flag != 1 {
-		t.Errorf("+30000 应解为买盘未匹配 30000（实际 unmatched=%d flag=%d）", resp2.List[0].Unmatched, resp2.List[0].Flag)
+	if resp2.List[0].Unmatched != 3000000 || resp2.List[0].Flag != 1 {
+		t.Errorf("+30000 应解为买盘未匹配 3000000 股（实际 unmatched=%d flag=%d）", resp2.List[0].Unmatched, resp2.List[0].Flag)
 	}
 }

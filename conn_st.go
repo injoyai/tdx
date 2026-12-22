@@ -60,14 +60,6 @@ func (c *StConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 	r := result.(*protocol.KlineResp)
 	for _, k := range r.List {
 		v := standardKline(k)
-		if req.scale > 0 {
-			v.Volume, err = req.info.StandardKlineBusinessVolume(k.WireVolume(), rule.Category, rule.Kind)
-			if err != nil {
-				return nil, 0, err
-			}
-		} else {
-			v.Volume = 0
-		}
 		v.applyFields(rule.Fields)
 		v.Time = protocol.KlineTime(k.Time, rule.Category)
 		out.List = append(out.List, v)
@@ -114,12 +106,10 @@ func (c *StConn) quotes(requests []quoteRequest) ([]Quote, error) {
 		k := q.Kline
 		u := Quote{Instrument: i, PreClose: k.Last, Open: k.Open, High: k.High, Low: k.Low, Price: k.Close, Volume: k.Volume, Standard: q}
 		for n := 0; n < 5; n++ {
-			u.Bid[n], u.BidVolume[n] = q.BuyLevel[n].Price, int64(q.BuyLevel[n].Number)
-			u.Ask[n], u.AskVolume[n] = q.SellLevel[n].Price, int64(q.SellLevel[n].Number)
+			u.Bid[n], u.BidVolume[n] = q.BuyLevel[n].Price, q.BuyLevel[n].Number
+			u.Ask[n], u.AskVolume[n] = q.SellLevel[n].Price, q.SellLevel[n].Number
 		}
-		if err := u.applyRule(requests[j].rule); err != nil {
-			return nil, err
-		}
+		u.applyRule(requests[j].rule)
 		out[j] = u
 	}
 	return out, nil
@@ -222,7 +212,7 @@ func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 	}
 	frame := protocol.MHistoryMinute.FrameInstrument(requestDate, i)
 	route, _ := i.Exchange.Route()
-	result, err := c.SendFrame(frame, protocol.MinuteCache{Session: route.Session})
+	result, err := c.SendFrame(frame, protocol.MinuteCache{Session: route.Session, Rule: &info.TimeShare})
 	if err != nil {
 		return nil, err
 	}
@@ -231,10 +221,6 @@ func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 	out := &MinuteResp{Instrument: i, Date: date}
 	for j := range r.List {
 		k := &r.List[j]
-		volume, amount, err := tickVolumeAmount(int64(k.Number), rule)
-		if err != nil {
-			return nil, err
-		}
 		var price float64
 		if rule.Fields.Price {
 			// 实时和历史都走 MHistoryMinute，先还原其除以 100 前的整数，避免连续浮点除法引入尾差。
@@ -244,7 +230,7 @@ func (c *StConn) minutePage(date string, i protocol.Instrument, info *protocol.I
 				return nil, fmt.Errorf("%s 的分时价格换算溢出", i)
 			}
 		}
-		out.List = append(out.List, Minute{Time: k.Time, Price: price, Volume: volume, Amount: amount, Standard: k})
+		out.List = append(out.List, Minute{Time: k.Time, Price: price, Volume: k.Number, Amount: k.Amount, Standard: k})
 	}
 
 	out.Count = len(out.List)
@@ -269,14 +255,14 @@ func (c *StConn) tradePage(date string, i protocol.Instrument, info *protocol.In
 	}
 	out := &TradeResp{Instrument: i, Date: date}
 	for _, k := range result.(*protocol.TradeResp).List {
-		volume, amount, err := tickVolumeAmount(int64(k.Volume), rule)
-		if err != nil {
-			return nil, err
-		}
-		var price *float64
+		var price, amount *float64
 		if rule.Fields.Price {
 			value := k.Price
 			price = &value
+		}
+		if rule.Fields.Amount || (rule.Fields.Price && rule.Fields.Volume) {
+			value := k.Amount
+			amount = &value
 		}
 		direction := 0
 		if k.IsBuy() {
@@ -284,7 +270,7 @@ func (c *StConn) tradePage(date string, i protocol.Instrument, info *protocol.In
 		} else if k.IsSell() {
 			direction = -1
 		}
-		out.List = append(out.List, Trade{Date: date, Time: k.Time + ":00", Price: price, Volume: volume, Amount: amount, Direction: direction, Standard: k})
+		out.List = append(out.List, Trade{Date: date, Time: k.Time + ":00", Price: price, Volume: k.Volume, Amount: amount, Direction: direction, Standard: k})
 	}
 
 	out.Count = len(out.List)
@@ -305,7 +291,7 @@ func (c *StConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 }
 
 func (q queries) standardRange(code string, i protocol.Instrument, info *protocol.InstrumentRules, from, to time.Time) (*KlineResp, error) {
-	if _, err := klineVolumeScale(i, info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)); err != nil {
+	if err := checkKlineRule(i, info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)); err != nil {
 		return nil, err
 	}
 	req := &klineRequest{category: protocol.TypeKlineMinute, code: code, i: i, info: info}
@@ -499,7 +485,11 @@ func (c *StConn) GetCallAuction(code string) (*protocol.CallAuctionResp, error) 
 }
 
 func (c *StConn) callAuction(i protocol.Instrument) (*protocol.CallAuctionResp, error) {
-	result, err := c.SendFrame(protocol.MCallAuction.FrameInstrument(i))
+	rules, ok := i.Rules()
+	if !ok {
+		return nil, fmt.Errorf("%s 缺少集合竞价规则", i)
+	}
+	result, err := c.SendFrame(protocol.MCallAuction.FrameInstrument(i), rules.Trade)
 	if err != nil {
 		return nil, err
 	}
@@ -806,6 +796,9 @@ func (*StConn) decode(f *protocol.Response, val any) (resp any, err error) {
 		resp, err = protocol.MQuote.Decode(f.Data)
 
 	case protocol.TypeMinute:
+		if cache, ok := val.(protocol.MinuteCache); ok {
+			return protocol.MMinute.Decode(f.Data, cache)
+		}
 		resp, err = protocol.MMinute.Decode(f.Data)
 
 	case protocol.TypeHistoryMinute:
@@ -816,6 +809,9 @@ func (*StConn) decode(f *protocol.Response, val any) (resp any, err error) {
 		}
 
 	case protocol.TypeCallAuction:
+		if rule, ok := val.(protocol.TickRule); ok {
+			return protocol.MCallAuction.Decode(f.Data, rule)
+		}
 		resp, err = protocol.MCallAuction.Decode(f.Data)
 
 	case protocol.TypeTrade, protocol.TypeHistoryTrade:

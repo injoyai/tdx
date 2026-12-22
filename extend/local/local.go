@@ -38,11 +38,10 @@ const (
 //	            28~31 保留
 //
 //	成交量单位: 指数(.day/.lc1/.lc5)的成交量字段单位是"手", 原值即手;
-//	            股票为"股", 需 ÷100 转为"手"。协议单位统一为"手"。
+//	            股票为"股"。读写接口均使用股、份或张。
 
 // ReadDay 读取本地日线数据,dir: 通达信安装目录,例如 C:/通达信/
-// 注意: 指数与股票的成交量单位不同 —— 股票 .day 的成交量字段为"股",指数为"手",
-// 此处统一转换为协议单位"手"(指数原值即手,股票÷100)。
+// 股票成交量按股读取，指数成交量从手换算为股。
 func ReadDay(dir string, code string) (protocol.Klines, error) {
 	ex, c, index, err := decodeCode(code)
 	if err != nil {
@@ -62,11 +61,8 @@ func ReadDay(dir string, code string) (protocol.Klines, error) {
 			return nil, fmt.Errorf("日线记录 %d: 无效日期 %d", i/32, d)
 		}
 		vol := int64(binary.LittleEndian.Uint32(rec[24:28]))
-		if !index {
-			if vol%protocol.SharesPerLot != 0 {
-				return nil, fmt.Errorf("日线记录 %d: 成交量 %d 股不能无损转换为整数手", i/32, vol)
-			}
-			vol = protocol.FromShares(vol)
+		if index {
+			vol = protocol.ToShares(vol)
 		}
 		k := &protocol.Kline{
 			Open:   priceFromInt(binary.LittleEndian.Uint32(rec[4:8])),
@@ -86,14 +82,14 @@ func ReadDay(dir string, code string) (protocol.Klines, error) {
 }
 
 // ReadMinute1 读取本地 1 分钟线数据(.lc1),dir: 通达信安装目录,例如 C:/通达信/
-// 注意: 分钟线成交量单位与日线一致 —— 股票为"股",指数为"手",统一转为协议单位"手"。
+// 注意: 分钟线成交量单位与日线一致 —— 股票按股读取，指数从手换算为股。
 // .lc1 每个交易日末尾(14:59,偶见14:58)有一条"量=0额=0"的尾盘占位记录,此处跳过。
 func ReadMinute1(dir string, code string) (protocol.Klines, error) {
 	return readMinute(dir, code, "minline", ".lc1", true)
 }
 
 // ReadMinute5 读取本地 5 分钟线数据(.lc5),dir: 通达信安装目录,例如 C:/通达信/
-// 注意: 分钟线成交量单位与日线一致 —— 股票为"股",指数为"手",统一转为协议单位"手"。
+// 注意: 分钟线成交量单位与日线一致 —— 股票按股读取，指数从手换算为股。
 // .lc5 无尾盘占位记录,所有记录原样读取。
 func ReadMinute5(dir string, code string) (protocol.Klines, error) {
 	return readMinute(dir, code, "fzline", ".lc5", false)
@@ -124,11 +120,8 @@ func readMinute(dir string, code string, sub, ext string, skipTailPlaceholder bo
 		}
 		amount := math.Float32frombits(binary.LittleEndian.Uint32(rec[20:24]))
 		vol := int64(binary.LittleEndian.Uint32(rec[24:28]))
-		if !index {
-			if vol%protocol.SharesPerLot != 0 {
-				return nil, fmt.Errorf("分钟记录 %d: 成交量 %d 股不能无损转换为整数手", i/32, vol)
-			}
-			vol = protocol.FromShares(vol)
+		if index {
+			vol = protocol.ToShares(vol)
 		}
 		k := &protocol.Kline{
 			Open:   float64(math.Float32frombits(binary.LittleEndian.Uint32(rec[4:8]))),
@@ -208,7 +201,7 @@ func priceFromInt(v uint32) float64 {
 
 // WriteDay 将日线 K 线编码为通达信 .day 格式字节流(不落盘,由调用方自由处理)。
 // code 需带交易所前缀(如 sz.000001),用于判断指数与股票(成交量单位不同):
-// 股票 .day 存"股",指数存"手"。Kline.Volume 为"手",此处换算: 股票写 手×100=股,指数原样写手。
+// 股票按股写入，指数按每 100 股一手写入，无法整除时返回错误。
 func WriteDay(code string, ks protocol.Klines) ([]byte, error) {
 	_, _, index, err := decodeCode(code)
 	if err != nil {
@@ -226,7 +219,7 @@ func WriteDay(code string, ks protocol.Klines) ([]byte, error) {
 
 // WriteMinute1 将 1 分钟 K 线编码为通达信 .lc1 格式字节流(不落盘,由调用方自由处理)。
 // code 需带交易所前缀(如 sz.000001)。
-// 成交量单位处理与 WriteDay 一致(指数为手,股票×100转股)。
+// 成交量单位处理与 WriteDay 一致。
 // 注意: 与真实通达信 .lc1 一致,含 15:00 收盘记录的交易日末尾会补一条
 // "量=0额=0"的 14:59 占位记录;若数据本身已含尾盘占位则不再重复补(否则会多一条)。
 func WriteMinute1(code string, ks protocol.Klines) ([]byte, error) {
@@ -235,7 +228,7 @@ func WriteMinute1(code string, ks protocol.Klines) ([]byte, error) {
 
 // WriteMinute5 将 5 分钟 K 线编码为通达信 .lc5 格式字节流(不落盘,由调用方自由处理)。
 // code 需带交易所前缀(如 sz.000001)。
-// 成交量单位处理与 WriteDay 一致(指数为手,股票×100转股)。
+// 成交量单位处理与 WriteDay 一致。
 // 注意: 5 分钟 .lc5 无尾盘占位记录,所有记录原样编码。
 func WriteMinute5(code string, ks protocol.Klines) ([]byte, error) {
 	return writeMinute(code, false, ks)
@@ -308,11 +301,14 @@ func validateWriteKline(k *protocol.Kline, day, index bool) error {
 		return fmt.Errorf("年份 %d 超出文件支持范围 %d..%d", year, firstYear, lastYear)
 	}
 	maxVolume := int64(math.MaxUint32)
-	if !index {
-		maxVolume /= protocol.SharesPerLot
+	if index {
+		maxVolume *= protocol.SharesPerLot
 	}
 	if k.Volume < 0 || k.Volume > maxVolume {
-		return fmt.Errorf("成交量 %d 手超出文件支持范围 0..%d", k.Volume, maxVolume)
+		return fmt.Errorf("成交量 %d 超出文件支持范围 0..%d", k.Volume, maxVolume)
+	}
+	if index && k.Volume%protocol.SharesPerLot != 0 {
+		return fmt.Errorf("指数成交量 %d 股不能无损转换为整数手", k.Volume)
 	}
 	return nil
 }
@@ -361,7 +357,7 @@ func encodeDay(k *protocol.Kline, index bool) []byte {
 	binary.LittleEndian.PutUint32(b[12:16], uint32(math.Round(k.Low*100)))
 	binary.LittleEndian.PutUint32(b[16:20], uint32(math.Round(k.Close*100)))
 	binary.LittleEndian.PutUint32(b[20:24], math.Float32bits(float32(k.Amount)))
-	binary.LittleEndian.PutUint32(b[24:28], toFileVolume(k.Volume, index)) //手→股(指数手)
+	binary.LittleEndian.PutUint32(b[24:28], toFileVolume(k.Volume, index))
 	return b
 }
 
@@ -385,10 +381,10 @@ func encodeMinute(k *protocol.Kline, index bool) []byte {
 	return b
 }
 
-// toFileVolume 将协议成交量(手)转为文件存储值: 股票→股(×100), 指数→手(原值)
+// validateWriteKline 已按文件单位检查范围和整除条件。
 func toFileVolume(vol int64, index bool) uint32 {
 	if index {
-		return uint32(vol)
+		vol = protocol.FromShares(vol)
 	}
-	return uint32(protocol.ToShares(vol))
+	return uint32(vol)
 }

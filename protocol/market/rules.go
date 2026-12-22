@@ -153,6 +153,25 @@ type TickRule struct {
 	PriceDivisor float64 // Fields.Price 为真时必须为有限正数。
 }
 
+// VolumeAmount 按品种声明解读数量槽。标准指数分时和分笔在该槽中传递金额。
+func (r TickRule) VolumeAmount(raw int64) (volume int64, amount *float64, err error) {
+	if r.Fields.Volume {
+		volume, err = (KlineInfo{VolumeScale: r.VolumeScale}).ToStorageVolume(raw)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	if r.Fields.Amount {
+		v, err := (KlineInfo{VolumeScale: r.AmountScale}).ToStorageVolume(raw)
+		if err != nil {
+			return 0, nil, err
+		}
+		value := float64(v)
+		amount = &value
+	}
+	return volume, amount, nil
+}
+
 // InstrumentRules describes the wire fields and units for a resolved security.
 // Supported declarations describe SDK normalization support. They do not promise
 // that a server holds data for every security and requested date.
@@ -331,40 +350,30 @@ func (m InstrumentRules) ExtendedKlineAmountScale(category uint8) float64 {
 	}
 }
 
-// StandardKlineVolume 换算标准协议的非负原始数量，指数乘法溢出时返回 -1。
+// StandardKlineVolume 按市场规则换算成交量，无效时返回 -1。
 func (m InstrumentRules) StandardKlineVolume(volume int64, category uint8, kind string) int64 {
-	if (IsIntraday(category) || category == TypeKlineDay2) && m.StandardMinuteVolumeDivisor > 0 {
-		// 日线的除数与指数布局的倍率相抵时，直接保留整手，避免先整除丢失余数。
-		if category == TypeKlineDay2 && category == m.Day.Category &&
-			kind == KindIndex && m.StandardMinuteVolumeDivisor == SharesPerLot {
-			return volume
-		}
-		volume /= m.StandardMinuteVolumeDivisor
+	v, err := m.StandardKlineBusinessVolume(volume, category, kind)
+	if err != nil {
+		return -1
 	}
-	if kind == KindIndex {
-		if volume > math.MaxInt64/SharesPerLot {
-			return -1
-		}
-		volume *= SharesPerLot
-	}
-	return volume
+	return v
 }
 
 // StandardKlineBusinessVolume 按实际报文周期将标准协议原始数量槽位换算为最小单位。
 // category 使用实际报文周期，例如沪深可转债日线用 TypeKlineDay2。统一结果的业务周期不能用于解码。
 //
-// 与 StandardKlineVolume 不同，分钟除数和倍率在一次换算中合并计算，不会先整除而丢失余数。
+// 分钟除数和倍率在一次换算中合并计算，不会先整除而丢失余数。
 // 余数部分不足一个最小单位时按整数截断，其余情况保留全部数量；负量与溢出返回错误。
 func (m InstrumentRules) StandardKlineBusinessVolume(volume int64, category uint8, kind string) (int64, error) {
 	if volume < 0 {
 		return 0, fmt.Errorf("成交量 %d 不能为负", volume)
 	}
+	if !m.Kline(category, KlinePage).Fields.Volume {
+		return 0, nil
+	}
 	scale := m.KlineVolumeScale(category)
 	if scale <= 0 {
-		if m.Kline(category, KlinePage).Fields.Volume {
-			return 0, fmt.Errorf("周期 %d 的成交量倍率无效", category)
-		}
-		return 0, nil
+		return 0, fmt.Errorf("周期 %d 的成交量倍率无效", category)
 	}
 	if kind == KindIndex {
 		if scale > math.MaxInt64/SharesPerLot {

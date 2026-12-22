@@ -24,9 +24,9 @@ type Quote struct {
 	ServerTime string   // Reserved0 的十进制字符串，不作为报价时间戳
 	Reserved0  int      // 报文原值
 	Reserved1  int      // 保留 这个等于 负的收盘价格?
-	Intuition  int      // 现量（东财的盘口-现量）现在成交量
-	InsideDish int      // 内盘（东财的盘口-内盘）（和东财对不上）
-	OuterDisc  int      // 外盘（东财的盘口-外盘）（和东财对不上）
+	Intuition  int64    // 现量（东财的盘口-现量）现在成交量
+	InsideDish int64    // 内盘（东财的盘口-内盘）（和东财对不上）
+	OuterDisc  int64    // 外盘（东财的盘口-外盘）（和东财对不上）
 
 	Reserved2 int         // 保留，未知
 	Reserved3 int         // 保留，未知,基金的昨收净值?
@@ -50,8 +50,8 @@ func (q *Quote) String() string {
 %s%s
 `,
 		q.Exchange.String(), q.Code, q.Kline,
-		IntUnitString(q.Intuition),
-		IntUnitString(q.InsideDish), IntUnitString(q.OuterDisc),
+		Int64UnitString(q.Intuition),
+		Int64UnitString(q.InsideDish), Int64UnitString(q.OuterDisc),
 		q.SellLevel.String(), q.BuyLevel.String(),
 	)
 }
@@ -152,18 +152,35 @@ func (quote) Decode(bs []byte) (QuotesResp, error) {
 		sec.Reserved0 = d.number()
 		sec.ServerTime = fmt.Sprintf("%d", sec.Reserved0)
 		sec.Reserved1 = d.number()
-		sec.Kline.Volume = int64(d.number())
-		sec.Intuition = d.number()
+		info, ok := (Instrument{Exchange: sec.Exchange, Code: sec.Code}).Rules()
+		if !ok || info.Protocol != ProtocolStandard {
+			return nil, fmt.Errorf("报价记录 %d 缺少市场规则", i)
+		}
+		scale := KlineInfo{VolumeScale: info.Quote.VolumeScale}
+		quantity := func() int64 {
+			raw := d.number()
+			if d.err != nil || !info.Quote.Fields.Volume {
+				return 0
+			}
+			var n int64
+			n, d.err = scale.ToStorageVolume(int64(raw))
+			return n
+		}
+		sec.Kline.Volume = quantity()
+		sec.Intuition = quantity()
 		sec.Kline.Amount = float32Value(d.uint32())
-		sec.InsideDish = d.number()
-		sec.OuterDisc = d.number()
+		sec.InsideDish = quantity()
+		sec.OuterDisc = quantity()
 		sec.Reserved2 = d.number()
 		sec.Reserved3 = d.number()
+		if info.Quote.NoDepth {
+			info.Quote.Fields.Volume = false
+		}
 		for level := 0; level < 5; level++ {
 			buyPrice := float64(closePrice+int64(d.number())) / 100
 			sellPrice := float64(closePrice+int64(d.number())) / 100
-			sec.BuyLevel[level] = PriceLevel{Buy: true, Price: buyPrice, Number: d.number()}
-			sec.SellLevel[level] = PriceLevel{Price: sellPrice, Number: d.number()}
+			sec.BuyLevel[level] = PriceLevel{Buy: true, Price: buyPrice, Number: quantity()}
+			sec.SellLevel[level] = PriceLevel{Price: sellPrice, Number: quantity()}
 		}
 		sec.Reserved4 = d.uint16()
 		sec.Reserved5 = d.number()

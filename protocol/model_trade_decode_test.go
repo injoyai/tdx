@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/binary"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -26,7 +27,7 @@ func TestTradeDecodeBounds(t *testing.T) {
 			valid := append(append([]byte(nil), header...), record...)
 			r, err := decode(valid, cache)
 			if err != nil || len(r.List) != 1 || r.List[0].Price != 10 ||
-				r.List[0].Volume != 1 || r.List[0].Status != 1 {
+				r.List[0].Volume != 100 || r.List[0].Amount != 1000 || r.List[0].Status != 1 {
 				t.Fatal("valid record changed", r, err)
 			}
 			if r.List[0].Time != "09:30" {
@@ -60,8 +61,11 @@ func TestTradeDecodeBounds(t *testing.T) {
 }
 
 func TestTradeAverages(t *testing.T) {
-	valid := Trade{Price: 2, Volume: 3, Number: 2}
-	if valid.AvgVolume() != 1.5 || valid.AvgAmount() != 300 {
+	valid := Trade{Price: 2, Volume: 300, Amount: 600, Number: 2}
+	if strings.Contains(valid.String(), "手") {
+		t.Fatal("分笔已换算为最小单位", valid)
+	}
+	if valid.AvgVolume() != 150 || valid.AvgAmount() != 300 {
 		t.Fatal(valid.AvgVolume(), valid.AvgAmount())
 	}
 	for _, trade := range []Trade{{Price: 2, Volume: 3, Number: -1}, {Price: math.NaN(), Volume: 3}} {
@@ -85,5 +89,37 @@ func TestTradeIntegerLimits(t *testing.T) {
 		if err != nil || got != tc.want || len(rest) != 0 {
 			t.Fatal(tc.bs, got, err)
 		}
+	}
+}
+
+func TestTradeDecodedUnits(t *testing.T) {
+	// 价格整数 200，买 3、卖 1、中性 4，首笔由两单组成。
+	data := []byte{3, 0, 0x3a, 2, 0x88, 3, 3, 2, 0, 0, 0x3a, 2, 0, 1, 1, 1, 0, 0x3a, 2, 0, 4, 1, 2, 0}
+	for _, tc := range []struct {
+		code   string
+		volume int64
+		amount float64
+	}{
+		{"sh.600000", 300, 600},
+		{"sh.510300", 300, 60},
+		{"sh.113052", 30, 6},
+		{"sh.000001", 0, 300},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			r, err := MTrade.Decode(data, TradeCache{Code: tc.code})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := r.List[0]
+			if v.Volume != tc.volume || v.Amount != tc.amount || v.AvgVolume() != float64(tc.volume)/2 || v.AvgAmount() != tc.amount/2 {
+				t.Fatal(v)
+			}
+			if sell, buy := r.List.SideVolumes(); sell != tc.volume/3 || buy != tc.volume {
+				t.Fatal(sell, buy)
+			}
+		})
+	}
+	if _, err := MTrade.Decode(data, TradeCache{}); err == nil {
+		t.Fatal("缺少分笔代码时无法判断数量单位")
 	}
 }

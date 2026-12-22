@@ -100,7 +100,7 @@ func adjustedDays(c tdx.StClient, code string) (protocol.Klines, protocol.Klines
 }
 ```
 
-`resp.Klines()` 将标准行情的成交量转换为整数手。股数不能被 100 整除时会返回错误，详见[数量换算](unified-client.md#指标与本地文件的量单位适配)。
+`resp.Klines()` 保留标准行情 `List` 中的股数、份数或张数，包括不足 100 的余量。详见[数量换算](unified-client.md#指标与本地文件的量单位适配)。
 
 ### 原始股本文件
 

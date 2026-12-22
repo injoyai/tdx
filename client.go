@@ -33,13 +33,13 @@ type Kline struct {
 	High     float64  // 最高价，原币种/报价单位
 	Low      float64  // 最低价，原币种/报价单位
 	Close    float64  // 收盘价/该周期最新价，原币种/报价单位
-	Volume   int64    // 股票为股，可转债和期货为张；无可用成交量时为 0
+	Volume   int64    // 股票为股，基金为份，可转债和期货为张；无可用成交量时为 0
 	Amount   *float64 // 原币种成交额；nil 表示该市场和周期的成交额不可用
 	Standard *protocol.Kline
 	Extended *protocol.ExKline // 无成交额时保留 Position，Extended.Amount 为 0
 }
 
-// Quote 是统一报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，可转债和期货为张）。
+// Quote 是统一报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，基金为份，可转债和期货为张）。
 // 无可用五档的品种保留行情摘要，Bid、Ask 及相应数量数组全零。
 type Quote struct {
 	Instrument protocol.Instrument
@@ -48,7 +48,7 @@ type Quote struct {
 	High       float64    // 最高价，原币种/报价单位
 	Low        float64    // 最低价，原币种/报价单位
 	Price      float64    // 最新价，原币种/报价单位
-	Volume     int64      // 股票为股，可转债和期货为张
+	Volume     int64      // 股票为股，基金为份，可转债和期货为张
 	Bid        [5]float64 // 买一至买五价格，原币种/报价单位
 	BidVolume  [5]int64
 	Ask        [5]float64 // 卖一至卖五价格，原币种/报价单位
@@ -65,12 +65,12 @@ type MinuteResp struct {
 	List       []Minute
 }
 
-// Minute 是统一分时记录，Standard 或 Extended 保留对应协议的原始数据。
+// Minute 是统一分时记录，Standard 或 Extended 的数量与 Volume 同单位。
 // 港股历史分时保留报文钟面，与分钟 K 线的标签可能不同。跨午休对齐时需核对交易时段。
 type Minute struct {
 	Time     string   // HH:MM
 	Price    float64  // 分时价格，原币种/报价单位
-	Volume   int64    // 股票为股，可转债和期货为张；标准指数缺量时为 0
+	Volume   int64    // 股票为股，基金为份，可转债和期货为张；标准指数缺量时为 0
 	Amount   *float64 // 原币种成交额；标准指数分时从原始数量槽位换算，其他为 nil
 	Standard *protocol.PriceNumber
 	Extended *protocol.ExMinuteTick
@@ -89,8 +89,8 @@ type Trade struct {
 	Date      string   // 历史请求日期 YYYYMMDD，实时分笔为空
 	Time      string   // HH:MM:SS，历史按市场声明换算，实时保留源时分，无秒时补 00
 	Price     *float64 // 成交价/最新价，原币种/报价单位；扩展分笔尺度未知时为 nil，原值见 Extended.Price
-	Volume    int64    // 股票为股，可转债和期货为张；标准指数缺量时为 0
-	Amount    *float64 // 原币种成交额；标准指数分笔从原始数量槽位换算，其他为 nil
+	Volume    int64    // 股票为股，基金为份，可转债和期货为张；标准指数缺量时为 0
+	Amount    *float64 // 优先取报文金额，标准分笔量价齐全时可估算，缺失时为 nil
 	Direction int      // 1 买，-1 卖，0 中性或方向未知
 	Standard  *protocol.Trade
 	Extended  *protocol.ExTradeTick
@@ -674,8 +674,8 @@ func standardKline(k *protocol.Kline) Kline {
 	return Kline{Time: k.Time.Format(protocol.TimeLayout), Open: k.Open, High: k.High, Low: k.Low, Close: k.Close, Volume: k.Volume, Amount: &amount, Standard: k}
 }
 
-// Klines 复制标准 K 线并按每 100 个最小单位换算成交量，供指标和本地文件编码使用。
-// 一分钟线使用中间件处理后的业务时间和量价。分钟金额缺失或成交量无法整除时返回错误。
+// Klines 复制标准 K 线，成交量沿用 List 的股数、份数或张数。
+// 一分钟线使用中间件处理后的业务时间和量价。分钟金额缺失或成交量为负时返回错误。
 func (r *KlineResp) Klines() (protocol.Klines, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {
 		return nil, errors.New("扩展 K线不能转换为标准协议数据")
@@ -688,11 +688,8 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 		if k.Volume < 0 {
 			return nil, fmt.Errorf("%s 成交量 %d 不能为负数", k.Time, k.Volume)
 		}
-		if k.Volume%protocol.SharesPerLot != 0 {
-			return nil, fmt.Errorf("%s 成交量 %d 不能被 %d 整除，请直接使用 List 中的成交量", k.Time, k.Volume, protocol.SharesPerLot)
-		}
 		copy := *k.Standard
-		copy.Volume = protocol.FromShares(k.Volume)
+		copy.Volume = k.Volume
 		// 一分钟线使用处理后的业务量价，原始 Standard 保留给 StandardResponse。
 		if r.Category == protocol.TypeKlineMinute || r.Category == protocol.TypeKlineMinute2 {
 			if k.Amount == nil {
@@ -717,8 +714,8 @@ func (r *KlineResp) Klines() (protocol.Klines, error) {
 	return out, nil
 }
 
-// StandardResponse 返回结果中的标准协议记录及其单位，合页后保留已校正的时间和前收。
-// 指标与本地文件编码需要整数手，使用 Klines。
+// StandardResponse 返回标准解码记录，成交量与 List 同单位，合页后保留已校正的时间和前收。
+// 指标与本地文件编码使用 Klines 返回的业务成交量。
 func (r *KlineResp) StandardResponse() (*protocol.KlineResp, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {
 		return nil, errors.New("扩展 K线不能转换为标准协议数据")
@@ -754,7 +751,7 @@ func (r *MinuteResp) StandardResponse() (*protocol.MinuteResp, error) {
 	return out, nil
 }
 
-// StandardResponse 返回标准分笔原始记录。Time 仅含 HH:MM，历史交易日从统一记录的 Date 获取。
+// StandardResponse 返回标准分笔解码记录。Time 仅含 HH:MM，历史交易日从统一记录的 Date 获取。
 func (r *TradeResp) StandardResponse() (*protocol.TradeResp, error) {
 	if route, ok := r.Instrument.Exchange.Route(); !ok || route.Protocol != protocol.ProtocolStandard {
 		return nil, errors.New("扩展分笔不能转换为标准协议数据")

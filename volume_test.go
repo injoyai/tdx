@@ -72,11 +72,11 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 				}
 			}
 		}
-		if q.Standard != nil && (q.Standard.Kline.Volume != 2 || q.Standard.BuyLevel[0].Number != 3) {
-			t.Fatal("raw standard quote changed", q.Standard)
+		if q.Standard != nil && (q.Standard.Kline.Volume != q.Volume || q.Standard.BuyLevel[0].Number != q.BidVolume[0]) {
+			t.Fatal("standard quote units differ", q.Standard)
 		}
-		if q.Extended != nil && (q.Extended.ZongLiang != 2 || q.Extended.BidVol[0] != 3) {
-			t.Fatal("raw extended quote changed", q.Extended)
+		if q.Extended != nil && (q.Extended.ZongLiang != q.Volume || q.Extended.BidVol[0] != q.BidVolume[0]) {
+			t.Fatal("extended quote units differ", q.Extended)
 		}
 		if code == "us.AAPL" && q.Extended.Ask[3] != 148480992 {
 			t.Fatal("原始可疑字段应保留", q.Extended)
@@ -94,7 +94,7 @@ func TestScaleVolumeBounds(t *testing.T) {
 		{math.MaxInt64 / 100, 100, math.MaxInt64 / 100 * 100, true},
 		{math.MaxInt64/100 + 1, 100, 0, false}, {-1, 100, 0, false}, {1, 0, 0, false},
 	} {
-		got, err := scaleVolume(tc.volume, tc.scale)
+		got, err := (protocol.KlineInfo{VolumeScale: tc.scale}).ToStorageVolume(tc.volume)
 		if (err == nil) != tc.valid || got != tc.want {
 			t.Fatal(tc, got, err)
 		}
@@ -144,7 +144,7 @@ func TestHKIndexKlineWithoutVolume(t *testing.T) {
 			if row.Amount == nil || *row.Amount != 198051562500 {
 				t.Fatalf("%s amount = %v, want %d", code, row.Amount, int64(198051562500))
 			}
-			if row.Extended == nil || row.Extended.Trade != 19805 || row.Extended.Position != math.Float32bits(rawAmount) || row.Extended.Amount != float64(rawAmount) {
+			if row.Extended == nil || row.Extended.Trade != 0 || row.Extended.Position != math.Float32bits(rawAmount) || row.Extended.Amount != float64(rawAmount) {
 				t.Fatal(row.Extended)
 			}
 		}
@@ -196,7 +196,7 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 					t.Fatal(r, err)
 				}
 				row := r.List[0]
-				if row.Volume != tc.volume || row.Amount == nil || *row.Amount != tc.amount {
+				if row.Volume != tc.volume || row.Extended == nil || row.Extended.Trade != tc.volume || row.Amount == nil || *row.Amount != tc.amount {
 					t.Fatalf("CSI quantity = %+v, want volume %d and amount %f", row, tc.volume, tc.amount)
 				}
 			}
@@ -217,8 +217,9 @@ func TestDeclaredVolumeScales(t *testing.T) {
 		if err := checkQuoteRule(i, info.Quote); err != nil || !info.Quote.Fields.Volume || info.Quote.VolumeScale != want {
 			t.Fatal(code, info.Quote, err)
 		}
-		if scale, err := klineVolumeScale(i, info.Kline(info.Day.Category, protocol.KlinePage)); err != nil || scale != want {
-			t.Fatal(code, scale, err)
+		rule := info.Kline(info.Day.Category, protocol.KlinePage)
+		if err := checkKlineRule(i, rule); err != nil || !rule.Fields.Volume || rule.VolumeScale != want {
+			t.Fatal(code, rule, err)
 		}
 	}
 }
@@ -266,7 +267,7 @@ func TestBShareUnits(t *testing.T) {
 			func() (*TradeResp, error) { return c.GetHistoryTrade("20261009", code, 0, 1) },
 		} {
 			r, err := fetch()
-			if err != nil || r.Count != 1 || r.List[0].Price == nil || *r.List[0].Price != price || r.List[0].Volume != 200 {
+			if err != nil || r.Count != 1 || r.List[0].Price == nil || *r.List[0].Price != price || r.List[0].Volume != 200 || r.List[0].Standard.Volume != 200 {
 				t.Fatal(code, r, err)
 			}
 		}
@@ -322,7 +323,7 @@ func TestConvertibleBondUnits(t *testing.T) {
 				want = 1000
 			}
 			row := r.List[0]
-			if row.Volume != want || row.Standard.Volume != 100 || row.Close != 10 || row.Amount == nil || *row.Amount != 1000 {
+			if row.Volume != want || row.Standard.Volume != want || row.Close != 10 || row.Amount == nil || *row.Amount != 1000 {
 				t.Fatalf("%s category %d: %+v, want volume %d", code, category, row, want)
 			}
 		}
@@ -337,6 +338,10 @@ func TestConvertibleBondUnits(t *testing.T) {
 			r, err := fetch()
 			if err != nil || r.Count != 1 || r.List[0].Price == nil || *r.List[0].Price != 1 || r.List[0].Volume != 20 {
 				t.Fatal(code, r, err)
+			}
+			std, err := r.StandardResponse()
+			if err != nil || std.List[0].Volume != 20 || std.List[0] != r.List[0].Standard || std.List[0].Amount != 20 || r.List[0].Amount == nil || *r.List[0].Amount != 20 {
+				t.Fatal(code, std, err)
 			}
 		}
 	}
@@ -364,10 +369,10 @@ func TestConvertibleBondDayKeepsTenBondLots(t *testing.T) {
 			t.Fatal(k)
 		}
 		raw, err := r.StandardResponse()
-		if err != nil || raw.List[0].Volume != 89031 || raw.List[0].WireVolume() != 89031 {
+		if err != nil || raw.List[0].Volume != 890310 || raw.List[0].WireVolume() != 89031 {
 			t.Fatal(raw, err)
 		}
-		if ks, err := r.Klines(); err == nil || ks != nil || r.List[0].Volume != 890310 {
+		if ks, err := r.Klines(); err != nil || len(ks) != 1 || ks[0].Volume != 890310 || r.List[0].Volume != 890310 {
 			t.Fatal("lossy conversion", ks, err)
 		}
 	}
@@ -396,11 +401,11 @@ func TestCapturedBlockDayVolume(t *testing.T) {
 			t.Fatalf("unexpected block day: %+v", k)
 		}
 		raw, err := r.StandardResponse()
-		if err != nil || raw.List[2].Volume != 3_234_047 || raw.List[2].WireVolume() != 3_234_047 {
+		if err != nil || raw.List[2].Volume != 323_404_700 || raw.List[2].WireVolume() != 3_234_047 {
 			t.Fatal(raw, err)
 		}
 		ks, err := r.Klines()
-		if err != nil || ks[2].Volume != 3_234_047 {
+		if err != nil || ks[2].Volume != 323_404_700 {
 			t.Fatal(ks, err)
 		}
 	}
@@ -439,8 +444,9 @@ func TestIndexKlineVolumeScaleByPeriod(t *testing.T) {
 			} else if protocol.IsIntraday(category) {
 				want = tc.intraday
 			}
-			if got, err := klineVolumeScale(i, info.Kline(category, protocol.KlinePage)); err != nil || got != want {
-				t.Fatalf("%s category %d: scale=%d err=%v, want %d", tc.code, category, got, err, want)
+			rule := info.Kline(category, protocol.KlinePage)
+			if err := checkKlineRule(i, rule); err != nil || rule.Fields.Volume != (want > 0) || (rule.Fields.Volume && rule.VolumeScale != want) {
+				t.Fatalf("%s category %d: rule=%+v err=%v, want %d", tc.code, category, rule, err, want)
 			}
 		}
 	}
@@ -475,6 +481,47 @@ func TestStandardFundMinutePrice(t *testing.T) {
 	}
 }
 
+func TestStandardTradeMissingAmount(t *testing.T) {
+	c := respondingStConn(t, func(_, _ []byte) []byte {
+		return []byte{1, 0, 0x3a, 2, 0xa8, 0x0f, 1, 1, 0, 0}
+	})
+	i := protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600000"}
+	for _, fields := range []protocol.Fields{{Price: true}, {Volume: true}} {
+		rules := protocol.StockRules()
+		rules.Trade.Fields = fields
+		r, err := c.tradePage("", i, &rules, 0, 1)
+		if err != nil || len(r.List) != 1 {
+			t.Fatal(r, err)
+		}
+		if row := r.List[0]; row.Amount != nil || row.Standard.Amount != 0 {
+			t.Errorf("缺少量或价时不应估算金额，字段 %+v，标准分笔 %v", fields, row.Standard)
+		}
+	}
+}
+
+func TestStandardTradeZeroPriceAmount(t *testing.T) {
+	c := marketTestClient(t, func(h, _ []byte) []byte {
+		return []byte{2, 0, 0x3a, 2, 0, 3, 1, 2, 0, 0x3a, 2, 0, 0, 1, 2, 0}
+	}, nil)
+	index, err := c.GetTrade("sh.000001", 0, 2)
+	if err != nil || len(index.List) != 2 {
+		t.Fatal(index, err)
+	}
+	for i, want := range []int{3, 0} {
+		row := index.List[i]
+		if row.Standard.Volume != 0 || row.Standard.Amount != float64(want*100) || row.Volume != 0 || row.Amount == nil || *row.Amount != float64(want*100) {
+			t.Fatal("指数零价分笔应保留报文金额", row)
+		}
+	}
+	stock, err := c.GetTrade("sh.600000", 0, 2)
+	if err != nil || len(stock.List) != 2 {
+		t.Fatal(stock, err)
+	}
+	if row := stock.List[0]; row.Standard.Volume != 300 || row.Volume != 300 || row.Amount == nil || *row.Amount != 0 {
+		t.Fatal("股票零价分笔量额错误", row)
+	}
+}
+
 func TestStandardIndexTickAmount(t *testing.T) {
 	c := marketTestClient(t, func(h, _ []byte) []byte {
 		switch binary.LittleEndian.Uint16(h[10:12]) {
@@ -501,7 +548,7 @@ func TestStandardIndexTickAmount(t *testing.T) {
 				t.Fatal(code, minute, err)
 			}
 			row := minute.List[0]
-			if row.Volume != 0 || row.Amount == nil || *row.Amount != 20000 || row.Standard.Number != 2 || row.Price != 10 {
+			if row.Volume != 0 || row.Amount == nil || *row.Amount != 20000 || row.Standard.Number != 0 || row.Standard.Amount == nil || *row.Standard.Amount != 20000 || row.Price != 10 {
 				t.Fatal(code, row)
 			}
 			if zero := minute.List[1]; zero.Amount == nil || *zero.Amount != 0 || zero.Volume != 0 {
@@ -516,7 +563,7 @@ func TestStandardIndexTickAmount(t *testing.T) {
 				t.Fatal(code, trade, err)
 			}
 			tick := trade.List[0]
-			if tick.Volume != 0 || tick.Amount == nil || *tick.Amount != 200 || tick.Standard.Volume != 2 ||
+			if tick.Volume != 0 || tick.Amount == nil || *tick.Amount != 200 || tick.Standard.Volume != 0 || tick.Standard.Amount != 200 ||
 				tick.Price == nil || *tick.Price != 10 || tick.Direction != 0 {
 				t.Fatal(code, tick)
 			}
@@ -542,12 +589,12 @@ func TestCapturedStandardIndexDayVolume(t *testing.T) {
 	}
 	last := r.List[2]
 	if last.Time != "2026-11-17" || last.Close != 10638.52 || last.Amount == nil || *last.Amount != 767_179_948_032 ||
-		last.Standard.Volume != 537_885_600 || last.Volume != 53_788_560_000 {
+		last.Standard.Volume != 53_788_560_000 || last.Volume != 53_788_560_000 {
 		t.Fatalf("unexpected index day: %+v, raw=%+v", last, last.Standard)
 	}
 	ks, err := r.Klines()
-	if err != nil || ks[2].Volume != 537_885_600 {
-		t.Fatal("incorrect lot volume for indicators", ks, err)
+	if err != nil || ks[2].Volume != 53_788_560_000 {
+		t.Fatal("incorrect share volume for indicators", ks, err)
 	}
 }
 
@@ -573,12 +620,12 @@ func TestStandardIndexIntradayVolumeUnavailable(t *testing.T) {
 				t.Fatal(code, category, r, err)
 			}
 			k := r.List[0]
-			if k.Volume != 0 || k.Standard.Volume != 100 || k.Close != 10 ||
+			if k.Volume != 0 || k.Standard.Volume != 0 || k.Close != 10 ||
 				k.Amount == nil || *k.Amount != 1000 || k.Standard.UpCount != 3 || k.Standard.DownCount != 2 {
 				t.Fatal(code, category, k, k.Standard)
 			}
 			ks, err := r.Klines()
-			if err != nil || ks[0].Volume != 0 || r.List[0].Standard.Volume != 100 {
+			if err != nil || ks[0].Volume != 0 || r.List[0].Standard.Volume != 0 {
 				t.Fatal("metric adapter must use the normalized volume", ks, err)
 			}
 		}
@@ -668,6 +715,17 @@ func TestTickPriceDivisor(t *testing.T) {
 	}
 }
 
+func TestTickConversionRejectsInvalidScales(t *testing.T) {
+	index, stock := protocol.IndexRules().Trade, protocol.StockRules().Trade
+	index.AmountScale = 0
+	stock.VolumeScale = math.MaxInt64
+	for _, rule := range []protocol.TickRule{index, stock} {
+		if _, _, err := rule.VolumeAmount(2); err == nil {
+			t.Fatal("应拒绝无效金额倍率或成交量溢出")
+		}
+	}
+}
+
 func TestTickSupportAndFieldsAreIndependentOfScales(t *testing.T) {
 	i := protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "000001"}
 	rule := protocol.TickRule{
@@ -677,12 +735,12 @@ func TestTickSupportAndFieldsAreIndependentOfScales(t *testing.T) {
 	if err := checkTickRule(i, "分时", rule); err != nil {
 		t.Fatal(err)
 	}
-	volume, amount, err := tickVolumeAmount(123, rule)
+	volume, amount, err := rule.VolumeAmount(123)
 	if err != nil || volume != 0 || amount != nil {
 		t.Fatalf("undeclared quantity fields leaked: %d %v %v", volume, amount, err)
 	}
 	rule.Fields.Amount = true
-	volume, amount, err = tickVolumeAmount(0, rule)
+	volume, amount, err = rule.VolumeAmount(0)
 	if err != nil || volume != 0 || amount == nil || *amount != 0 {
 		t.Fatalf("known zero amount lost: %d %v %v", volume, amount, err)
 	}

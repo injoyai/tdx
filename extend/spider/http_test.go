@@ -37,18 +37,17 @@ func TestDataRequestsHaveTimeout(t *testing.T) {
 func TestTHSResponseValidation(t *testing.T) {
 	previous := dataHTTPClient
 	t.Cleanup(func() { dataHTTPClient = previous })
-	valid := `callback({"total":1,"sortYear":[[2026,1]],"priceFactor":100,"price":"1000,1,2,3","dates":"0105","volumn":"100"});`
+	valid := `callback({"total":1,"sortYear":[[2026,1]],"priceFactor":100,"price":"1000,1,2,3","dates":"0105","volumn":"149"});`
 	for _, tc := range []struct {
 		name, body string
 		status     int
 		ok         bool
 	}{
 		{"valid", valid, 200, true},
-		{"odd shares", strings.Replace(valid, `"volumn":"100"`, `"volumn":"149"`, 1), 200, false},
-		{"rounds up", strings.Replace(valid, `"volumn":"100"`, `"volumn":"199"`, 1), 200, false},
-		{"negative volume", strings.Replace(valid, `"volumn":"100"`, `"volumn":"-100"`, 1), 200, false},
-		{"invalid volume", strings.Replace(valid, `"volumn":"100"`, `"volumn":"bad"`, 1), 200, false},
-		{"overflow volume", strings.Replace(valid, `"volumn":"100"`, `"volumn":"9223372036854775808"`, 1), 200, false},
+		{"fractional shares", strings.Replace(valid, `"volumn":"149"`, `"volumn":"1.5"`, 1), 200, false},
+		{"negative volume", strings.Replace(valid, `"volumn":"149"`, `"volumn":"-100"`, 1), 200, false},
+		{"invalid volume", strings.Replace(valid, `"volumn":"149"`, `"volumn":"bad"`, 1), 200, false},
+		{"overflow volume", strings.Replace(valid, `"volumn":"149"`, `"volumn":"9223372036854775808"`, 1), 200, false},
 		{"empty", "", 200, false},
 		{"status", valid, 503, false},
 		{"no wrapper", `{}`, 200, false},
@@ -69,7 +68,7 @@ func TestTHSResponseValidation(t *testing.T) {
 			if (err == nil) != tc.ok {
 				t.Fatal(got, err)
 			}
-			if tc.ok && (len(got) != 1 || got[0].Open != 10.01 || got[0].High != 10.02 || got[0].Low != 10 || got[0].Close != 10.03 || got[0].Volume != 1 || got[0].Time.Format("20060102") != "20260105") {
+			if tc.ok && (len(got) != 1 || got[0].Open != 10.01 || got[0].High != 10.02 || got[0].Low != 10 || got[0].Close != 10.03 || got[0].Volume != 149 || got[0].Time.Format("20060102") != "20260105") {
 				t.Fatal("valid payload changed", got)
 			}
 		})

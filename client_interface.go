@@ -11,7 +11,7 @@ import (
 type KlineReader interface {
 	// GetKline 使用 protocol.TypeKline* 周期，start 从最新端偏移，count 为 1..800。
 	// 单页保留报文顺序，日内时分按市场声明换算。Count 不含占位，跨页查询使用 GetKlineAll 或 GetKlineUntil。
-	// 标准指数日内 K 线的成交量不可用，Volume 为 0，原始字段保留在 Standard。
+	// 标准指数日内 K 线的成交量不可用，Volume 和 Standard.Volume 均为 0。
 	GetKline(category uint8, code string, start, count uint16) (*KlineResp, error)
 }
 
@@ -28,7 +28,7 @@ type Client interface {
 // code 使用点分隔市场键和代码，市场键不区分大小写，如 SH.600000、sh/stock.600000、us.ANT、cff.IF2609。
 // 仅 sh、sz、bj 可直接拼接六位数字，如 sh600000、sz000001、bj899050。
 // 显式传入 exchange 的方法使用该市场的代码主体。date 使用有效 YYYYMMDD。
-// 统一结果的价格按品种原币种/报价单位表示，成交量和五档买卖量使用最小单位：股票为股，可转债和期货为张；
+// 统一结果的价格按品种原币种/报价单位表示，成交量和五档买卖量使用最小单位：股票为股，基金为份，可转债和期货为张；
 // Standard 和 Extended 保留各来源的协议字段，未知尺度不推测换算。
 type CommonClient interface {
 	KlineReader
@@ -78,7 +78,7 @@ type CommonClient interface {
 	// GetKlineAll 分页读取指定周期的全部可用 K 线，合并规则同 GetKlineUntil。偏移超过上限时报错。
 	GetKlineAll(category uint8, code string) (*KlineResp, error)
 	// GetKlineDay 获取日 K 线的一页数据，分页参数同 GetKline。
-	// 沪深可转债使用类型 4，List.Volume 为张，Standard.Volume 为每手 10 张的手数。
+	// 沪深可转债使用类型 4，List.Volume 和 Standard.Volume 均为张。
 	GetKlineDay(code string, start, count uint16) (*KlineResp, error)
 	// GetKlineDayAll 分页读取全部可用日 K 线，返回时间升序。
 	GetKlineDayAll(code string) (*KlineResp, error)
@@ -199,7 +199,7 @@ type ExClient interface {
 	// 批量导入港股归属需显式调用 protocol.MarketHK.Use(protocol.WithInstruments(items))。
 	// 报告总数高于实读数时，SDK 复查尾部后可返回实读列表并记录告警；其他缺页报错。
 	GetInstruments() ([]protocol.ExInstrument, error)
-	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，保留原始字段及单位。
+	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，成交量及盘口量为股、份或张。
 	GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error)
 }
 

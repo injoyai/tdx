@@ -196,7 +196,7 @@ type Equity struct {
 	Total    int64     //总股本,单位股
 }
 
-// Turnover 换手率,传入股,通达信获取的一般是手,注意
+// Turnover 按成交股数计算换手率（百分比）。
 func (e *Equity) Turnover(volume int64) float64 {
 	return (float64(volume) / float64(e.Float)) * 100
 }

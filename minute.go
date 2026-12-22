@@ -25,9 +25,6 @@ func SplitAuction(i protocol.Instrument, first Kline, trades []Trade) (auction, 
 	if at == first.Time {
 		return Kline{}, Kline{}, fmt.Errorf("%s 不是 %s 的连续交易首分钟", first.Time, i)
 	}
-	if rules.Minute.VolumeScale <= 0 {
-		return Kline{}, Kline{}, fmt.Errorf("%s 的分钟线成交量倍率无效", i)
-	}
 	stamp, err := time.Parse(protocol.TimeLayout, first.Time)
 	if err != nil {
 		return Kline{}, Kline{}, err
@@ -38,12 +35,12 @@ func SplitAuction(i protocol.Instrument, first Kline, trades []Trade) (auction, 
 			return Kline{}, Kline{}, fmt.Errorf("第 %d 条分笔交易日 %q 与首分钟日期 %s 不符", j+1, tr.Date, date)
 		}
 	}
-	auction, continuous = splitAuction(rule, rules.Minute.VolumeScale, at, first, trades)
+	auction, continuous = splitAuction(rule, at, first, trades)
 	return auction, continuous, nil
 }
 
 // 按需向市场规则传入首分钟分笔，避免复制整日记录。
-func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Kline, trades []Trade) (Kline, Kline) {
+func splitAuction(rule *market.AuctionRule, at string, v Kline, trades []Trade) (Kline, Kline) {
 	first := market.AuctionBar{
 		Open: v.Open, High: v.High, Low: v.Low, Close: v.Close, Volume: v.Volume, Amount: v.Amount,
 	}
@@ -55,6 +52,10 @@ func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Klin
 			tick := market.AuctionTrade{Time: tr.Time, Price: tr.Price, Volume: tr.Volume, Amount: tr.Amount}
 			if tr.Standard != nil {
 				tick.Order = tr.Standard.Number
+				// 只对与价乘量相同的估算额按厘重新累加，保留调用方修正的金额。
+				if tr.Amount != nil && tr.Price != nil && *tr.Amount == *tr.Price*float64(tr.Volume) {
+					tick.Amount = nil
+				}
 			}
 			if !yield(tick) {
 				break
@@ -80,15 +81,14 @@ func splitAuction(rule *market.AuctionRule, minuteScale int64, at string, v Klin
 	if v.Standard == nil {
 		return bar, rest
 	}
-	volume := auction.Volume / minuteScale
 	bar.Standard = &protocol.Kline{
-		Time: v.Standard.Time.Add(-time.Minute), Last: v.Standard.Last, Volume: volume, Amount: *auction.Amount, Order: auction.Order,
+		Time: v.Standard.Time.Add(-time.Minute), Last: v.Standard.Last, Volume: auction.Volume, Amount: *auction.Amount, Order: auction.Order,
 		Open: auction.Open, High: auction.High, Low: auction.Low, Close: auction.Close,
 	}
 	standard := *v.Standard
 	standard.Last = auction.Close
 	standard.Open, standard.High, standard.Low, standard.Close = rest.Open, rest.High, rest.Low, rest.Close
-	standard.Volume = max(0, standard.Volume-volume)
+	standard.Volume = rest.Volume
 	standard.Order = continuous.Order
 	if rest.Amount != nil {
 		standard.Amount = *rest.Amount

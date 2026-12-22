@@ -13,7 +13,7 @@ import (
 
 func TestReadersRejectCorruptRecordsWithoutPartialData(t *testing.T) {
 	for _, kind := range []string{"day", "lc1", "lc5"} {
-		for _, bad := range []string{"truncated", "date", "clock", "odd shares", "nan", "infinity"} {
+		for _, bad := range []string{"truncated", "date", "clock", "nan", "infinity"} {
 			if kind == "day" && bad == "clock" {
 				continue
 			}
@@ -38,8 +38,6 @@ func TestReadersRejectCorruptRecordsWithoutPartialData(t *testing.T) {
 					}
 				case "clock":
 					binary.LittleEndian.PutUint16(broken[2:], 24*60)
-				case "odd shares":
-					binary.LittleEndian.PutUint32(broken[24:], 101)
 				case "nan":
 					binary.LittleEndian.PutUint32(broken[20:], math.Float32bits(float32(math.NaN())))
 				case "infinity":
@@ -65,14 +63,40 @@ func TestReadersRejectCorruptRecordsWithoutPartialData(t *testing.T) {
 	}
 }
 
-func TestReadDayKeepsIndexLotsWithoutDivisibilityCheck(t *testing.T) {
+func TestFilePreservesOddShares(t *testing.T) {
+	for _, format := range []struct {
+		sub, ext string
+		write    func(string, protocol.Klines) ([]byte, error)
+		read     func(string, string) (protocol.Klines, error)
+	}{
+		{"lday", ".day", WriteDay, ReadDay},
+		{"minline", ".lc1", WriteMinute1, ReadMinute1},
+		{"fzline", ".lc5", WriteMinute5, ReadMinute5},
+	} {
+		const code = "sz.000001"
+		at := time.Date(2026, 1, 5, 9, 31, 0, 0, protocol.Location())
+		data, err := format.write(code, protocol.Klines{{Time: at, Volume: math.MaxUint32}})
+		if err != nil || len(data) != 32 || binary.LittleEndian.Uint32(data[24:]) != math.MaxUint32 {
+			t.Fatal(format.ext, "股票成交量写入错误", err)
+		}
+		binary.LittleEndian.PutUint32(data[24:], 101)
+		dir := t.TempDir()
+		writeLocalFixture(t, dir, code, format.sub, format.ext, data)
+		rows, err := format.read(dir, code)
+		if err != nil || len(rows) != 1 || rows[0].Volume != 101 {
+			t.Fatal(format.ext, "零股读取错误", rows, err)
+		}
+	}
+}
+
+func TestReadDayConvertsIndexLotsToShares(t *testing.T) {
 	dir := t.TempDir()
 	data := make([]byte, 32)
 	binary.LittleEndian.PutUint32(data, 20260202)
 	binary.LittleEndian.PutUint32(data[24:], 101)
 	writeLocalFixture(t, dir, "sh.000001", "lday", ".day", data)
 	got, err := ReadDay(dir, "sh/index.000001")
-	if err != nil || len(got) != 1 || got[0].Volume != 101 {
+	if err != nil || len(got) != 1 || got[0].Volume != 10100 {
 		t.Fatal("index volume was treated as shares", got, err)
 	}
 }
@@ -90,8 +114,9 @@ func TestWritersRejectUnrepresentableRecords(t *testing.T) {
 				volume int64
 			}{
 				{"sz.000001", -1}, {"sh.000001", -1},
-				{"sz.000001", math.MaxUint32/protocol.SharesPerLot + 1},
-				{"sh.000001", math.MaxUint32 + 1},
+				{"sz.000001", math.MaxUint32 + 1},
+				{"sh.000001", (math.MaxUint32 + 1) * protocol.SharesPerLot},
+				{"sh.000001", 101}, {"sh/block.880741", 101}, {"csi.000300", 101},
 			} {
 				row := &protocol.Kline{Time: time.Date(2026, 1, 5, 9, 31, 0, 0, protocol.Location()), Volume: tc.volume}
 				if got, err := writer.fn(tc.code, protocol.Klines{row}); err == nil || got != nil {

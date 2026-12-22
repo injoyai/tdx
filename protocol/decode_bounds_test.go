@@ -114,7 +114,7 @@ func TestMetadataDecodersRejectTruncatedRecords(t *testing.T) {
 		})
 	}
 	history, err := MHistoryMinute.Decode(minute)
-	if err != nil || history.Count != 1 || history.List[0].Price != 0.1 || history.List[0].Number != 5 || history.List[0].Time != "09:31" {
+	if err != nil || history.Count != 1 || history.List[0].Price != 0.1 || history.List[0].Number != 500 || history.List[0].Time != "09:31" {
 		t.Fatal("valid minute fields changed", history, err)
 	}
 	for _, bad := range [][]byte{{0x80}, {0x80, 0x80, 0x80, 0x80, 0x10}} {

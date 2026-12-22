@@ -52,6 +52,37 @@ func TestTradeKlinesExcludeOutsideSession(t *testing.T) {
 	}
 }
 
+func TestTradeBarUnits(t *testing.T) {
+	// 第一笔零价，第二笔价格整数 1200、数量 3 手。
+	data := []byte{2, 0, 0, 0, 0, 0, 0x35, 2, 0, 1, 0, 0, 0x35, 2, 0xb0, 0x12, 3, 0, 0}
+	for _, tc := range []struct {
+		rule   TickRule
+		price  float64
+		volume int64
+		amount float64
+	}{{StockRules().Trade, 12, 300, 3600}, {FundRules().Trade, 1.2, 300, 360}, {BondRules().Trade, 1.2, 30, 36}, {IndexRules().Trade, 12, 0, 400}} {
+		page, err := DecodeTradePage(data, true, tc.rule)
+		if err != nil || page.List[1].Volume != tc.volume {
+			t.Fatal(page, err)
+		}
+		ks, err := page.List.Klines("20261218")
+		if err != nil || len(ks) != 241 {
+			t.Fatal(len(ks), err)
+		}
+		for _, k := range []*Kline{page.List.Kline(time.Time{}, 0), ks[0]} {
+			if k.Volume != tc.volume || k.Amount != tc.amount || k.Open != tc.price || k.Low != tc.price || k.High != tc.price || k.Close != tc.price {
+				t.Fatal(k)
+			}
+		}
+		if tc.volume > 0 && ks.VWAP() != tc.price {
+			t.Fatalf("零价分笔影响均价: got %v, want %v", ks.VWAP(), tc.price)
+		}
+		if k := page.List[:1].Kline(time.Time{}, 0); k.Volume != 0 || k.Amount != page.List[0].Amount || k.HasPrice() {
+			t.Fatal(k)
+		}
+	}
+}
+
 func TestCheckedMinutesUnits(t *testing.T) {
 	stock, _ := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
 	bond, _ := (Instrument{Exchange: ExchangeSH, Code: "113052"}).Rules()
@@ -61,18 +92,19 @@ func TestCheckedMinutesUnits(t *testing.T) {
 		name   string
 		rules  InstrumentRules
 		trades Trades
+		volume int64
 	}{
-		{"stock", stock, Trades{{Time: "09:25", Price: 10, Volume: 1}, {Time: "15:05", Price: 10, Volume: 1}}},
-		{"single", single, Trades{{Time: "09:25", Price: 10, Volume: 100}}},
-		{"combined", single, Trades{{Time: "09:25", Price: 9, Volume: 50}, {Time: "09:29", Price: 11, Volume: 50}}},
-		{"bond", bond, Trades{{Time: "09:25", Price: 100, Volume: 1}}},
+		{"stock", stock, Trades{{Time: "09:25", Price: 10, Volume: 100, Amount: 1000}, {Time: "15:05", Price: 10, Volume: 100, Amount: 1000}}, 100},
+		{"single", single, Trades{{Time: "09:25", Price: 10, Volume: 100, Amount: 1000}}, 100},
+		{"combined", single, Trades{{Time: "09:25", Price: 9, Volume: 50, Amount: 450}, {Time: "09:29", Price: 11, Volume: 50, Amount: 550}}, 100},
+		{"bond", bond, Trades{{Time: "09:25", Price: 100, Volume: 10, Amount: 1000}}, 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ks, err := tc.trades.CheckedMinutes("20251009", tc.rules.Minute.VolumeScale, tc.rules)
+			ks, err := tc.trades.CheckedMinutes("20251009", tc.volume, tc.rules)
 			if err != nil || len(ks) != 241 {
 				t.Fatal(len(ks), err)
 			}
-			if ks[0].Volume != 1 || ks[0].Amount != 1000 || ks[240].Volume != 0 {
+			if ks[0].Volume != tc.volume || ks[0].Amount != 1000 || ks[240].Volume != 0 {
 				t.Fatal(ks[0], ks[240])
 			}
 		})
@@ -82,15 +114,15 @@ func TestCheckedMinutesUnits(t *testing.T) {
 func TestCheckedMinutesSession(t *testing.T) {
 	rules, _ := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
 	trades := Trades{
-		{Time: "15:00", Price: 11, Volume: 1},
-		{Time: "14:59", Price: 10, Volume: 1},
-		{Time: "15:30", Price: 12, Volume: 1},
+		{Time: "15:00", Price: 11, Volume: 100, Amount: 1100},
+		{Time: "14:59", Price: 10, Volume: 100, Amount: 1000},
+		{Time: "15:30", Price: 12, Volume: 100, Amount: 1200},
 	}
 	ks, err := trades.CheckedMinutes("20251009", 200, rules)
 	if err != nil || len(ks) != 241 {
 		t.Fatal(len(ks), err)
 	}
-	if last := ks[240]; last.Open != 10 || last.Close != 11 || last.Volume != 2 {
+	if last := ks[240]; last.Open != 10 || last.Close != 11 || last.Volume != 200 {
 		t.Fatal(last)
 	}
 	trades[2].Time = "12:00"
@@ -99,22 +131,21 @@ func TestCheckedMinutesSession(t *testing.T) {
 	}
 }
 
-func TestCheckedMinutesRejectLoss(t *testing.T) {
+func TestCheckedMinutesOddSharesAndOverflow(t *testing.T) {
 	rules, ok := (Instrument{Exchange: ExchangeSH, Code: "600000"}).Rules()
 	if !ok {
 		t.Fatal("缺少股票规则")
 	}
 	rules.Trade.VolumeScale = 1
 	trades := Trades{{Time: "09:25", Price: 10, Volume: 50}, {Time: "09:30", Price: 10, Volume: 50}}
-	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err == nil || len(ks) != 0 {
-		t.Error("不同分钟的零股不能互抵")
+	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err != nil || len(ks) != 241 || ks[0].Volume != 50 || ks[1].Volume != 50 {
+		t.Error("零股应按分钟保留", err)
 	}
-	trades = Trades{{Time: "09:25", Price: math.MaxFloat64, Volume: 100}}
+	trades = Trades{{Time: "09:25", Price: 10, Volume: 50, Amount: math.MaxFloat64}, {Time: "09:25", Price: 10, Volume: 50, Amount: math.MaxFloat64}}
 	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err == nil || len(ks) != 0 {
 		t.Error("未拒绝金额溢出")
 	}
-	rules.Trade.VolumeScale = math.MaxInt64
-	trades = Trades{{Time: "09:25", Price: 10, Volume: 2}}
+	trades = Trades{{Time: "09:25", Price: 10, Volume: math.MaxInt64}, {Time: "09:30", Price: 10, Volume: 1}}
 	if ks, err := trades.CheckedMinutes("20251009", 100, rules); err == nil || len(ks) != 0 {
 		t.Error("未拒绝成交量溢出")
 	}
@@ -125,19 +156,19 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 	time.Local = time.UTC
 	defer func() { time.Local = previous }()
 	trades := Trades{
-		{Time: "09:29", Price: 10, Volume: 100},
-		{Time: "09:30", Price: 11, Volume: 1},
-		{Time: "11:30", Price: 12, Volume: 2},
-		{Time: "13:00", Price: 13, Volume: 3},
-		{Time: "14:59", Price: 13, Volume: 5},
-		{Time: "15:00", Price: 14, Volume: 1},
-		{Time: "15:18", Price: 15, Volume: 9},
+		{Time: "09:29", Price: 10, Volume: 10000},
+		{Time: "09:30", Price: 11, Volume: 100},
+		{Time: "11:30", Price: 12, Volume: 200},
+		{Time: "13:00", Price: 13, Volume: 300},
+		{Time: "14:59", Price: 13, Volume: 500},
+		{Time: "15:00", Price: 14, Volume: 100},
+		{Time: "15:18", Price: 15, Volume: 900},
 	}
 	ks, err := trades.Klines("20261020")
 	if err != nil || len(ks) != 241 || ks[240].Close != 14 {
 		t.Fatal(len(ks), err)
 	}
-	next, err := (Trades{{Time: "09:29", Price: 14, Volume: 4}}).Klines("20261021")
+	next, err := (Trades{{Time: "09:29", Price: 14, Volume: 400}}).Klines("20261021")
 	if err != nil || len(next) != 241 || next[0].Last != 0 {
 		t.Fatal(len(next), err)
 	}
@@ -147,9 +178,9 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 		clock  string
 		volume int64
 	}{
-		{0, "2026-10-20 09:30", 100}, {1, "2026-10-20 09:31", 1},
-		{120, "2026-10-20 11:30", 2}, {121, "2026-10-20 13:01", 3},
-		{240, "2026-10-20 15:00", 6}, {241, "2026-10-21 09:30", 4},
+		{0, "2026-10-20 09:30", 10000}, {1, "2026-10-20 09:31", 100},
+		{120, "2026-10-20 11:30", 200}, {121, "2026-10-20 13:01", 300},
+		{240, "2026-10-20 15:00", 600}, {241, "2026-10-21 09:30", 400},
 	} {
 		k := ks[tc.index]
 		_, offset := k.Time.Zone()
@@ -164,7 +195,7 @@ func TestTradesKeepTradingDayAndSession(t *testing.T) {
 
 func TestTradeMinutesNeverUseFuturePrice(t *testing.T) {
 	for _, price := range []float64{10, 17} {
-		rows, err := (Trades{{Time: "10:00", Price: price, Volume: 10}}).Klines("20250106")
+		rows, err := (Trades{{Time: "10:00", Price: price, Volume: 1000}}).Klines("20250106")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +207,7 @@ func TestTradeMinutesNeverUseFuturePrice(t *testing.T) {
 				t.Fatal("首笔成交以前出现量价", row)
 			}
 		}
-		if rows[31].Last != 0 || rows[31].Close != price || rows[31].Volume != 10 || rows[32].Last != price || rows[32].Close != price || rows[32].Volume != 0 {
+		if rows[31].Last != 0 || rows[31].Close != price || rows[31].Volume != 1000 || rows[32].Last != price || rows[32].Close != price || rows[32].Volume != 0 {
 			t.Fatal(rows[31:33])
 		}
 	}

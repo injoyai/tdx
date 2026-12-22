@@ -72,7 +72,7 @@ func TestExDecodeBounds(t *testing.T) {
 func TestExMinuteClock(t *testing.T) {
 	for _, tc := range []struct {
 		header int
-		decode func([]byte) ([]ExMinuteTick, error)
+		decode func([]byte, ...TickRule) ([]ExMinuteTick, error)
 	}{{12, MEx.DecodeMinute}, {20, MEx.DecodeHistMinute}} {
 		b := make([]byte, tc.header+18)
 		b[tc.header-2] = 1
@@ -177,16 +177,66 @@ func TestExTradeSecondsByNature(t *testing.T) {
 		second int
 	}{
 		{74, 1, 0}, {74, 2, 0}, {31, 512, 0}, {30, 10031, 31}, {30, 32, 32},
+		{48, 256, 0}, {ExchangeCFFO.Uint8(), 10031, 31},
 	} {
 		b := make([]byte, 32)
 		b[14] = 1
+		binary.LittleEndian.PutUint32(b[22:], 17)
 		binary.LittleEndian.PutUint16(b[30:], tc.raw)
 		for _, decode := range []func([]byte, ExTradeCache) ([]ExTradeTick, error){MEx.DecodeTrade, MEx.DecodeHistTrade} {
 			rows, err := decode(b, ExTradeCache{Market: tc.market})
-			if err != nil || len(rows) != 1 || rows[0].Second != tc.second || rows[0].Nature != tc.raw {
+			if err != nil || len(rows) != 1 || rows[0].Volume != 17 || rows[0].Second != tc.second || rows[0].Nature != tc.raw {
 				t.Errorf("market %d, raw %d: got %v, %v", tc.market, tc.raw, rows, err)
 			}
 		}
+	}
+}
+
+func TestExRawQuantities(t *testing.T) {
+	// 未注册市场只有报文数量，不能当作已声明缺量的指数。
+	frame := func(header, size int) []byte {
+		b := make([]byte, header+size)
+		b[0] = 48
+		copy(b[1:], "00700")
+		b[header-2] = 1
+		return b
+	}
+	trade := frame(16, 16)
+	trade[22] = 17
+	binary.LittleEndian.PutUint16(trade[30:], 256)
+	if rows, err := MEx.DecodeTrade(trade, ExTradeCache{}); err != nil || len(rows) != 1 || rows[0].Volume != 17 || rows[0].Direction != -1 {
+		t.Error(rows, err)
+	}
+	rule := TickRule{Fields: Fields{Volume: true}, VolumeScale: 10}
+	if rows, err := MEx.DecodeTrade(trade, ExTradeCache{Rule: &rule}); err != nil || len(rows) != 1 || rows[0].Volume != 170 {
+		t.Error(rows, err)
+	}
+	minute := frame(12, 18)
+	minute[22] = 17
+	if rows, err := MEx.DecodeMinute(minute); err != nil || len(rows) != 1 || rows[0].Volume != 17 {
+		t.Error(rows, err)
+	}
+	quote := make([]byte, 150)
+	quote[0], quote[42], quote[90] = 48, 17, 5
+	if q, err := MEx.DecodeQuote(quote); err != nil || q.ZongLiang != 17 || q.BidVol[0] != 5 {
+		t.Error(q, err)
+	}
+	list := make([]byte, 302)
+	list[0], list[2], list[44] = 1, 48, 17
+	if rows, err := MEx.DecodeQuoteList(list, ExQuoteListCache{Category: 2}); err != nil || len(rows) != 1 || rows[0].ZongLiang != 17 {
+		t.Error(rows, err)
+	}
+	bars := frame(20, 32)
+	binary.LittleEndian.PutUint16(bars[20:], (2026-2004)*2048+1211)
+	binary.LittleEndian.PutUint16(bars[22:], 571)
+	bars[44] = 17
+	if rows, err := MEx.DecodeBars(bars, ExBarsCache{Category: TypeKlineMinute2}); err != nil || len(rows) != 1 || rows[0].Trade != 17 {
+		t.Error(rows, err)
+	}
+	window := frame(14, 32)
+	copy(window[14:], bars[20:])
+	if rows, err := MEx.DecodeBarsRange(window); err != nil || len(rows) != 1 || rows[0].Trade != 17 {
+		t.Error(rows, err)
 	}
 }
 
@@ -218,6 +268,32 @@ func TestExTradeNatureOverride(t *testing.T) {
 		rows, err = MEx.DecodeHistTrade(b, ExTradeCache{Market: 30, Nature: &nature})
 		if err != nil || len(rows) != 1 || rows[0].Second != second || rows[0].Nature != 10031 {
 			t.Fatal("explicit trade encoding", nature, rows, err)
+		}
+	}
+}
+
+func TestExBarUnits(t *testing.T) {
+	for _, tc := range []struct {
+		market    byte
+		code      string
+		day, week int64
+	}{
+		{31, "00700", 12300, 1230000},
+		{74, "AAPL", 123, 12300},
+		{27, "HSI", 0, 0},
+	} {
+		data := make([]byte, 52)
+		data[0] = tc.market
+		copy(data[1:10], tc.code)
+		data[18] = 1
+		binary.LittleEndian.PutUint32(data[20:], 20261211)
+		binary.LittleEndian.PutUint32(data[44:], 123)
+		for category, want := range map[uint8]int64{TypeKlineDay2: tc.day, TypeKlineWeek: tc.week} {
+			data[10] = category
+			rows, err := MEx.DecodeBars(data, ExBarsCache{Category: category})
+			if err != nil || len(rows) != 1 || rows[0].Trade != want {
+				t.Fatal(tc.code, category, rows, err)
+			}
 		}
 	}
 }

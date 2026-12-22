@@ -197,8 +197,8 @@ func GetTHSDayKline(code string, adjustment uint8) (protocol.Klines, error) {
 			}
 			x = time.Date(year, x.Month(), x.Day(), 15, 0, 0, 0, protocol.Location())
 			volume, err := strconv.ParseInt(strings.TrimSpace(volumes[i]), 10, 64)
-			if err != nil || volume < 0 || volume%protocol.SharesPerLot != 0 {
-				return nil, fmt.Errorf("同花顺第 %d 条成交量不能无损转换为整数手: %q", i+1, volumes[i])
+			if err != nil || volume < 0 {
+				return nil, fmt.Errorf("同花顺第 %d 条成交量必须是非负整数: %q", i+1, volumes[i])
 			}
 			low := conv.Float64(prices[i*4+0]) / priceFactor
 			ls = append(ls, &protocol.Kline{
@@ -207,7 +207,7 @@ func GetTHSDayKline(code string, adjustment uint8) (protocol.Klines, error) {
 				High:   conv.Float64(prices[i*4+2])/priceFactor + low,
 				Low:    low,
 				Close:  conv.Float64(prices[i*4+3])/priceFactor + low,
-				Volume: protocol.FromShares(volume),
+				Volume: volume,
 			})
 			i++
 		}
