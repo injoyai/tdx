@@ -591,6 +591,13 @@ func extendedKlineAmountClient(t *testing.T, bits uint32) *MarketClient {
 }
 
 func TestExtendedKlineSharedPosition(t *testing.T) {
+	checkAmountError := func(got *KlineResp, err error) {
+		t.Helper()
+		if got != nil || err == nil || !strings.Contains(err.Error(), "us.AAPL") ||
+			!strings.Contains(err.Error(), "2026-11-17 15:58") || !strings.Contains(err.Error(), "成交额无效") {
+			t.Errorf("expected invalid amount with instrument and bar time, got %v, %v", got, err)
+		}
+	}
 	check := func(r *KlineResp) {
 		t.Helper()
 		if r.List[0].Extended.Amount != 0 {
@@ -603,12 +610,8 @@ func TestExtendedKlineSharedPosition(t *testing.T) {
 	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		bits := math.Float32bits(float32(value))
 		c := extendedKlineAmountClient(t, bits)
-		if got, err := c.GetKline(protocol.TypeKlineMinute, "us.AAPL", 0, 1); err == nil || got != nil {
-			t.Errorf("accepted amount %v: %v, %v", value, got, err)
-		}
-		if got, err := c.GetKlineRange("us.AAPL", "20261117", "20261117"); err == nil || got != nil {
-			t.Errorf("accepted range amount %v: %v, %v", value, got, err)
-		}
+		checkAmountError(c.GetKline(protocol.TypeKlineMinute, "us.AAPL", 0, 1))
+		checkAmountError(c.GetKlineRange("us.AAPL", "20261117", "20261117"))
 		got, err := c.GetKline(protocol.TypeKlineMinute, "cff.IF2609", 0, 1)
 		if err != nil || len(got.List) != 1 || got.List[0].Amount != nil || got.List[0].Extended.Position != bits {
 			t.Fatalf("lost position %08x: %v, %v", bits, got, err)

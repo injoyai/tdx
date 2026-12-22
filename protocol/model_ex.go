@@ -79,7 +79,7 @@ type ExKline struct {
 	Position uint32  // 原始整数值，期货为持仓
 	Trade    int64   // 按品种换算为股、份或张，未匹配市场规则时保留报文值
 	Price    float64 // 结算价，原币种/报价单位
-	Amount   float64 // Position 字节按 float32 重解释，港美股周期 4 日线及分钟线为原币种成交额
+	Amount   float64 // 原币种成交额，规则未声明金额时为 0
 }
 
 // ExMinuteTick 扩展分时一笔。未匹配市场规则时 Volume 为报文值。
@@ -115,9 +115,10 @@ type ExRangeKline struct {
 	High            float64 // 最高价，原始浮点值，原币种/报价单位
 	Low             float64 // 最低价，原始浮点值，原币种/报价单位
 	Close           float64 // 收盘价/该周期最新价，原始浮点值，原币种/报价单位
-	Position        uint32  // 原始字节，港美股按 float32 解释为成交额，期货为持仓
+	Position        uint32  // 原始整数值，期货为持仓
 	Trade           int64   // 按品种换算为股、份或张，未匹配市场规则时保留报文值
 	SettlementPrice float64 // 结算价，原币种/报价单位
+	Amount          float64 // 原币种成交额，规则未声明金额时为 0
 }
 
 // QuoteListItem 批量行情列表项(期货 category=3 / 港股 category=2)。未匹配市场规则时数量保留报文值。
@@ -346,6 +347,18 @@ func exBarVolume(rule *KlineRule, raw uint32) (int64, error) {
 	return rule.ToStorageVolume(int64(raw))
 }
 
+func exBarAmount(rule *KlineRule, position uint32) (float64, error) {
+	// 分页和区间报文的金额与持仓共用四字节，持仓位模式可能对应非有限浮点数。
+	if rule == nil || !rule.Fields.Amount {
+		return 0, nil
+	}
+	amount := float64(math.Float32frombits(position)) * rule.AmountScale
+	if rule.AmountScale <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return 0, fmt.Errorf("扩展K线成交额无效: %v，倍率 %v", amount, rule.AmountScale)
+	}
+	return amount, nil
+}
+
 // FrameBars K线请求。
 func (exHq) FrameBars(category uint8, market uint8, code string, start, count uint16) *Frame {
 	return MEx.FrameBarsAt(category, market, code, uint32(start), count)
@@ -410,10 +423,13 @@ func (exHq) DecodeBarsPage(bs []byte, c ExBarsCache) ([]ExKline, int, error) {
 		if r.err != nil {
 			return nil, 0, r.err
 		}
-		// 持仓与金额共用字节，只有按品种规则取金额时才能校验浮点值。
-		amount := float64(math.Float32frombits(position))
+		datetime := KlineTime(t, c.Category)
+		amount, err := exBarAmount(rule, position)
+		if err != nil {
+			return nil, 0, fmt.Errorf("扩展K线记录 %d (%s): %w", i, datetime, err)
+		}
 		out = append(out, ExKline{
-			Datetime: KlineTime(t, c.Category),
+			Datetime: datetime,
 			Open:     open, High: high, Low: low, Close: cls,
 			Position: position, Trade: trade, Price: price, Amount: amount,
 		})
@@ -638,10 +654,15 @@ func (exHq) DecodeBarsRange(bs []byte, rules ...KlineRule) ([]ExRangeKline, erro
 		if r.err != nil {
 			return nil, r.err
 		}
+		datetime := at.Format(TimeLayout)
+		amount, err := exBarAmount(rule, position)
+		if err != nil {
+			return nil, fmt.Errorf("扩展区间K线记录 %d (%s): %w", i, datetime, err)
+		}
 		out = append(out, ExRangeKline{
-			Datetime: at.Format(TimeLayout),
+			Datetime: datetime,
 			Open:     open, High: high, Low: low, Close: cls,
-			Position: position, Trade: trade, SettlementPrice: settle,
+			Position: position, Trade: trade, SettlementPrice: settle, Amount: amount,
 		})
 	}
 	return out, nil

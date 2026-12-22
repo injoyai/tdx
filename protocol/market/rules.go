@@ -42,6 +42,7 @@ type KlineAmount uint8
 const (
 	NoKlineAmount KlineAmount = iota
 	AmountInAmount
+	// Deprecated: 扩展区间 K 线已提供 Amount，Kline 不再返回此值。
 	AmountInPosition
 )
 
@@ -67,8 +68,8 @@ type KlineRule struct {
 	Supported   bool
 	Fields      Fields
 	AmountField KlineAmount
-	AmountScale float64
-	Kind        string // standard protocol decoder selection
+	AmountScale float64 // 报文金额的解码倍率，读取已解码的 Amount 时无需再乘
+	Kind        string  // standard protocol decoder selection
 }
 
 // Kline maps a requested period and response layout to their protocol rules.
@@ -122,12 +123,13 @@ func (m InstrumentRules) Kline(category uint8, mode KlineMode) KlineRule {
 	if !rule.Fields.Amount {
 		return rule
 	}
+	rule.AmountField = AmountInAmount
 	if m.Protocol == ProtocolStandard {
-		rule.AmountField, rule.AmountScale = AmountInAmount, 1
+		rule.AmountScale = 1
 	} else if mode == KlineRange {
-		rule.AmountField, rule.AmountScale = AmountInPosition, m.RangeAmountScale
+		rule.AmountScale = m.RangeAmountScale
 	} else {
-		rule.AmountField, rule.AmountScale = AmountInAmount, m.ExtendedKlineAmountScale(category)
+		rule.AmountScale = m.ExtendedKlineAmountScale(category)
 	}
 	return rule
 }

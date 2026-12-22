@@ -48,7 +48,9 @@ SDK 查询中的市场键不区分大小写，规范查询输出使用小写市�
 
 ## 行情查询边界
 
-- 普通和区间扩展 K 线在无成交额时统一返回 `Amount=nil` 和 `Extended.Amount=0`。判断成交额是否可用请检查 `Amount`，读取持仓使用 `Extended.Position`。
+- 普通和区间扩展 K 线的 `Extended.Amount` 已在解码时换算为原币种金额，与 `*Kline.Amount` 一致。读取中证指数、港股指数时移除额外的 ×1,000,000，自定义市场也要移除手动倍率。旧缓存若只保存了未换算的扩展金额，需按旧规则转换一次或重新解码。已保存的外层 `Kline.Amount` 无需转换。
+- `protocol.ExKline.Amount` 和新增的 `protocol.ExRangeKline.Amount` 遵循同一规则。按位置初始化 `ExRangeKline` 的调用方请改用具名字段。未声明成交额时两者均为 0，统一查询返回 `Kline.Amount=nil`。期货持仓仍读 `Extended.Position`。
+- 扩展区间有成交额时，`KlineRule.AmountField` 从 `AmountInPosition` 改为 `AmountInAmount`。请直接读取 `ExRangeKline.Amount`，无需重新解释 `Position` 或再乘 `AmountScale`。
 - 拆分集合竞价时，09:25 之前的分笔不再影响竞价和首分钟的 `Standard.Order`。市场层的 `market.AuctionTrade`和 `market.AuctionBar` 新增 `Order` 字段，表示成交单数，缺失时为 0。按位置初始化这些结构体的代码需改用字段名。
 - 自定义市场的分时和分笔启用价格时，`PriceDivisor` 必须为有限正数。无可用价格时声明 `Fields.Price=false`，价格换算溢出时查询返回错误。
 - 沪深北历史分时超过 240 条时报错。扩展分时允许跨午夜，首条分钟编号必须小于 1440，后续编号必须小于首条编号加 1440。独立的 09:30 集合竞价分钟不计入历史分时。

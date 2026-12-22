@@ -31,7 +31,7 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 	i, rule := req.i, req.rule
 	out := &KlineResp{Instrument: i}
 	frame := protocol.MEx.FrameBarsAt(rule.Category, i.Exchange.Uint8(), i.Code, start, count)
-	result, err := c.SendFrame(frame, exBarsPageCache{Category: rule.Category, Rule: &rule})
+	result, err := c.SendFrame(frame, req)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -40,7 +40,7 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 		return nil, 0, errors.New("K线响应数量超过请求数量")
 	}
 	for j := range page.bars {
-		row, err := extendedKline(req.code, &page.bars[j], req.info, rule)
+		row, err := extendedKline(&page.bars[j], req.info, rule)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -49,7 +49,7 @@ func (c *ExConn) klinePage(req *klineRequest, start uint32, count uint16) (*Klin
 	return out, page.count, nil
 }
 
-func extendedKline(code string, raw *protocol.ExKline, info *protocol.InstrumentRules, rule protocol.KlineRule) (Kline, error) {
+func extendedKline(raw *protocol.ExKline, info *protocol.InstrumentRules, rule protocol.KlineRule) (Kline, error) {
 	at, err := info.KlineTime(rule.Category, raw.Datetime)
 	if err != nil {
 		return Kline{}, err
@@ -57,17 +57,8 @@ func extendedKline(code string, raw *protocol.ExKline, info *protocol.Instrument
 	row := Kline{Time: at, Open: raw.Open, High: raw.High, Low: raw.Low, Close: raw.Close, Extended: raw}
 	row.Volume = raw.Trade
 	if rule.Fields.Amount {
-		if rule.AmountField == protocol.AmountInPosition {
-			raw.Amount = float64(math.Float32frombits(raw.Position))
-		}
-		amount := raw.Amount * rule.AmountScale
-		if math.IsNaN(amount) || math.IsInf(amount, 0) {
-			return Kline{}, fmt.Errorf("%s 扩展K线 %s 成交额无效", code, raw.Datetime)
-		}
+		amount := raw.Amount
 		row.Amount = &amount
-	} else {
-		// 普通报文解码时也把持仓位模式读成了浮点数，未声明金额时只保留 Position。
-		raw.Amount = 0
 	}
 	row.applyFields(rule.Fields)
 	return row, nil
@@ -403,10 +394,10 @@ func (c *ExConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	if err != nil {
 		return nil, err
 	}
-	return c.extendedRange(code, r, from, to)
+	return c.extendedRange(r, from, to)
 }
 
-func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) (*KlineResp, error) {
+func (c *ExConn) extendedRange(r route.Result, from, to time.Time) (*KlineResp, error) {
 	ctx := c.requestContext()
 	if _, ok := ctx.Deadline(); !ok {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -429,9 +420,9 @@ func (c *ExConn) extendedRange(code string, r route.Result, from, to time.Time) 
 	for _, k := range bars {
 		raw := &protocol.ExKline{
 			Datetime: k.Datetime, Open: k.Open, High: k.High, Low: k.Low, Close: k.Close,
-			Position: k.Position, Trade: k.Trade, Price: k.SettlementPrice,
+			Position: k.Position, Trade: k.Trade, Price: k.SettlementPrice, Amount: k.Amount,
 		}
-		row, err := extendedKline(code, raw, &info, rule)
+		row, err := extendedKline(raw, &info, rule)
 		if err != nil {
 			return nil, err
 		}
@@ -589,8 +580,6 @@ func (c *ExConn) instrumentQuote(i protocol.Instrument) (*protocol.ExQuote, erro
 	return q, nil
 }
 
-type exBarsPageCache protocol.ExBarsCache
-
 type exBarsPage struct {
 	bars  []protocol.ExKline
 	count int
@@ -617,9 +606,13 @@ func (*ExConn) decode(f *protocol.Response, val any) (resp any, err error) {
 		resp, err = protocol.MEx.DecodeQuoteList(f.Data, val.(protocol.ExQuoteListCache))
 
 	case protocol.TypeExBars:
-		if cache, ok := val.(exBarsPageCache); ok {
-			bars, count, err := protocol.MEx.DecodeBarsPage(f.Data, protocol.ExBarsCache(cache))
-			return exBarsPage{bars: bars, count: count}, err
+		if req, ok := val.(*klineRequest); ok {
+			cache := protocol.ExBarsCache{Category: req.rule.Category, Rule: &req.rule}
+			bars, count, err := protocol.MEx.DecodeBarsPage(f.Data, cache)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", req.i.QueryCode(), err)
+			}
+			return exBarsPage{bars: bars, count: count}, nil
 		}
 		resp, err = protocol.MEx.DecodeBars(f.Data, val.(protocol.ExBarsCache))
 

@@ -297,3 +297,35 @@ func TestExBarUnits(t *testing.T) {
 		}
 	}
 }
+
+func TestExBarAmount(t *testing.T) {
+	for _, tc := range []struct {
+		market byte
+		code   string
+		bits   uint32
+		want   float64
+	}{
+		{31, "00700", math.Float32bits(1.25), 1.25},
+		{27, "HSI", math.Float32bits(1.25), 1_250_000},
+		{62, "000300", math.Float32bits(1.25), 1_250_000},
+		{47, "IF2612", math.MaxUint32, 0},
+	} {
+		page := make([]byte, 20+32)
+		page[0], page[18] = tc.market, 1
+		copy(page[1:10], tc.code)
+		binary.LittleEndian.PutUint16(page[20:], (2026-2004)*2048+1211)
+		binary.LittleEndian.PutUint16(page[22:], 571)
+		binary.LittleEndian.PutUint32(page[40:], tc.bits)
+		rows, err := MEx.DecodeBars(page, ExBarsCache{Category: TypeKlineMinute2})
+		if err != nil || len(rows) != 1 || rows[0].Amount != tc.want || rows[0].Position != tc.bits {
+			t.Fatal(tc.code, rows, err)
+		}
+		window := make([]byte, 14+32)
+		copy(window[:10], page[:10])
+		copy(window[12:], page[18:])
+		ranged, err := MEx.DecodeBarsRange(window)
+		if err != nil || len(ranged) != 1 || ranged[0].Amount != tc.want || ranged[0].Position != tc.bits {
+			t.Fatal(tc.code, ranged, err)
+		}
+	}
+}

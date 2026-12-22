@@ -305,7 +305,7 @@ fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 
 标准行情的 `stop` 回调使用报文时间和页内解码的 `Standard.Last`。跨页衔接昨收时，回调保留的记录仍保持页内值。午休时间修正在合页、去重和裁剪后执行。如果回调在 13:00 命中，返回列表以 13:00 开始，缺少前一根时保留该时间。返回结果以已读记录中时间严格更早的最近一根收盘价衔接 `Last`，包括被停止边界裁掉的前驱。没有已读前驱时，首根的 `Last` 为 0。
 
-扩展报价、批量行情、分时及 K 线的浮点价格和实际成交额出现 NaN 或无穷值时，查询返回错误。无效报价不会用于确认或保存港股归属。扩展 K 线的持仓和金额共用四字节，按品种和周期规则解释。期货持仓请读 `Extended.Position`。普通和区间查询在品种规则未声明成交额时均返回 `Amount=nil`、`Extended.Amount=0`，完整保留持仓整数。直接调用底层 `protocol.MEx.DecodeBarsPage` 时，`ExKline.Amount` 仍是这四字节的浮点解释，可能为 NaN 或无穷值。
+扩展报价、批量行情、分时及 K 线的浮点价格和实际成交额出现 NaN 或无穷值时，查询返回错误。无效报价不会用于确认或保存港股归属。扩展 K 线的持仓和金额共用四字节，按品种和周期规则解释。期货持仓请读 `Extended.Position`。普通和区间查询在品种规则未声明成交额时均返回 `Amount=nil`、`Extended.Amount=0`，完整保留持仓整数。直接调用 `protocol.MEx.DecodeBars`、`DecodeBarsPage` 或 `DecodeBarsRange` 时，解码器也只在规则声明成交额时换算该字段。没有匹配规则时，成交额为 0，原始位保留在 `Position`。
 
 扩展日线解码会跳过 32 字节全零的占位记录。例如首页的 700 条报文记录中有 1 条占位，返回 699 条有效记录。自动分页从偏移 700 继续，若该页只含 2 条占位，下一次请求从 702 开始。因此单页的 `Count` 不能用于推算下一页偏移，短页和 `Count == 0` 也不能证明历史已读完。
 
@@ -525,7 +525,7 @@ func RegisterExample() error {
 | `MinuteClockWrap` | 扩展行情统一 `Time` 在同一日期内仍可能跨午夜。用 `MinuteClockWraps()` 查询 |
 | `Day9VolumeScale` | 标准类型 9 的量纲与当前日线不同才填写。零值使用 `Day.VolumeScale` |
 
-日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。
+日线和分钟量分别通过 `Day.VolumeScale` 和 `Minute.VolumeScale` 配置。扩展分页行情用 `DayAmountScale`、`MinuteAmountScale`、`LongAmountScale` 和对应的 `Fields.Amount` 声明金额。扩展区间报文使用 `RangeAmountScale` 声明持仓槽中的金额。成交额可用时，分页和区间规则的 `AmountField` 均为 `AmountInAmount`，直接读取解码后的 `Amount`。`AmountScale` 只用于解码。
 
 可注册的范围取决于已有请求与响应格式。接入新的报文格式需增加相应的解码器。
 
@@ -536,7 +536,7 @@ func RegisterExample() error {
 统一查询的业务字段在不同市场和协议下使用相同的名称、含义、单位和缺失值约定。协议专有字段保留在原始协议对象中。带有 `Count` 和 `List` 的结果始终满足 `Count == len(List)`，只统计本次返回的有效记录。
 
 - `KlineResp.Category` 表示业务周期。日线统一为 `protocol.TypeKlineDay`（9），一分钟线统一为 `protocol.TypeKlineMinute`（7）。需要查询发包编号时，使用该品种的 `rules.Kline(category, mode).Category`。
-- 普通和区间扩展 K 线都通过 `Extended` 读取协议字段。原始时间、持仓槽、成交量和结算价分别对应 `Datetime`、`Position`、`Trade` 和 `Price`。仅当品种规则声明金额时，`Extended.Amount` 才表示未乘倍率的成交额。业务成交额请读 `Kline.Amount`。
+- 普通和区间扩展 K 线都通过 `Extended` 读取协议字段。原始时间、持仓槽、成交量和结算价分别对应 `Datetime`、`Position`、`Trade` 和 `Price`。成交额可用时，`Extended.Amount` 与 `*Kline.Amount` 相等，均为原币种金额，无需再乘倍率。用 `Kline.Amount != nil` 区分实际零金额和字段缺失。
 - `GetKline` 只取指定偏移的一页。需要全部可用历史时使用 `GetKlineAll`，需要按条件停止时使用 `GetKlineUntil`。两者都由 SDK 自动翻页并返回合并结果。
 
 例如，按日线从近到远查询，读到指定日期或更早的第一条记录时停止。结果包含命中的记录。
@@ -565,8 +565,8 @@ for _, bar := range days.List {
 - `SecurityOther` 只表示未细分品种。美股市场 74 的名录混有股票、ETF 和指数，SDK 使用 `us/stock` 路由，保留该市场明确声明的换算倍率。对于 `Fields.Volume=false` 的接口（如标准指数分钟 K 线），仍可查询价格，`Volume=0` 表示没有可用的成交量。
 - 标准指数和沪市板块指数的分时与分笔数量槽存放金额，解码分别乘 10,000 和 100 转为元。`Standard.Number`（分时）、`Standard.Volume`（分笔）和统一 `Volume` 均为 0。点位为零时仍保留金额。标准分笔未提供金额时，仅在规则同时声明价格和成交量时按 `Price × Volume` 估算。金额缺失时，`protocol.Trade.Amount` 为 0，`tdx.Trade.Amount` 为 nil。
 - 沪深可转债日线统一请求类型 4，两个日线入口均返回 `Category=9`。日线、分钟 K 线、报价、分时和分笔按每手 10 张解码，周、月、季、年线按千张解码。分时价格按其解码值 ÷100，分笔在协议解码时校准为元/张。报价价格继续按代码表精度换算。
-- 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。`Extended.Trade` 已从百万股换算为股，额取 `Extended.Amount`（百万元）。原始量字段精度为百万股。周线及更长周期提供价格。
-- 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数。普通和区间 K 线均取 `Extended.Amount`，统一乘 1,000,000 写入原币种 `Amount`。`Extended.Trade` 同样为 0。恒指金额对应港股市场成交额。报价、分时与分笔的成交数量接口对该市场返回错误。
+- 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。`Extended.Trade` 已从百万股换算为股，`Extended.Amount` 已从百万元换算为元。原始量字段精度为百万股。周线及更长周期提供价格。
+- 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数，`Extended.Trade` 同样为 0。普通和区间 K 线的 `Extended.Amount` 均已换算为原币种金额。恒指金额对应港股市场成交额，单位为港元。报价、分时与分笔的成交数量接口对该市场返回错误。
 - 国际指数 K 线返回指数点位，量为 0、金额为 nil，`Extended.Trade` 为 0。报价列表可经 `GetQuoteList` 获取原始字段，单品种报价、分时和分笔的统一数量接口返回错误。
 - 美股日线采用实际周期 4；AAPL 单根、多根请求对比及 MSFT 样本与独立报价确认量为股。原周期 9 的量值依请求数量变化，不能用固定乘数修复。
 - 美股、标准指数和板块指数的统一报价保留行情摘要，五档价量数组全零。对应的协议五档数量也为零。

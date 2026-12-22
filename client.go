@@ -36,7 +36,7 @@ type Kline struct {
 	Volume   int64    // 股票为股，基金为份，可转债和期货为张；无可用成交量时为 0
 	Amount   *float64 // 原币种成交额；nil 表示该市场和周期的成交额不可用
 	Standard *protocol.Kline
-	Extended *protocol.ExKline // 无成交额时保留 Position，Extended.Amount 为 0
+	Extended *protocol.ExKline // 成交额与外层同单位，无成交额时保留 Position，Extended.Amount 为 0
 }
 
 // Quote 是统一报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，基金为份，可转债和期货为张）。
@@ -528,7 +528,7 @@ func (c *MarketClient) GetKlineRange(code, startDate, endDate string) (*KlineRes
 	if err != nil {
 		return nil, err
 	}
-	return ex.extendedRange(code, r, from, to)
+	return ex.extendedRange(r, from, to)
 }
 
 func standardCall[R any](c *MarketClient, query func(*StConn) (R, error)) (R, error) {

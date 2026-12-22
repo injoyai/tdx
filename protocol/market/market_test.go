@@ -52,7 +52,7 @@ func TestHongKongMarketRoutes(t *testing.T) {
 		t.Errorf("unexpected page rule: %+v", page)
 	}
 	if !ranged.Supported || ranged.Category != TypeKlineMinute || ranged.VolumeScale != 0 ||
-		ranged.AmountField != AmountInPosition || ranged.AmountScale != 1_000_000 {
+		ranged.AmountField != AmountInAmount || ranged.AmountScale != 1_000_000 {
 		t.Errorf("unexpected range rule: %+v", ranged)
 	}
 }

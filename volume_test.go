@@ -144,7 +144,7 @@ func TestHKIndexKlineWithoutVolume(t *testing.T) {
 			if row.Amount == nil || *row.Amount != 198051562500 {
 				t.Fatalf("%s amount = %v, want %d", code, row.Amount, int64(198051562500))
 			}
-			if row.Extended == nil || row.Extended.Trade != 0 || row.Extended.Position != math.Float32bits(rawAmount) || row.Extended.Amount != float64(rawAmount) {
+			if row.Extended == nil || row.Extended.Trade != 0 || row.Extended.Position != math.Float32bits(rawAmount) || row.Extended.Amount != *row.Amount {
 				t.Fatal(row.Extended)
 			}
 		}
@@ -196,7 +196,8 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 					t.Fatal(r, err)
 				}
 				row := r.List[0]
-				if row.Volume != tc.volume || row.Extended == nil || row.Extended.Trade != tc.volume || row.Amount == nil || *row.Amount != tc.amount {
+				if row.Volume != tc.volume || row.Extended == nil || row.Extended.Trade != tc.volume ||
+					row.Amount == nil || *row.Amount != tc.amount || row.Extended.Amount != tc.amount {
 					t.Fatalf("CSI quantity = %+v, want volume %d and amount %f", row, tc.volume, tc.amount)
 				}
 			}

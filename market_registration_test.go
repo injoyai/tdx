@@ -146,7 +146,8 @@ func TestApplicationMarketRegistration(t *testing.T) {
 		} {
 			resp, err := source.GetKline(period.category, tc.input, 0, 1)
 			if err != nil || resp.Count != 1 || resp.List[0].Time != period.at ||
-				resp.List[0].Volume != period.volume || resp.List[0].Amount == nil || *resp.List[0].Amount != period.amount {
+				resp.List[0].Volume != period.volume || resp.List[0].Amount == nil || *resp.List[0].Amount != period.amount ||
+				resp.List[0].Extended == nil || resp.List[0].Extended.Amount != period.amount {
 				t.Fatal(tc.input, period, resp, err)
 			}
 			if id, err := resp.Instrument.Market(); err != nil || id != tc.id {
