@@ -139,6 +139,46 @@ func printCompany(c tdx.StClient, code string) error {
 
 查询全市场行业归属用 `c.GetTdxHy()`。返回记录的 `TdxHy` 和 `SwHy` 分别表示通达信行业和申万行业。
 
+### 历史财报与股本结构
+
+`github.com/injoyai/tdx/v2/lib/f10` 使用通达信 TQLEX 服务。每次调用向 `static.tdx.com.cn:7615` 发送一次明文 HTTP POST，超时 30 秒，无需行情连接。支持沪深北 A 股，证券代码沿用 SDK 写法，例如 `sh.600519`、`sz000001`、`bj.920001`。六位裸码按股票解析。
+
+| 函数 | 返回值（另有 error） | 口径 |
+|---|---|---|
+| `GetMetrics(code)` | `*Metrics` | `Reports` 为报告期指标，`Quarters` 为单季度指标。归母、扣非归母净利润分别为 `ParentProfit`、`AdjustedProfit` |
+| `GetBalanceSheet(code)` | `[]BalanceSheet` | 报告期末的总资产、总负债、股东权益合计、未分配利润 |
+| `GetIncome(code)` | `[]Income` | 年初至报告期末的营业总收入、营业收入、营业利润、利润总额和净利润 |
+| `GetCashFlow(code)` | `[]CashFlow` | 年初至报告期末的经营、投资、筹资现金流量净额，现金及现金等价物净增加额和期末余额 |
+| `GetShares(code)` | `[]Shares` | 股本结构，`Total` 为总股本，日期可在季度中间 |
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/injoyai/tdx/v2/lib/f10"
+)
+
+func main() {
+	rows, err := f10.GetIncome("sh.600519")
+	if err != nil {
+		panic(err)
+	}
+	for _, row := range rows {
+		if row.Revenue != nil {
+			fmt.Printf("%s 营业收入 %.2f 元\n", row.Date, *row.Revenue)
+		}
+	}
+}
+```
+
+各表按服务返回的顺序排列，覆盖期数可能不同。比较时按 `Date`（`YYYY-MM-DD`）对齐。财报日期表示报告期末，不能当作公告日用于判断当时是否已经披露。金额字段用元，`EPS` 用元/股，股本用股。缺失或未映射的数值为 `nil`，与零值区分。
+
+三张报表按 `IndustryType`（上游 `nhytype`）解释字段。当前映射覆盖已核对的一般企业和银行格式。一般企业的 `TotalRevenue`（营业总收入）可能包含营业收入以外的项目，银行格式只映射 `Revenue`（营业收入）。其他格式保留原始字段，具名金额留空。
+
+每行的 `Fields` 按原顺序保留日期以外的列，含重复列名、文本和 `null`。可通过 `Field.Code` 和 `Field.Value`（`json.RawMessage`）读取。列号的含义随表和行业变化，同一行也可能有多个同名列。报告期指标的扣非净利润按日期从单独的结果集合并到该行。
+
 ## 盘后报表与个股统计
 
 | 需求 | 调用 |

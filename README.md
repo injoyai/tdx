@@ -71,6 +71,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | [板块与指数](#板块与指数成分) | 概念、地域、风格、指数成分及板块指数代码 | `GetBlockData`、`GetBlockDataWithIndex`、`GetSpBlock` |
 | [股本变迁](docs/queries.md#股本变迁与复权) | 股本变动、除权除息记录 | `GetGbbq` |
 | [财务与 F10](#财务与-f10-公司资料) | 财务信息、公司资料、通达信和申万行业归属 | `GetFinanceInfo`、`GetCompanyCategory`、`GetCompanyContent`、`GetTdxHy` |
+| [历史财报](docs/queries.md#历史财报与股本结构) | 主要指标、资产负债表、利润表、现金流量表、股本结构 | `f10.GetMetrics`、`f10.GetBalanceSheet`、`f10.GetIncome`、`f10.GetCashFlow`、`f10.GetShares` |
 | [盘后数据](#个股统计与盘后报表) | 个股统计、资金流向、新股申购、报表文件 | `GetTdxStat`、`GetTdxStat2`、`GetXgsg`、`GetZHBFiles` |
 | [本地行情](#本地行情文件) | 读写通达信日线、1 分钟线和 5 分钟线 | `local.ReadDay`、`local.ReadMinute1`、`local.ReadMinute5` |
 
@@ -285,6 +286,8 @@ if len(cats) > 0 {
 ```
 
 查询全市场行业归属用 `c.GetTdxHy()`，其中 `TdxHy` 是通达信行业代码，`SwHy` 是申万行业代码。
+
+查询[历史财报与股本结构](docs/queries.md#历史财报与股本结构)时，导入 `github.com/injoyai/tdx/v2/lib/f10`，直接调用 `f10.GetIncome("sh.600519")` 等函数。它们通过 HTTP 查询，无需创建行情客户端。
 
 ## 个股统计与盘后报表
 

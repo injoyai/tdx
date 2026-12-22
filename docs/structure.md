@@ -10,6 +10,7 @@ tdx/
 ├── extend/              扩展子包
 │   ├── local/           通达信本地文件读写
 │   └── spider/          第三方数据源
+├── lib/f10/             通达信 TQLEX 历史财报与股本结构查询
 ├── lib/gbbq/            原始股本文件下载、解压和解密
 ├── internal/route/      Client 与协议入口共用的证券路由解析
 ├── tests/
