@@ -563,7 +563,7 @@ for _, bar := range days.List {
 - 通过 `protocol.Instrument.Rules()` 获取对应证券的量价规则。`Kline(category, mode)` 返回映射后的协议周期、成交量倍率、金额字段及其倍率，普通和区间请求分别使用 `KlinePage` 与 `KlineRange`。`Day.VolumeScale`、`Minute.VolumeScale` 和 `LongVolumeScale` 分别对应日线、分钟线和周月季年线，`KlineVolumeScale(category)` 按周期选用，`HasKlineVolume(category)` 标记可用的成交数量。各自规则的 `VolumeScale` 用于报价（含五档）以及数量槽位确认为成交量的分时和分笔。成交量转换拒绝零/负倍率、负数量和整数溢出。
 - 沪深北未匹配品种规则的代码仍可解析和列入名录。若 `Fields.Volume=true` 且缺少有效倍率，报价、K 线、分时和分笔查询返回错误。批量报价中任一证券校验失败，整批返回错误。
 - `SecurityOther` 只表示未细分品种。美股市场 74 的名录混有股票、ETF 和指数，SDK 使用 `us/stock` 路由，保留该市场明确声明的换算倍率。对于 `Fields.Volume=false` 的接口（如标准指数分钟 K 线），仍可查询价格，`Volume=0` 表示没有可用的成交量。
-- 标准指数分时与分笔的数量槽存放金额，解码分别乘 10,000 和 100 转为元。`Standard.Number`（分时）、`Standard.Volume`（分笔）和统一 `Volume` 均为 0。点位为零时仍保留金额。标准分笔未提供金额时，仅在规则同时声明价格和成交量时按 `Price × Volume` 估算。金额缺失时，`protocol.Trade.Amount` 为 0，`tdx.Trade.Amount` 为 nil。
+- 标准指数和沪市板块指数的分时与分笔数量槽存放金额，解码分别乘 10,000 和 100 转为元。`Standard.Number`（分时）、`Standard.Volume`（分笔）和统一 `Volume` 均为 0。点位为零时仍保留金额。标准分笔未提供金额时，仅在规则同时声明价格和成交量时按 `Price × Volume` 估算。金额缺失时，`protocol.Trade.Amount` 为 0，`tdx.Trade.Amount` 为 nil。
 - 沪深可转债日线统一请求类型 4，两个日线入口均返回 `Category=9`。日线、分钟 K 线、报价、分时和分笔按每手 10 张解码，周、月、季、年线按千张解码。分时价格按其解码值 ÷100，分笔在协议解码时校准为元/张。报价价格继续按代码表精度换算。
 - 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。`Extended.Trade` 已从百万股换算为股，额取 `Extended.Amount`（百万元）。原始量字段精度为百万股。周线及更长周期提供价格。
 - 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数。普通和区间 K 线均取 `Extended.Amount`，统一乘 1,000,000 写入原币种 `Amount`。`Extended.Trade` 同样为 0。恒指金额对应港股市场成交额。报价、分时与分笔的成交数量接口对该市场返回错误。

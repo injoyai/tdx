@@ -534,7 +534,10 @@ func TestStandardIndexTickAmount(t *testing.T) {
 		}
 		return testStandardBar(true)
 	}, nil)
-	for _, code := range []string{"sh.000001", "sh/index.999997", "sh/index.999998", "sz.399001", "bj.899050"} {
+	for _, code := range []string{
+		"sh.000001", "sh/index.999997", "sh/index.999998", "sz.399001", "bj.899050",
+		"sh/block.880741", "sh.881101",
+	} {
 		for _, historical := range []bool{false, true} {
 			var minute *MinuteResp
 			var trade *TradeResp

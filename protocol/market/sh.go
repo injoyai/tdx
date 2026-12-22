@@ -30,13 +30,11 @@ func (shBlock) Match(code string) bool {
 }
 
 func (shBlock) Rules(Instrument) (InstrumentRules, error) {
-	rules := standardBaseRules(SecurityBlock)
-	rules.Kind = KindIndex
-	rules.Quote.NoDepth = true
+	// 板块和普通指数的分时、分笔数量槽都存放成交额。
+	rules := IndexRules()
+	rules.Security = SecurityBlock
 	// 类型 4 精确到手，类型 9 只精确到百手。
 	rules.Day = KlineInfo{TypeKlineDay2, SharesPerLot}
-	rules.Minute.VolumeScale = 0
-	rules.IntradayFields.Volume = false
 	rules.LongVolumeScale = 1
 	return rules.withLunchFix(), nil
 }
