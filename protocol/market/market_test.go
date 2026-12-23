@@ -30,6 +30,32 @@ func TestFuturesRoutes(t *testing.T) {
 	}
 }
 
+func TestCFFQuoteRules(t *testing.T) {
+	for _, code := range []string{"IF300", "IC500", "IH50", "IM1000"} {
+		i, err := ParseInstrument("cff." + code)
+		if err != nil || i.Kind() != SecurityIndex || i.CodeKey() != "cff/index."+code || i.StorageCode() != code {
+			t.Fatalf("%s 现货指数归属错误: %v, %v", code, i, err)
+		}
+		if full, err := ParseInstrument(i.CodeKey()); err != nil || full != i {
+			t.Fatalf("%s 完整品类键回读错误: %v, %v", code, full, err)
+		}
+		r, ok := i.Rules()
+		if !ok || !r.Quote.NoDepth || r.Quote.VolumeScale != SharesPerLot {
+			t.Fatalf("%s 指数报价规则错误: %+v", code, r.Quote)
+		}
+		if _, err := ParseInstrument("cff/future." + code); err == nil {
+			t.Fatalf("%s 不应匹配期货合约", code)
+		}
+	}
+	for _, code := range []string{"IF2701", "IM2610", "ICL0", "IHL9", "T2703"} {
+		i, err := ParseInstrument("cff/future." + code)
+		r, ok := i.Rules()
+		if err != nil || !ok || r.Security != SecurityFuture || r.Quote.NoDepth || r.Quote.VolumeScale != 1 {
+			t.Fatalf("%s 合约报价规则错误: %+v, %v", code, r.Quote, err)
+		}
+	}
+}
+
 func TestHongKongMarketRoutes(t *testing.T) {
 	info, ok := MarketHK.Info()
 	if !ok || info.Prefix != "hk" || len(info.Routes) != 3 {

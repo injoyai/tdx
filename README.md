@@ -173,6 +173,8 @@ for _, q := range quotes {
 }
 ```
 
+按市场分页查询报价可用 `GetQuoteList`。港股股票、香港基金和中金所合约的 `ZongLiang` 分别以股、份、张计，`Amount` 为原币种成交额，无需再乘倍率。中金所同一页还可能包含 `cff.IF300` 等现货指数，成交量以股计，盘口为零。期货类指数（市场 42）的金额字段保留报文值。
+
 查询指定市场的证券名称时，`GetCode` 从偏移量 0 开始分页。下面打印上海市场的前 20 条记录。
 
 ```go
@@ -354,6 +356,8 @@ if len(cats) > 0 {
 
 ## 个股统计与盘后报表
 
+`GetTdxStat()` 和 `GetTdxStat2()` 返回的记录可能来自不同交易日。按日汇总时，只选取 `Date` 与目标交易日（`YYYYMMDD`）相同的记录，跳过日期为空的行。
+
 例如，从全市场统计中取出沪市浦发银行的市盈率、股息率和近 5 日涨跌幅。
 
 ```go
@@ -371,7 +375,7 @@ for _, s := range stats {
 
 | 需要的数据 | 调用方式 |
 |---|---|
-| 资金流向与板块归属 | `c.GetTdxStat2()`，用 `protocol.StockBlockIndex` 按股票代码索引板块 |
+| 资金流向与板块归属 | `c.GetTdxStat2()` 的 `Amount` 为该行数据日成交额，`AmountPrev` 为前一交易日成交额，单位均为元。用 `protocol.StockBlockIndex` 按股票代码索引板块 |
 | 新股名称、申购日期与发行价 | `c.GetXgsg()` |
 | 板块名称与指数代码、概念简称与全称 | `c.GetTdxZs()`、`c.GetTdxBk()` |
 | 原始报表压缩包 | `c.GetReportFile("zhb.zip")` |

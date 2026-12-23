@@ -164,6 +164,18 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 处理美股实时分笔时，由调用方确认纽约交易日。已知交易日后，可用 `rules.TradeTime(day, hour, minute, second)` 换算源时分秒。历史分笔已经换算为当地时间。
 
+## 批量报价内外盘与买卖盘修正
+
+`GetQuoteList` 和 `protocol.MEx.DecodeQuoteList` 修正了港股股票及香港基金的 `Inner`、`Outer` 读取位置。旧缓存中的这两个字段需从原始报文重新解码，无法用倍率修复。`ZongLiang` 和 `Amount` 数值不变。
+
+期货合约的旧版 `Ask[0]`、`AskVol[0]` 实际读到买一价量，卖一价量被遗漏。升级后从 `Bid[0]`、`BidVol[0]` 读取买一，从 `Ask[0]`、`AskVol[0]` 读取卖一。旧缓存需要从原始报文重新解码才能恢复卖一。
+
+市场 47 的现货指数改用 `cff/index` 品类。原先显式指定 `cff/future.IF300` 的调用请改为 `cff.IF300` 或 `cff/index.IF300`。存储市场键和代码不变。对这类指数，`GetQuote` 和 `GetQuoteList` 的成交量及内外盘量从手换算为股，盘口价量清零，成交额不变。请刷新旧报价缓存，并移除调用方对这些数量的额外乘 100 操作。合约仍按张计。
+
+## 盘后成交额统一为元
+
+从 v2.2.0 升级时，`GetTdxStat2()` 和 `protocol.ParseTdxStat2()` 返回的 `Amount`、`AmountPrev` 从万元改为元。请移除调用方的额外乘 10,000 操作。旧缓存中按万元保存的金额只需转换一次。`Fields[3]` 和 `Fields[5]` 仍为万元原文。
+
 ## 成交量统一为最小单位
 
 ### 从 v2.1.0 升级

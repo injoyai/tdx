@@ -115,6 +115,19 @@ func TestCodeListsAndReports(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if name == protocol.FileTdxStat {
+			if _, err = io.WriteString(w, "1|600000||6.61|20261210\n0|002717||-0.33|20261012\n0|301639|||\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if name == protocol.FileTdxStat2 {
+			if _, err = io.WriteString(w, "1|600000|20261210|2615.49||24838.58||||||||880846\n"+
+				"0|000001|20261210|1.25e2||2.5E-5||||||||880846\n"+
+				"0|002717|20261012|216.36||146.70||||||||880751\n"+
+				"0|301639||||||||||||\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
@@ -168,12 +181,29 @@ func TestCodeListsAndReports(t *testing.T) {
 	}
 	for _, get := range []func() error{
 		func() error { _, err := c.GetTdxZs(); return err }, func() error { _, err := c.GetTdxBk(); return err },
-		func() error { _, err := c.GetTdxStat(); return err }, func() error { _, err := c.GetTdxStat2(); return err },
 		func() error { _, err := c.GetXgsg(); return err }, func() error { _, err := c.GetSpBlock(); return err },
 	} {
 		if err := get(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	indicators, err := c.GetTdxStat()
+	if err != nil || len(indicators) != 3 || indicators[0].Date != "20261210" || indicators[1].Date != "20261012" || indicators[2].Date != "" {
+		t.Fatalf("个股统计应保留各行原始日期: %+v, %v", indicators, err)
+	}
+	stats, err := c.GetTdxStat2()
+	if err != nil || len(stats) != 4 {
+		t.Fatal(stats, err)
+	}
+	if stats[0].Date != "20261210" || stats[2].Date != "20261012" || stats[2].Amount != 2_163_600 || stats[3].Date != "" {
+		t.Fatalf("成交额应保留各行原始日期: %+v", stats)
+	}
+	s := stats[0]
+	if s.Amount != 26_154_900 || s.AmountPrev != 248_385_800 || s.Fields[3] != "2615.49" || s.Fields[5] != "24838.58" {
+		t.Fatalf("成交额应为元，原始列应保留万元值: %+v", s)
+	}
+	if s := stats[1]; s.Amount != 1_250_000 || s.AmountPrev != 0.25 {
+		t.Fatalf("科学计数法成交额换算错误: %+v", s)
 	}
 	buf.Reset()
 	z = zip.NewWriter(&buf)

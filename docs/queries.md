@@ -191,8 +191,14 @@ func main() {
 
 报表包通过报表文件协议（`0x06B9`）分块下载，文件数量随数据源更新。个股统计的 `Fields` 保留原始列。部分字段仅在 10 只大市值股票上做过对照，具体范围和偏差见[字段说明](../protocol/model_stat.go)。
 
+`GetTdxStat()` 和 `GetTdxStat2()` 保留每行的 `Date`（`YYYYMMDD`）。同一份报表中可能有较早的记录或空日期。按日汇总时，先筛选目标交易日，跳过空日期，不能用下载日期补齐。合并两张表时还要匹配市场和证券代码。
+
+`GetTdxStat2()` 的 `Amount` 为该行 `Date` 对应的成交额，`AmountPrev` 为前一交易日成交额，均以元计。报表没有单独给出前一交易日的日期，不能直接用 `Date` 减一个自然日。`Fields[3]` 和 `Fields[5]` 保留报表中的万元原文。报表与日线的精度不同，换算后金额可能略有差异。
+
+例如，`printStats(c, "20261210")` 只打印两份报表中数据日期均为 2026 年 12 月 10 日的同一证券。日期参数仅用于筛选当前报表，无法按日期下载历史报表。
+
 ```go
-func printStats(c tdx.StClient) error {
+func printStats(c tdx.StClient, day string) error {
 	stats, err := c.GetTdxStat()
 	if err != nil {
 		return err
@@ -201,12 +207,26 @@ func printStats(c tdx.StClient) error {
 	if err != nil {
 		return err
 	}
-	blocks := protocol.StockBlockIndex(flows)
+	byInstrument := make(map[protocol.Instrument]*protocol.TdxStat2)
+	for _, f := range flows {
+		if f.Date != "" && f.Date == day {
+			i := protocol.Instrument{Exchange: protocol.Exchange(f.Market), Code: f.Code}
+			byInstrument[i] = f
+		}
+	}
 	for _, s := range stats {
-		fmt.Println(s.Code, blocks[s.Code], s.PETTM, s.PEStatic, s.DivYield,
+		i := protocol.Instrument{Exchange: protocol.Exchange(s.Market), Code: s.Code}
+		f := byInstrument[i]
+		if s.Date != day || f == nil {
+			continue
+		}
+		fmt.Println(s.Date, i, f.BlockIndex, f.Amount, s.PETTM, s.PEStatic, s.DivYield,
 			s.TrendDays, s.Chg5, s.Chg20, s.ChgYTD)
 	}
+	return nil
+}
 
+func printIssues(c tdx.StClient) error {
 	issues, err := c.GetXgsg()
 	if err != nil {
 		return err

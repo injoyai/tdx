@@ -180,9 +180,10 @@ type StClient interface {
 	GetTdxBk() ([]*protocol.TdxBk, error)
 	// GetTdxHy 解析标准 tdxhy.cfg，获取股票的通达信及申万行业归属。
 	GetTdxHy() ([]*protocol.TdxHy, error)
-	// GetTdxStat 从标准 zhb.zip 解析 tdxstat.cfg，获取个股综合统计指标。
+	// GetTdxStat 获取个股综合统计指标。各行 Date 可能不同或为空。
 	GetTdxStat() ([]*protocol.TdxStat, error)
-	// GetTdxStat2 从标准 zhb.zip 解析 tdxstat2.cfg，获取资金流向及板块归属。
+	// GetTdxStat2 获取资金流向及板块归属。各行 Date 可能不同或为空。
+	// Amount 和 AmountPrev 分别为该行数据日和前一交易日的成交额（元），Fields 保留原始列。
 	GetTdxStat2() ([]*protocol.TdxStat2, error)
 	// GetTdxZs 从标准 zhb.zip 解析 tdxzs.cfg，获取板块名称与指数代码的对应关系。
 	GetTdxZs() ([]*protocol.TdxZs, error)
@@ -199,7 +200,8 @@ type ExClient interface {
 	// 批量导入港股归属需显式调用 protocol.MarketHK.Use(protocol.WithInstruments(items))。
 	// 报告总数高于实读数时，SDK 复查尾部后可返回实读列表并记录告警；其他缺页报错。
 	GetInstruments() ([]protocol.ExInstrument, error)
-	// GetQuoteList 获取扩展市场批量行情列表；category 2 为港股、3 为期货，成交量及盘口量为股、份或张。
+	// GetQuoteList 获取扩展市场批量报价，category 2 为港股布局，3 为期货布局。
+	// 股票、基金和期货合约的数量分别为股、份和张，成交额按原币种计。期货类指数金额保留报文值。
 	GetQuoteList(market, category uint8, start, count uint16) ([]protocol.QuoteListItem, error)
 }
 

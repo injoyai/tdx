@@ -1,6 +1,9 @@
 package protocol
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // 通达信盘后逐股统计数据文件(随 zhb.zip 下发, GBK 文本, `|` 分隔, 每行一只股票, 全市场)。
 const (
@@ -25,7 +28,7 @@ const (
 type TdxStat struct {
 	Market uint8  // [1] 市场 0=深 1=沪 2=京
 	Code   string // [2] 证券代码
-	Date   string // [5] 数据日期 YYYYMMDD
+	Date   string // [5] 该行数据日期 YYYYMMDD，可能为空
 
 	PETTM     float64 // [4]  市盈率(TTM)        10/10 (同日核验 CV=0.012, 近乎精确)
 	TrendDays int     // [6]  连涨连跌天数(正涨负跌) 10/10 (同源日线精确)
@@ -46,7 +49,7 @@ type TdxStat struct {
 //
 // 已核验字段(10 只大市值股对 6/3 同源日线 + 东财实盘):
 //
-//	[3]今日成交额 [5]昨日成交额(均万元, 精确); [16]IPO发行价(10/10 全中);
+//	[3]数据日成交额 [5]前一交易日成交额(原始列为万元，解析为元); [16]IPO发行价(10/10 全中);
 //	[17]52周最高价 [18]52周最低价; [13]所属/领涨板块指数代码(880xxx 行业概念/881xxx 地域)。
 //
 // 注: zhb.zip 不含融资融券数据(已对东财两融全字段比对, 无恒定关系)。
@@ -54,11 +57,11 @@ type TdxStat struct {
 type TdxStat2 struct {
 	Market     uint8  // [0] 市场
 	Code       string // [1] 证券代码
-	Date       string // [2] 数据日期 YYYYMMDD
+	Date       string // [2] 该行数据日期 YYYYMMDD，可能为空
 	BlockIndex string // [13] 板块指数代码(id), 可能为空
 
-	Amount     float64 // [3]  今日成交额(万元)  精确
-	AmountPrev float64 // [5]  昨日成交额(万元)  精确
+	Amount     float64 // [3]  该行 Date 对应的成交额(元)
+	AmountPrev float64 // [5]  该行 Date 前一交易日的成交额(元)
 	IPOPrice   float64 // [16] IPO 发行价(元)   10/10 全中
 	High52W    float64 // [17] 52周最高价(元)
 	Low52W     float64 // [18] 52周最低价(元)
@@ -111,7 +114,7 @@ func ParseTdxStat(data []byte) []*TdxStat {
 	return out
 }
 
-// ParseTdxStat2 解析 tdxstat2.cfg → 个股资金流向 + 板块归属。
+// ParseTdxStat2 解析 tdxstat2.cfg，成交额以元返回，Fields 保留原始列。
 func ParseTdxStat2(data []byte) []*TdxStat2 {
 	lines := splitStatLines(data)
 	out := make([]*TdxStat2, 0, len(lines))
@@ -129,8 +132,9 @@ func ParseTdxStat2(data []byte) []*TdxStat2 {
 			Code:       f[1],
 			Date:       field(f, 2),
 			BlockIndex: field(f, 13),
-			Amount:     Float64FromStr(field(f, 3)),
-			AmountPrev: Float64FromStr(field(f, 5)),
+			// 万元先换算到分再转回元，消除浮点乘法的尾差。
+			Amount:     math.Round(Float64FromStr(f[3])*1_000_000) / 100,
+			AmountPrev: math.Round(Float64FromStr(f[5])*1_000_000) / 100,
 			IPOPrice:   Float64FromStr(field(f, 16)),
 			High52W:    Float64FromStr(field(f, 17)),
 			Low52W:     Float64FromStr(field(f, 18)),

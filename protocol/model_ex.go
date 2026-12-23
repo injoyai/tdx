@@ -130,10 +130,10 @@ type QuoteListItem struct {
 	High      float64    // 最高价，原始浮点值，原币种/报价单位
 	Low       float64    // 最低价，原始浮点值，原币种/报价单位
 	Price     float64    // 现价/卖出价，原币种/报价单位
-	ZongLiang int64      // 总量
-	Amount    float64    // 原始总金额字段，单位/统计口径待确认
-	Inner     int64      // 内盘
-	Outer     int64      // 外盘
+	ZongLiang int64      // 总成交量，股票及中金所现货指数为股、基金为份、期货合约为张
+	Amount    float64    // 原币种成交额，期货类指数保留报文值
+	Inner     int64      // 内盘，与总成交量同单位
+	Outer     int64      // 外盘，与总成交量同单位
 	ChiCang   uint32     // 持仓(期货)
 	Bid       [5]float64 // 买一至买五价格，原币种/报价单位
 	BidVol    [5]int64
@@ -704,10 +704,50 @@ func (exHq) DecodeQuoteList(bs []byte, c ExQuoteListCache) ([]QuoteListItem, err
 		code := decodeGBKName(r.bytes(9))
 		base := r.p // 数据块 140 字节有效,整体步进 290
 		it := QuoteListItem{Market: market, Code: code}
-		if c.Category == 2 {
-			parseExHK(r, &it, rule)
+		r.skip(4)
+		it.PreClose = r.f32()
+		it.Open = r.f32()
+		it.High = r.f32()
+		it.Low = r.f32()
+		it.Price = r.f32()
+		r.skip(8)
+		// 两种布局的量额和内外盘位置一致，持仓和盘口从内外盘之后才分开解析。
+		it.ZongLiang = r.volume(rule)
+		r.skip(4) // 现量
+		it.Amount = r.f32()
+		it.Inner = r.volume(rule)
+		it.Outer = r.volume(rule)
+		r.skip(4)
+		if c.Category == 3 {
+			it.ChiCang = r.u32()
 		} else {
-			parseExFutures(r, &it, rule)
+			r.skip(4)
+		}
+		switch {
+		case rule != nil && rule.NoDepth:
+			// 现货指数复用盘口数量槽传递涨跌家数。
+		case c.Category == 2:
+			for j := range it.Bid {
+				it.Bid[j] = r.f32()
+			}
+			for j := range it.BidVol {
+				it.BidVol[j] = r.volume(rule)
+			}
+			for j := range it.Ask {
+				it.Ask[j] = r.f32()
+			}
+			for j := range it.AskVol {
+				it.AskVol[j] = r.volume(rule)
+			}
+		default:
+			// 期货按买价、买量、卖价、卖量分组，每组 20 字节，只取第一档。
+			it.Bid[0] = r.f32()
+			r.skip(16)
+			it.BidVol[0] = r.volume(rule)
+			r.skip(16)
+			it.Ask[0] = r.f32()
+			r.skip(16)
+			it.AskVol[0] = r.volume(rule)
 		}
 		if r.err != nil {
 			return nil, r.err
@@ -716,58 +756,6 @@ func (exHq) DecodeQuoteList(bs []byte, c ExQuoteListCache) ([]QuoteListItem, err
 		out = append(out, it)
 	}
 	return out, nil
-}
-
-// parseExHK 港股批量行情块(140 字节)。
-func parseExHK(rd *exReader, it *QuoteListItem, rule *QuoteRule) {
-	rd.skip(4) // HuoYueDu
-	it.PreClose = rd.f32()
-	it.Open = rd.f32()
-	it.High = rd.f32()
-	it.Low = rd.f32()
-	it.Price = rd.f32()
-	rd.skip(4) // 0
-	rd.skip(4) // MaiRuJia(参考)
-	it.ZongLiang = rd.volume(rule)
-	rd.skip(4) // XianLiang
-	it.Amount = rd.f32()
-	rd.skip(8) // 2 未知
-	it.Inner = rd.volume(rule)
-	it.Outer = rd.volume(rule)
-	for i := 0; i < 5; i++ {
-		it.Bid[i] = rd.f32()
-	}
-	for i := 0; i < 5; i++ {
-		it.BidVol[i] = rd.volume(rule)
-	}
-	for i := 0; i < 5; i++ {
-		it.Ask[i] = rd.f32()
-	}
-	for i := 0; i < 5; i++ {
-		it.AskVol[i] = rd.volume(rule)
-	}
-}
-
-// parseExFutures 期货批量行情块(140 字节)。
-func parseExFutures(rd *exReader, it *QuoteListItem, rule *QuoteRule) {
-	rd.skip(4) // BiShu
-	it.PreClose = rd.f32()
-	it.Open = rd.f32()
-	it.High = rd.f32()
-	it.Low = rd.f32()
-	it.Price = rd.f32() // MaiChu(卖出)
-	rd.skip(4)          // KaiCang
-	rd.skip(4)          // 未知
-	it.ZongLiang = rd.volume(rule)
-	rd.skip(4) // XianLiang
-	it.Amount = rd.f32()
-	it.Inner = rd.volume(rule) // NeiPan
-	it.Outer = rd.volume(rule) // WaiPan
-	rd.skip(4)                 // 未知 float
-	it.ChiCang = rd.u32()      // ChiCangLiang
-	it.Ask[0] = rd.f32()       // MaiRuJia
-	rd.skip(16)                // 4 未知
-	it.AskVol[0] = rd.volume(rule)
 }
 
 // exReader 小端游标读取器。

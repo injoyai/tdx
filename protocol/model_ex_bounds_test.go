@@ -140,7 +140,7 @@ func TestExNonFiniteFields(t *testing.T) {
 		{"minute", 12, 18, []int{14, 18}, []int{22, 26}, func(b []byte) error { _, err := MEx.DecodeMinute(b); return err }},
 		{"history minute", 20, 18, []int{22, 26}, []int{30, 34}, func(b []byte) error { _, err := MEx.DecodeHistMinute(b); return err }},
 		{"HK list", 2, 300, []int{16, 52, 72, 128}, []int{44, 56, 92}, func(b []byte) error { _, err := MEx.DecodeQuoteList(b, ExQuoteListCache{Category: 2}); return err }},
-		{"futures list", 2, 300, []int{32, 52, 72}, []int{44, 64, 68}, func(b []byte) error { _, err := MEx.DecodeQuoteList(b, ExQuoteListCache{Category: 3}); return err }},
+		{"futures list", 2, 300, []int{32, 52, 72, 112}, []int{44, 64, 68, 92, 132}, func(b []byte) error { _, err := MEx.DecodeQuoteList(b, ExQuoteListCache{Category: 3}); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := make([]byte, tc.header+tc.size)
