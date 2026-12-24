@@ -69,7 +69,7 @@ tdx/
 
 内置市场在自己的 `init()` 中先调用 `registerMarket` 注册品类，再调用 `Use` 启用默认中间件。[上海](../protocol/market/sh.go)、[深圳](../protocol/market/sz.go)、[北京](../protocol/market/bj.go) 分别在市场键上启用 `CompactCode`，在 `/stock` 上启用 `BareStock`。北京还在 `bj/index` 上通过 `WithCodes` 补充指数名录。
 
-[middleware.go](../protocol/market/middleware.go) 只放中间件声明和构造函数。[MarketID.Use](../protocol/market/market.go) 接收一个中间件值，校验类型后调用其 `register(ID) error` 方法。各业务文件负责作用域校验和注册。
+[middleware.go](../protocol/market/middleware.go) 将每种中间件的类型声明、构造函数和注册方法放在一起。[MarketID.Use](../protocol/market/market.go) 接收一个中间件值，校验类型后调用其 `register(ID) error` 方法。各中间件在注册方法中校验作用域并更新状态。
 
 - [code.go](../protocol/market/code.go) 处理代码简写和名录补充。[domestic](../protocol/market/standard.go) 声明沪深北允许简写。裸码索引在启用时引用股票对象，号段由其 `Match` 判断。应用通过 `Register` 注册的市场须使用带点的代码。
 - [assignments.go](../protocol/market/assignments.go) 管理证券归属表，文件读写见 [assignment_file.go](../protocol/market/assignment_file.go)。

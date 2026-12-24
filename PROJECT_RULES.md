@@ -51,7 +51,7 @@
 - **统一入口。** 内置市场统一调用 `registerMarket`，应用使用 `protocol.Register`。两者共用注册校验，不为某组市场另建注册入口。新增封装须有明确职责，避免仅为改名、转发或重复解析增加内部调用层。
 - **默认中间件由各市场自行启用。** 在对应市场文件的 `init()` 中先调用 `registerMarket`，再对市场键或品类键调用 `Use` 并检查错误。共享规则只声明能力，不自动启用中间件。是否允许简写与未分类证券的处理规则独立声明。
 - **注册表统一维护索引。** 市场和中间件各自在注册校验通过后更新对应索引。禁止另存需手工同步的市场名单或号段表。裸码复用品类的 `Match`，禁止用 `AddPrefix` 扩大查询接受范围。
-- **[middleware.go](protocol/market/middleware.go) 只放中间件声明和构造函数。** `MarketID.Use` 放在 `market.go`，固定接收一个中间件值。各中间件在所属业务文件中实现 `register(ID) error`，负责作用域校验和状态更新。
+- **[middleware.go](protocol/market/middleware.go) 按中间件分组存放类型声明、构造函数和 `register(ID) error` 实现。** `MarketID.Use` 放在 `market.go`，固定接收一个中间件值。各中间件负责作用域校验和状态更新。
 - 修改相关代码时，按[市场封装检查清单](docs/structure.md#市场封装检查清单)核对受影响的入口、拒绝条件和隔离性。
 
 ### 8.5 真实数据测试授权与限流

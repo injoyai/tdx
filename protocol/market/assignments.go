@@ -18,25 +18,6 @@ type AssignmentStore interface {
 	Save(prefix string, codes map[string]Exchange) error
 }
 
-type assignmentMarket interface {
-	configureStore(AssignmentStore) error
-	importAssignments([]Instrument) error
-}
-
-func (step assignmentMiddleware) register(id ID) error {
-	ex, ok := id.Exchange()
-	if !ok {
-		return fmt.Errorf("未定义的行情市场 %s", id)
-	}
-	route, _ := routeFor(ex)
-	// 同一市场下的指数等路由不参与数字代码归属判定。
-	m, ok := route.resolver().(assignmentMarket)
-	if !route.Snapshot || !ok {
-		return fmt.Errorf("市场 %s 不支持证券归属中间件", route.ID)
-	}
-	return step(m)
-}
-
 // 每个需要消除代码歧义的市场持有一张归属表。writeGate 串行化变更，
 // mu 保护内存读写，网络查询和文件读写均不占用 mu。
 type assignmentTable struct {
