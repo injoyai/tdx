@@ -2,6 +2,7 @@ package market
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -81,6 +82,22 @@ func (e Exchange) rawName() string {
 	default:
 		return "未知"
 	}
+}
+
+// Route returns the protocol metadata associated with the wire exchange.
+// 返回值与注册表隔离，报表配置为独立副本。
+func (e Exchange) Route() (RouteInfo, bool) {
+	route, ok := routeFor(e)
+	if !ok {
+		return RouteInfo{}, false
+	}
+	return cloneRoute(route.RouteInfo), true
+}
+
+// SupplementalCodes 按导入顺序返回补充名录的副本。
+func (e Exchange) SupplementalCodes() []CodeEntry {
+	route, _ := routeFor(e)
+	return slices.Clone(route.indexCodes)
 }
 
 // ParseExchange 把字符串转为Exchange类型,支持:

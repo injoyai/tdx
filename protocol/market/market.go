@@ -548,13 +548,3 @@ func (m ID) Info() (MarketInfo, bool) {
 	}
 	return MarketInfo{}, false
 }
-
-// Route returns the protocol metadata associated with the wire exchange.
-// 返回值与注册表隔离，报表配置为独立副本。
-func (e Exchange) Route() (RouteInfo, bool) {
-	route, ok := routeFor(e)
-	if !ok {
-		return RouteInfo{}, false
-	}
-	return cloneRoute(route.RouteInfo), true
-}

@@ -1,6 +1,7 @@
 package tdx
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -8,8 +9,59 @@ import (
 	"strings"
 	"time"
 
+	"github.com/injoyai/tdx/v2/internal/route"
 	"github.com/injoyai/tdx/v2/protocol"
 )
+
+// 统一入口按市场选择连接，原生连接直接提供 source。
+// 选连接的查询入口使用值接收者，连接视图只保留在本次调用的副本中。
+type queries struct {
+	client *MarketClient
+	source querySource
+}
+
+func (q *queries) context() context.Context {
+	if q.client != nil {
+		return q.client.requestContext()
+	}
+	if source, ok := q.source.(interface{ requestContext() context.Context }); ok {
+		return source.requestContext()
+	}
+	return context.Background()
+}
+
+// 扩展市场可能需要在线确认归属，后续查询复用探测时的连接。
+func (q *queries) resolveInstrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
+	if q.source != nil {
+		return q.source.instrument(code)
+	}
+	r, err := route.Parse(code)
+	if err != nil {
+		return protocol.Instrument{}, protocol.InstrumentRules{}, err
+	}
+	if r.Protocol == protocol.ProtocolStandard {
+		return instrumentRules(r.Instrument)
+	}
+	ex, err := q.client.extendedConn()
+	if err != nil {
+		return protocol.Instrument{}, protocol.InstrumentRules{}, err
+	}
+	q.source = ex
+	return ex.resolve(r)
+}
+
+// 只有统一入口的标准市场需要等品种和单位校验通过后再建连。
+func (q *queries) connect() error {
+	if q.source != nil {
+		return nil
+	}
+	st, err := q.client.standardConn()
+	if err != nil {
+		return err
+	}
+	q.source = st
+	return nil
+}
 
 // 同一次分页始终使用首次确定的证券和规则，避免中途重新解析共享代码。
 type klineRequest struct {
@@ -197,6 +249,19 @@ func (q queries) GetKlineUntil(category uint8, code string, stop func(Kline) boo
 		return nil, errors.New("K线停止条件不能为空")
 	}
 	return q.readKlinePages(&klineRequest{category: category, code: code}, stop, "")
+}
+
+func (q queries) standardRange(code string, i protocol.Instrument, info *protocol.InstrumentRules, from, to time.Time) (*KlineResp, error) {
+	if err := checkKlineRule(i, info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)); err != nil {
+		return nil, err
+	}
+	req := &klineRequest{category: protocol.TypeKlineMinute, code: code, i: i, info: info}
+	fromDay := from.Format(time.DateOnly)
+	out, err := q.readKlinePages(req, nil, fromDay)
+	if err != nil {
+		return nil, err
+	}
+	return filterKlineRange(out, fromDay, to.Format(time.DateOnly)), nil
 }
 
 const klinePageSize = 700

@@ -121,10 +121,3 @@ func respondingExConn(t *testing.T, data func([]byte, []byte) []byte) *ExConn {
 	t.Helper()
 	return respondingTestClient(t, true, data).protocolClient.(*ExConn)
 }
-
-func (c *strictCloseConn) Close() error {
-	if c.closes.Add(1) > 1 {
-		return net.ErrClosed
-	}
-	return c.Conn.Close()
-}

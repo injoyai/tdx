@@ -52,28 +52,3 @@ func checkTickRule(i protocol.Instrument, operation string, rule protocol.TickRu
 	}
 	return nil
 }
-
-// applyRule 清除市场未提供的字段，数量已在解码时换算。
-func (q *Quote) applyRule(rule protocol.QuoteRule) {
-	if !rule.Fields.Price {
-		q.PreClose, q.Open, q.High, q.Low, q.Price = 0, 0, 0, 0, 0
-	}
-	if rule.NoDepth || !rule.Fields.Price {
-		q.Bid, q.Ask = [5]float64{}, [5]float64{}
-	}
-	if rule.NoDepth || !rule.Fields.Volume {
-		q.BidVolume, q.AskVolume = [5]int64{}, [5]int64{}
-	}
-	if !rule.Fields.Volume {
-		q.Volume = 0
-	}
-}
-
-func (k *Kline) applyFields(fields protocol.Fields) {
-	if !fields.Price {
-		k.Open, k.High, k.Low, k.Close = 0, 0, 0, 0
-	}
-	if !fields.Amount {
-		k.Amount = nil
-	}
-}

@@ -1,9 +1,6 @@
 package market
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // DecodeCode 解析协议市场编号和证券代码主体。
 // 对尚未接入统一 Client 的原始协议市场，也接受市场.代码格式。
@@ -145,10 +142,4 @@ func matchCode(input string) (ID, string) {
 type CodeEntry struct {
 	Code string
 	Name string
-}
-
-// SupplementalCodes 按导入顺序返回补充名录的副本。
-func (e Exchange) SupplementalCodes() []CodeEntry {
-	route, _ := routeFor(e)
-	return slices.Clone(route.indexCodes)
 }

@@ -16,12 +16,6 @@ const endpoint = "http://static.tdx.com.cn:7615/TQLEX?Entry=CWServ.tdxf10_gg_"
 
 var client = &http.Client{Timeout: 30 * time.Second}
 
-type resultSet struct {
-	Count   *int
-	ColName []string
-	Content [][]json.RawMessage
-}
-
 func query(code, table string) ([]resultSet, error) {
 	i, err := protocol.ParseInstrument(code)
 	if err != nil {

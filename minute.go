@@ -1,7 +1,6 @@
 package tdx
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -97,24 +96,4 @@ func splitAuction(rule *market.AuctionRule, at string, v Kline, trades []Trade) 
 	}
 	rest.Standard = &standard
 	return bar, rest
-}
-
-// StandardDayTrades 按请求日（YYYYMMDD）核对历史分笔，再提取只含时分的标准协议记录。
-func (resp *TradeResp) StandardDayTrades(date string) (protocol.Trades, error) {
-	if date == "" {
-		return nil, errors.New("历史分笔请求日期不能为空")
-	}
-	if resp == nil || resp.Date != date {
-		return nil, fmt.Errorf("分笔响应与请求交易日 %s 不符", date)
-	}
-	for i := range resp.List {
-		if resp.List[i].Date != date {
-			return nil, fmt.Errorf("第 %d 条分笔交易日 %q 与请求日 %s 不符", i+1, resp.List[i].Date, date)
-		}
-	}
-	raw, err := resp.StandardResponse()
-	if err != nil {
-		return nil, err
-	}
-	return raw.List, nil
 }

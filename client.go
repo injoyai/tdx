@@ -39,6 +39,15 @@ type Kline struct {
 	Extended *protocol.ExKline // 成交额与外层同单位，无成交额时保留 Position，Extended.Amount 为 0
 }
 
+func (k *Kline) applyFields(fields protocol.Fields) {
+	if !fields.Price {
+		k.Open, k.High, k.Low, k.Close = 0, 0, 0, 0
+	}
+	if !fields.Amount {
+		k.Amount = nil
+	}
+}
+
 // Quote 是统一报价，价格使用品种原币种/报价单位，成交量及五档买卖量使用最小单位（股票为股，基金为份，可转债和期货为张）。
 // 无可用五档的品种保留行情摘要，Bid、Ask 及相应数量数组全零。
 type Quote struct {
@@ -55,6 +64,22 @@ type Quote struct {
 	AskVolume  [5]int64
 	Standard   *protocol.Quote
 	Extended   *protocol.ExQuote
+}
+
+// applyRule 清除市场未提供的字段，数量已在解码时换算。
+func (q *Quote) applyRule(rule protocol.QuoteRule) {
+	if !rule.Fields.Price {
+		q.PreClose, q.Open, q.High, q.Low, q.Price = 0, 0, 0, 0, 0
+	}
+	if rule.NoDepth || !rule.Fields.Price {
+		q.Bid, q.Ask = [5]float64{}, [5]float64{}
+	}
+	if rule.NoDepth || !rule.Fields.Volume {
+		q.BidVolume, q.AskVolume = [5]int64{}, [5]int64{}
+	}
+	if !rule.Fields.Volume {
+		q.Volume = 0
+	}
 }
 
 // MinuteResp 是统一分时结果，Date 保留历史查询日期，不推断夜盘日期。
@@ -330,39 +355,6 @@ func instrumentRules(i protocol.Instrument) (protocol.Instrument, protocol.Instr
 		return i, info, fmt.Errorf("行情市场 %d 尚未接入统一 Client", i.Exchange)
 	}
 	return i, info, nil
-}
-
-// 扩展市场可能需要在线确认归属，后续查询复用探测时的连接。
-func (q *queries) resolveInstrument(code string) (protocol.Instrument, protocol.InstrumentRules, error) {
-	if q.source != nil {
-		return q.source.instrument(code)
-	}
-	r, err := route.Parse(code)
-	if err != nil {
-		return protocol.Instrument{}, protocol.InstrumentRules{}, err
-	}
-	if r.Protocol == protocol.ProtocolStandard {
-		return instrumentRules(r.Instrument)
-	}
-	ex, err := q.client.extendedConn()
-	if err != nil {
-		return protocol.Instrument{}, protocol.InstrumentRules{}, err
-	}
-	q.source = ex
-	return ex.resolve(r)
-}
-
-// 只有统一入口的标准市场需要等品种和单位校验通过后再建连。
-func (q *queries) connect() error {
-	if q.source != nil {
-		return nil
-	}
-	st, err := q.client.standardConn()
-	if err != nil {
-		return err
-	}
-	q.source = st
-	return nil
 }
 
 type quoteRequest struct {
@@ -767,4 +759,24 @@ func (r *TradeResp) StandardResponse() (*protocol.TradeResp, error) {
 		out.List = append(out.List, k.Standard)
 	}
 	return out, nil
+}
+
+// StandardDayTrades 按请求日（YYYYMMDD）核对历史分笔，再提取只含时分的标准协议记录。
+func (resp *TradeResp) StandardDayTrades(date string) (protocol.Trades, error) {
+	if date == "" {
+		return nil, errors.New("历史分笔请求日期不能为空")
+	}
+	if resp == nil || resp.Date != date {
+		return nil, fmt.Errorf("分笔响应与请求交易日 %s 不符", date)
+	}
+	for i := range resp.List {
+		if resp.List[i].Date != date {
+			return nil, fmt.Errorf("第 %d 条分笔交易日 %q 与请求日 %s 不符", i+1, resp.List[i].Date, date)
+		}
+	}
+	raw, err := resp.StandardResponse()
+	if err != nil {
+		return nil, err
+	}
+	return raw.List, nil
 }

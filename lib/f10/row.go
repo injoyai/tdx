@@ -19,6 +19,12 @@ type Row struct {
 	Fields []Field
 }
 
+type resultSet struct {
+	Count   *int
+	ColName []string
+	Content [][]json.RawMessage
+}
+
 func (s resultSet) rows(dateKey string) ([]Row, error) {
 	pos := slices.Index(s.ColName, dateKey)
 	if pos < 0 || slices.Contains(s.ColName[pos+1:], dateKey) {

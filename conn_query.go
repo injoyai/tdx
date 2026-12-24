@@ -24,13 +24,6 @@ type protocolClient interface {
 	querySource
 }
 
-// 统一入口按市场选择连接，原生连接直接提供 source。
-// 选连接的查询入口使用值接收者，连接视图只保留在本次调用的副本中。
-type queries struct {
-	client *MarketClient
-	source querySource
-}
-
 func protocolMismatch() error {
 	return errors.New("证券与当前连接协议不匹配；跨市场查询请使用 NewClient")
 }

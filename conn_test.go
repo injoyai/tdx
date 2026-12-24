@@ -815,6 +815,13 @@ type strictCloseConn struct {
 	closes atomic.Int32
 }
 
+func (c *strictCloseConn) Close() error {
+	if c.closes.Add(1) > 1 {
+		return net.ErrClosed
+	}
+	return c.Conn.Close()
+}
+
 func TestCloseAllRunsDisconnectCleanup(t *testing.T) {
 	a, b := net.Pipe()
 	transport := &strictCloseConn{Conn: a}

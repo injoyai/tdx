@@ -290,19 +290,6 @@ func (c *StConn) GetKlineRange(code, startDate, endDate string) (*KlineResp, err
 	return c.standardRange(code, i, &info, from, to)
 }
 
-func (q queries) standardRange(code string, i protocol.Instrument, info *protocol.InstrumentRules, from, to time.Time) (*KlineResp, error) {
-	if err := checkKlineRule(i, info.Kline(protocol.TypeKlineMinute, protocol.KlineRange)); err != nil {
-		return nil, err
-	}
-	req := &klineRequest{category: protocol.TypeKlineMinute, code: code, i: i, info: info}
-	fromDay := from.Format(time.DateOnly)
-	out, err := q.readKlinePages(req, nil, fromDay)
-	if err != nil {
-		return nil, err
-	}
-	return filterKlineRange(out, fromDay, to.Format(time.DateOnly)), nil
-}
-
 // GetMarkets 返回内置标准市场，不建立扩展连接。
 func (c *StConn) GetMarkets() ([]Exchange, error) {
 	select {

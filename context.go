@@ -72,13 +72,3 @@ func (c *ExConn) requestContext() context.Context { return requestContext(c.requ
 func (c *ExConn) SendFrame(f *protocol.Frame, cache ...any) (any, error) {
 	return c.conn.SendFrameContext(c.requestContext(), f, cache...)
 }
-
-func (q *queries) context() context.Context {
-	if q.client != nil {
-		return q.client.requestContext()
-	}
-	if source, ok := q.source.(interface{ requestContext() context.Context }); ok {
-		return source.requestContext()
-	}
-	return context.Background()
-}
