@@ -71,7 +71,8 @@ tdx/
 
 [middleware.go](../protocol/market/middleware.go) 将每种中间件的类型声明、构造函数和注册方法放在一起。[MarketID.Use](../protocol/market/market.go) 接收一个中间件值，校验类型后调用其 `register(ID) error` 方法。各中间件在注册方法中校验作用域并更新状态。
 
-- [code.go](../protocol/market/code.go) 处理代码简写和名录补充。[domestic](../protocol/market/standard.go) 声明沪深北允许简写。裸码索引在启用时引用股票对象，号段由其 `Match` 判断。应用通过 `Register` 注册的市场须使用带点的代码。
+- [code.go](../protocol/market/code.go) 中的 `matchCode` 按已启用的简写规则匹配市场。[domestic](../protocol/market/standard.go) 声明沪深北允许简写。裸码索引在启用时引用股票对象，号段由其 `Match` 判断。应用通过 `Register` 注册的市场须使用带点的代码。
+- [middleware.go](../protocol/market/middleware.go) 中的 `codeMiddleware.register` 校验并合并补充指数名录，传入空列表时清空补充项。[Exchange.SupplementalCodes](../protocol/market/exchange.go) 返回补充名录的副本。
 - [assignments.go](../protocol/market/assignments.go) 管理证券归属表，文件读写见 [assignment_file.go](../protocol/market/assignment_file.go)。
 
 [tdx.SplitAuction](../minute.go) 接收已有首分钟和分笔，由 [auction.go](../protocol/market/auction.go) 按时段汇总竞价分笔，从原生首分钟扣除竞价量额和单数。
