@@ -73,6 +73,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | [财务与 F10](#财务与-f10-公司资料) | 财务信息、公司资料、通达信和申万行业归属 | `GetFinanceInfo`、`GetCompanyCategory`、`GetCompanyContent`、`GetTdxHy` |
 | [历史财报](docs/queries.md#历史财报与股本结构) | 主要指标、资产负债表、利润表、现金流量表、股本结构 | `f10.GetMetrics`、`f10.GetBalanceSheet`、`f10.GetIncome`、`f10.GetCashFlow`、`f10.GetShares` |
 | [盘后数据](#个股统计与盘后报表) | 个股统计、资金流向、新股申购、报表文件 | `GetTdxStat`、`GetTdxStat2`、`GetXgsg`、`GetZHBFiles` |
+| [官网历史数据包](docs/history.md) | 在线查询、下载和离线读取沪深北日线及市场统计 | `history.Open`、`history.Download`、`history.OpenFile` |
 | [本地行情](#本地行情文件) | 读写通达信日线、1 分钟线和 5 分钟线 | `local.ReadDay`、`local.ReadMinute1`、`local.ReadMinute5` |
 
 ## 证券代码
@@ -384,6 +385,8 @@ for _, s := range stats {
 完整示例见[盘后报表与个股统计](docs/queries.md#盘后报表与个股统计)。
 
 ## 本地行情文件
+
+从官网下载的日线 ZIP 或其中的单个 `.day` 文件，请使用 [lib/history](docs/history.md) 按品种转换单位。官网包中的 ETF 和可转债价格精度与 `local.ReadDay` 使用的整数分格式不同。
 
 已用通达信客户端下载历史数据时，可以离线读取 `vipdoc` 下的文件。导入 `github.com/injoyai/tdx/v2/extend/local`，将示例路径替换为包含 `vipdoc` 的安装目录。
 

@@ -12,6 +12,7 @@ tdx/
 │   └── spider/          第三方数据源
 ├── lib/f10/             通达信 TQLEX 历史财报与股本结构查询
 ├── lib/gbbq/            原始股本文件下载、解压和解密
+├── lib/history/         官网沪深北日线包及市场统计包的读取和下载
 ├── internal/route/      Client 与协议入口共用的证券路由解析
 ├── tests/
 │   ├── integration/     SDK 公开契约及跨包一致性测试
@@ -119,6 +120,8 @@ tdx/
 `protocol/market` 提供当前注册的自定义市场定义标识，同一市场的各条路由共享该标识。
 
 `lib/gbbq` 在包内解压并解析股本文件。
+
+`lib/history` 自行解析官网历史数据包，复用 SDK 的证券代码解析、品种分类和 K 线类型。官网日线的文件布局和单位换算仅由 `lib/history` 维护，独立于行情协议及 `extend/local` 的本地读写约定。
 
 单元测试与实现同目录。SDK 公开跨包行为放在 `tests/integration`，市场规则验收放在 `tests/acceptance`。示例独立运行，生成数据写入本仓的 `output` 目录。
 

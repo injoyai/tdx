@@ -179,6 +179,10 @@ func main() {
 
 每行的 `Fields` 按原顺序保留日期以外的列，含重复列名、文本和 `null`。可通过 `Field.Code` 和 `Field.Value`（`json.RawMessage`）读取。列号的含义随表和行业变化，同一行也可能有多个同名列。报告期指标的扣非净利润按日期从单独的结果集合并到该行。
 
+## 官网历史数据包
+
+使用 [lib/history](history.md) 读取沪深北日线和市场历史统计，无需创建行情客户端。按证券和日期查询日线用 `GetDays`，逐证券处理用 `WalkDays`。市场统计按日期使用 `GetStats` 或 `WalkStats`，按 CSV 原列名取值。
+
 ## 盘后报表与个股统计
 
 | 需求 | 调用 |
