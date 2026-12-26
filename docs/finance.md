@@ -38,8 +38,8 @@ func main() {
     }
     for _, r := range rows {
         fmt.Println(r.Code, r.Period, r.Announce, r.Revenue, r.ParentNetProfit)
-        if raw, ok := r.FN(308); ok {
-            fmt.Println("近一年归母净利润", raw, "万元", r.ParentProfitTTM, "元")
+        if profit, ok := r.FN(308); ok {
+            fmt.Println("近一年归母净利润", profit, "元")
         }
     }
 }
@@ -94,22 +94,27 @@ func read(ctx context.Context, dir string) error {
 
 - `Code` 支持 SDK 的证券代码写法，如 `sh.600519`、`sz000001`、`bj/stock.920001`。裸码按 A 股解析。财报按沪深北 A 股筛选，股票包可按文件中的市场和证券代码筛选，包括 ETF、板块和市场统计。
 - `Period` 指定单个报告期末日，只用于财报。`From` 和 `To` 可单独使用，不能与 `Period` 同用。均为 `YYYY-MM-DD`，包含两端。财报按报告期末日、股票包按记录日期筛选。
-- 空条件匹配全部。查不到记录返回空结果。缺少日期的股票记录只在未指定日期范围时返回。空文件和空报告期允许没有记录。
+- 空条件匹配全部。查不到记录返回空结果。缺少日期的股票记录只在未指定日期范围时返回。股票 DAT 可以为空。财报 DAT 即使没有记录，也需要完整的文件头。
 - 结果保持 ZIP 目录与文件内的原始顺序，同一证券同一报告期和同一天同一编号都可能有多行。调用方按自己的业务规则排序、合并。
 - 跨期查一只股票仍要读取每个匹配的报告期文件。查某天的所有证券同样需要读取各证券文件。全量查询请优先使用 `WalkReports` 或 `WalkStocks`，避免把所有记录同时放进内存。
 
 ```go
-err := a.WalkReports(finance.Query{From: "2024-01-01"}, func(period string, rows []finance.Report) error {
-    fmt.Println(period, len(rows))
-    return nil
-})
+func walk(a *finance.Archive) error {
+    q := finance.Query{From: "2024-01-01"}
+    return a.WalkReports(q, func(period string, rows []finance.Report) error {
+        fmt.Println(period, len(rows))
+        return nil
+    })
+}
 ```
 
 `WalkStocks` 回调为 `func(code string, rows []finance.StockRecord) error`。每个匹配文件校验并解析后回调一次，即使筛选后为空。回调返回错误立即停止。此前已处理的批次由调用方管理。
 
 ## 财报字段
 
-[官方 FN 说明](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10m001ic888.html)按 1 开始编号。`Report.Values` 保存所有原始 `float32` 列，`r.FN(n)` 读取第 n 列。返回的布尔值仅表示列存在。列宽随文件读取，不能根据官方文档的最大编号推断实际列数。
+[官方 FN 说明](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10m001ic888.html)从 1 开始编号。`Report.Values` 按文件列序保存解码后的 `float64` 数值。`r.FN(n)` 读取第 n 列，列存在时返回的数值等于 `r.Values[n-1]`。返回的布尔值仅表示该列存在。实际列数以文件中的记录宽度为准。
+
+**按编号和按字段名读取时，单位相同。** 例如，FN308 在 DAT 中以万元记录，解码时已换算为元。`r.FN(308)` 的数值、`r.Values[307]` 和 `r.ParentProfitTTM` 都以元为单位，无需再乘 10,000。FN284 从万股换算为股。
 
 `Report.Symbol` 是原始六位代码。`Code` 是 SDK 解析的带市场代码，无法唯一匹配时为空。常用字段可直接用 `r.EPS` 等方式访问，全部具名数值及其编号见 [Financials](../lib/finance/fields.go)。
 
@@ -125,14 +130,16 @@ err := a.WalkReports(finance.Query{From: "2024-01-01"}, func(period string, rows
 | TotalRevenueGrowth、ParentNetProfitGrowth | 183、184 | 营业总收入增长率、归母净利润增长率，直接读取原始百分点 |
 | GrossMargin、DebtRatio | 202、210 | 百分点 |
 | TotalShares、Shareholders | 238、242 | 股、户 |
-| ParentProfitTTM | 308 | 原始万元，具名字段转换为元 |
-| Announce | 314 | 公告日，原值 YYMMDD，零值返回空字符串 |
+| ParentProfitTTM | 308 | 近一年归母净利润，元 |
+| Announce | 314 | 公告日，`FN(314)` 为 YYMMDD 数值，`Announce` 为 YYYY-MM-DD 字符串，缺列或零值时为空字符串 |
 
 原始数据的零可能表示未披露或不适用。短表中不存在的具名数值也为零，可通过 `FN` 区分列是否存在。公告日只校验日期是否合法，早于报告期末的日期也按原值返回。历史财报可能已被更正，`Announce` 不表示本次更正首次可见时间。
 
 ## 股票、板块与市场统计
 
-`StockRecord.Series` 区分[证券指标 GP](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10muc82r55k.html)（`finance.GP`）、[板块指标 BK](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10p0ncmp5mc.html)（`finance.BK`）和[市场统计 SC](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10p8op6ia9g.html)（`finance.SC`）。三类编号各自独立，`Type` 保留原编号，`Value1` 和 `Value2` 保留原始 `float32` 数值和单位。例如 `sh.999999` 的 SC16 不能按 GP16 读取总市值。
+`StockRecord.Series` 区分[证券指标 GP](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10muc82r55k.html)（`finance.GP`）、[板块指标 BK](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10p0ncmp5mc.html)（`finance.BK`）和[市场统计 SC](https://help.tdx.com.cn/quant/docs/markdown/TdxQuant.md/mindoc-1h10p8op6ia9g.html)（`finance.SC`）。三类编号各自独立，`Type` 保留原编号。例如 `sh.999999` 的 SC16 不能按 GP16 读取总市值。
+
+`Value1` 和 `Value2` 均为 `float64`。解码器按系列、编号和列分别换算单位。同一条记录的两列可能使用不同单位，例如 GP03 的 `Value1` 为融资余额（元），`Value2` 为融券余量（股）。未定义换算规则的列保留文件数值。下表中的方法直接读取解码后的值。
 
 | 编号 | 方法 | 返回值及单位 |
 |---|---|---|
@@ -141,15 +148,16 @@ err := a.WalkReports(finance.Query{From: "2024-01-01"}, func(period string, rows
 | GP11 | `MarginTrading()` | 融资买入额、偿还额，元 |
 | GP12 | `ShortSelling()` | 融券卖出量、偿还量，股 |
 | GP13 | `MarginNet()` | 融资净买入，元。融券净卖出，股 |
-| GP16 | `MarketCap()` | 总市值，原始万元转换为元 |
+| GP16 | `MarketCap()` | 总市值，元，与 `Value1` 相同 |
 | GP21 | `DividendYield()` | 股息率，3.5 表示 3.5% |
 
 `GPName()` 仅对已收录的 GP 编号返回名称，其余返回空字符串。上表方法的最后一个返回值 `ok` 仅在记录为 GP 且编号匹配时为真。历史记录覆盖因证券和指标而异，缺少记录时不填零、不沿用之前的值。
 
 ## 精度与校验
 
-- 具名数值转为 `float64`，保留文件已有精度，不额外四舍五入。大额资金、总股本和数值槽中的八位日期可能已发生舍入。例如 GP49 的两个数值不能直接视为精确日历日期。记录本身的日期字段独立存储。
-- 每次打开或下载独立锁定强 ETag 和文件长度。逐段检查 HTTP 206、ETag、Content-Range 和实际响应长度。发现版本变化时返回错误，调用方应重新打开归档。
+- 金额、单价和比例换算后不额外取整。股数、份数、户数等离散数量在按倍率换算后四舍五入到整数，仍以 `float64` 返回。
+- DAT 中的 `float32` 数值可能已经舍入，转为 `float64` 无法恢复丢失的精度。大额资金、总股本和 GP49 两列中的八位日期都可能受影响。记录本身的日期字段独立存储。
+- 每次在线调用 `Open` 或 `Download` 时，SDK 独立锁定强 ETag 和文件长度。逐段检查 HTTP 206、ETag、Content-Range 和实际响应长度。发现版本变化时返回错误，调用方应重新打开归档。
 - 按需读取只校验目录、清单与实际读取的成员。完整下载校验所有成员的解压长度、CRC32 和清单所列 MD5。财务包 `gpcw.txt` 的 MD5 对应内嵌 ZIP，直接读取外层 DAT 时使用其 ZIP 长度和 CRC32。股票包以 `gpszsh.txt` 为清单，未列入的 DAT 仍检查长度和 CRC32。清单用于校验文件完整性，不提供独立数字签名。
 
 可运行示例见 [examples/Finance](../examples/README.md#历史财务数据)。
