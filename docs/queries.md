@@ -141,6 +141,8 @@ func printCompany(c tdx.StClient, code string) error {
 
 ### 历史财报与股本结构
 
+使用[官方历史财务包与股票数据包](finance.md)时，导入 `lib/finance`。按报告期查询财报用 `GetReports`，按证券和日期范围查询股票包用 `GetStocks`。
+
 `github.com/injoyai/tdx/v2/lib/f10` 使用通达信 TQLEX 服务。每次调用向 `static.tdx.com.cn:7615` 发送一次明文 HTTP POST，超时 30 秒，无需行情连接。支持沪深北 A 股，证券代码沿用 SDK 写法，例如 `sh.600519`、`sz000001`、`bj.920001`。六位裸码按股票解析。
 
 | 函数 | 返回值（另有 error） | 口径 |

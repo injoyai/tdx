@@ -2,6 +2,10 @@
 
 SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连接、协议与市场规则、`extend/local`、`extend/spider` 和 `lib/gbbq` 继续使用原路径。
 
+新增的 [lib/finance](finance.md) 可独立导入，不改变已有的 `Client.GetFinanceInfo` 和 `lib/f10` 调用。财务包的 FN 编号与 F10 表的列号各自独立。
+
+已接入开发版的调用方请用 `StockRecord.Series` 区分 GP、BK、SC，原 `Block` 判断改为 `r.Series == finance.BK`。FN183、FN184 的字段名分别由 `RevenueGrowth`、`NetProfitGrowth` 改为 `TotalRevenueGrowth`、`ParentNetProfitGrowth`，数值保持不变。
+
 ## 证券代码格式
 
 SDK 查询中的市场键不区分大小写，规范查询输出使用小写市场键和点分隔符。沪深北默认启用 [`CompactCode` 和 `BareStock`](unified-client.md#市场中间件)，支持简称直拼六位数字，A 股还可省略市场前缀。`600000`、`SH600000`、`SH.600000` 和 `Sh/Stock.600000` 的 `QueryCode()` 均为 `sh.600000`。其他市场和完整市场键必须保留点。

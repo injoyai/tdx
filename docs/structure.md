@@ -11,6 +11,7 @@ tdx/
 │   ├── local/           通达信本地文件读写
 │   └── spider/          第三方数据源
 ├── lib/f10/             通达信 TQLEX 历史财报与股本结构查询
+├── lib/finance/         专业财务包与股票数据包的分段下载、校验和离线解析
 ├── lib/gbbq/            原始股本文件下载、解压和解密
 ├── lib/history/         官网沪深北日线包及市场统计包的读取和下载
 ├── internal/route/      Client 与协议入口共用的证券路由解析
@@ -120,6 +121,8 @@ tdx/
 `protocol/market` 提供当前注册的自定义市场定义标识，同一市场的各条路由共享该标识。
 
 `lib/gbbq` 在包内解压并解析股本文件。
+
+`lib/finance` 直接读取官方 ZIP 和 DAT。存储、增量同步、调度和估值计算由下游负责。
 
 `lib/history` 自行解析官网历史数据包，复用 SDK 的证券代码解析、品种分类和 K 线类型。官网日线的文件布局和单位换算仅由 `lib/history` 维护，独立于行情协议及 `extend/local` 的本地读写约定。
 

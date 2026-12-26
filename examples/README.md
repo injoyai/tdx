@@ -7,6 +7,7 @@
 | [GetQuote](GetQuote/main.go) | 批量获取实时报价，证券代码作为位置参数传入 |
 | [GetCodeAll](GetCodeAll/main.go) | 查询市场数量、分页或完整代码列表，以及沪深北股票代码 |
 | [GetKline](GetKline/main.go) | 查询沪深、港股、美股及期货 K 线，支持分页、全部历史和按日期停止 |
+| [Finance](Finance/main.go) | 按报告期或证券日期范围读取[官方历史财务包与股票数据包](../docs/finance.md) |
 
 ## 离线检查
 
@@ -16,6 +17,18 @@ go test ./examples/...
 ```
 
 前一条仅显示参数。后一条编译所有示例并运行离线测试，不执行 `main`。
+
+## 历史财务数据
+
+```sh
+# 只读取指定报告期，或只读取单只证券的股票数据
+go run ./examples/Finance -online -code sh.600519 -period 2024-12-31
+go run ./examples/Finance -online -stocks -code sz.000001 -from 2025-01-02 -to 2025-01-03
+
+# 下载完整财务包，随后从本地读取。下载股票包时加 -stocks
+go run ./examples/Finance -download
+go run ./examples/Finance -file output/finance/tdxfin.zip -period 2024-12-31 -code ''
+```
 
 ## 查询行情
 

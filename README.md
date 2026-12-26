@@ -355,6 +355,8 @@ if len(cats) > 0 {
 
 查询[历史财报与股本结构](docs/queries.md#历史财报与股本结构)时，导入 `github.com/injoyai/tdx/v2/lib/f10`，直接调用 `f10.GetIncome("sh.600519")` 等函数。它们通过 HTTP 查询，无需创建行情客户端。
 
+需要批量读取历史财报、总市值、股息率或融资融券数据时，使用 [lib/finance](docs/finance.md)。支持 HTTPS 按需读取、完整下载和独立解析本地 ZIP、DAT 文件。
+
 ## 个股统计与盘后报表
 
 `GetTdxStat()` 和 `GetTdxStat2()` 返回的记录可能来自不同交易日。按日汇总时，只选取 `Date` 与目标交易日（`YYYYMMDD`）相同的记录，跳过日期为空的行。
