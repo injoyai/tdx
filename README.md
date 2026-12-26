@@ -61,20 +61,92 @@ go run ./examples/GetCodeAll -exchange 2 -all
 
 ## 功能一览
 
-| 功能 | 可以查什么 | 常用方法 |
-|---|---|---|
-| [实时报价](#跨市场报价与证券列表) | 最新价、昨收、成交量、五档买卖盘 | `GetQuote` |
-| 证券名录 | 市场、证券数量、代码和名称 | `GetMarkets`、`GetCount`、`GetCode`、`GetCodeAll` |
-| [K 线](#历史-k-线) | 分钟、日、周、月、季、年线，支持指数 | `GetKline`、`GetKlineAll`、`GetKlineUntil` |
-| [分时与分笔](#分时与分笔成交) | 当日分时、历史分时、成交明细 | `GetMinute`、`GetHistoryMinute`、`GetTrade`、`GetHistoryTradeDay` |
-| [集合竞价](docs/unified-client.md#竞价拆分) | 竞价快照、从首分钟拆出开盘竞价 | `GetCallAuction`、`tdx.SplitAuction` |
-| [板块与指数](#板块与指数成分) | 概念、地域、风格、指数成分及板块指数代码 | `GetBlockData`、`GetBlockDataWithIndex`、`GetSpBlock` |
-| [股本变迁](docs/queries.md#股本变迁与复权) | 股本变动、除权除息记录 | `GetGbbq` |
-| [财务与 F10](#财务与-f10-公司资料) | 财务信息、公司资料、通达信和申万行业归属 | `GetFinanceInfo`、`GetCompanyCategory`、`GetCompanyContent`、`GetTdxHy` |
-| [历史财报](docs/queries.md#历史财报与股本结构) | 主要指标、资产负债表、利润表、现金流量表、股本结构 | `f10.GetMetrics`、`f10.GetBalanceSheet`、`f10.GetIncome`、`f10.GetCashFlow`、`f10.GetShares` |
-| [盘后数据](#个股统计与盘后报表) | 个股统计、资金流向、新股申购、报表文件 | `GetTdxStat`、`GetTdxStat2`、`GetXgsg`、`GetZHBFiles` |
-| [官网历史数据包](docs/history.md) | 在线查询、下载和离线读取沪深北日线及市场统计 | `history.Open`、`history.Download`、`history.OpenFile` |
-| [本地行情](#本地行情文件) | 读写通达信日线、1 分钟线和 5 分钟线 | `local.ReadDay`、`local.ReadMinute1`、`local.ReadMinute5` |
+✅ 表示 SDK 已支持。行情覆盖范围以平安银行（`sz.000001`）截至 2026 年 12 月 25 日的记录为例。财务数据的历史覆盖范围按多只股票中各项记录的最早和最晚日期列示，**范围内存在缺期**。
+
+### 行情数据
+
+| 功能 | 状态 | 历史覆盖范围（A 股） | 常用方法 |
+|---|:---:|---|---|
+| [实时报价](#跨市场报价与证券列表) | ✅ | 当日快照 | `GetQuote` |
+| 五档盘口 | ✅ | 当日快照 | `GetQuote` |
+| [集合竞价](docs/unified-client.md#竞价拆分) | ✅ | 当日快照 | `GetCallAuction` |
+| [当日分时](#分时与分笔成交) | ✅ | 当日 | `GetMinute` |
+| 历史分时 | ✅ | 2000 年 6 月至今 | `GetHistoryMinute` |
+| 当日分笔 | ✅ | 当日 | `GetTrade`、`GetTradeAll` |
+| 历史分笔成交 | ✅ | 2000 年 6 月至今 | `GetHistoryTrade`、`GetHistoryTradeDay` |
+| [1 分钟线](#历史-k-线) | ✅ | 近 100 个交易日 | `GetKlineMinuteAll`、`GetKlineRange` |
+| 5 分钟线 | ✅ | 近 500 个交易日 | `GetKline5MinuteAll` |
+| 15 分钟线 | ✅ | 近 500 个交易日 | `GetKline15MinuteAll` |
+| 30 分钟线 | ✅ | 近 500 个交易日 | `GetKline30MinuteAll` |
+| 60 分钟线 | ✅ | 近 500 个交易日 | `GetKline60MinuteAll` |
+| 日线 | ✅ | 上市至今 | `GetKlineDayAll` |
+| 周线 | ✅ | 上市至今 | `GetKlineWeekAll` |
+| 月线 | ✅ | 上市至今 | `GetKlineMonthAll` |
+| 季线 | ✅ | 上市至今 | `GetKlineQuarterAll` |
+| 年线 | ✅ | 上市至今 | `GetKlineYearAll` |
+
+- **[行情单位](docs/unified-client.md#数据契约)**　价格和成交额按原币种（元、港元、美元等）返回，指数以点计，期货按合约报价，成交量和盘口数量统一为股（股票）、份（基金）或张（可转债、期货）。
+- 分钟线按交易日滚动。样本中 1 分钟线覆盖 96 个交易日，5、15、30、60 分钟线各覆盖 496 个交易日。
+- 历史分时和分笔均按指定交易日查询，部分交易日可能缺少记录。
+- 休市或开盘前，集合竞价可能返回上一交易日的快照。需要从首分钟拆出开盘竞价时，使用 `tdx.SplitAuction`。
+- 动态选择 K 线周期时，使用 `GetKline` 查一页、`GetKlineAll` 查全部可用记录、`GetKlineUntil` 查到指定条件为止。
+
+### 财务报表
+
+| 功能 | 状态 | 历史覆盖范围 | 常用方法 |
+|---|:---:|---|---|
+| [财务主要指标](docs/queries.md#历史财报与股本结构)（报告期累计） | ✅ | 1989–2026 年 | `f10.GetMetrics` |
+| 财务主要指标（单季度） | ✅ | 2001–2026 年 | `f10.GetMetrics` |
+| 资产负债表 | ✅ | 1990–2026 年 | `f10.GetBalanceSheet` |
+| 利润表 | ✅ | 1989–2026 年 | `f10.GetIncome` |
+| 现金流量表 | ✅ | 1998–2026 年 | `f10.GetCashFlow` |
+| 股本结构 | ✅ | 2018–2026 年 | `f10.GetShares` |
+
+### 股票财务指标
+
+用 [`GetStocks`](docs/finance.md#在线按需读取) 读取股票数据包，再对每条记录调用下列方法。最后一个返回值 `ok` 表示该记录是否匹配所查指标。
+
+| 功能 | 状态 | 历史覆盖范围 | 数据单位 | 常用方法 |
+|---|:---:|---|---|---|
+| 股东户数 | ✅ | 1997–2026 年 | 户 | `Shareholders` |
+| 总市值 | ✅ | 2018–2026 年 | 元 | `MarketCap` |
+| 股息率 | ✅ | 2018–2026 年 | % | `DividendYield` |
+| 融资余额 | ✅ | 2014–2026 年 | 元 | `MarginBalance` |
+| 融券余量 | ✅ | 2014–2026 年 | 股 | `MarginBalance` |
+| 融资买入额、偿还额 | ✅ | 2014–2026 年 | 元 | `MarginTrading` |
+| 融券卖出量、偿还量 | ✅ | 2014–2026 年 | 股 | `ShortSelling` |
+| 融资净买入 | ✅ | 2014–2026 年 | 元 | `MarginNet` |
+| 融券净卖出 | ✅ | 2014–2026 年 | 股 | `MarginNet` |
+
+股息率返回 `3.5` 表示 3.5%。`MarginBalance` 依次返回融资余额、融券余量和 `ok`，`MarginNet` 依次返回融资净买入、融券净卖出和 `ok`。
+
+### 官方历史数据包
+
+无需创建行情客户端。用 `finance.Open` 或 `history.Open` 在线查询，用对应包的 `Download` 下载整包，用 `OpenFile` 读取本地 ZIP。
+
+| 功能 | 状态 | 数据内容 | 常用方法 |
+|---|:---:|---|---|
+| [历史财务包](docs/finance.md) | ✅ | 历史财报、财务指标（1991 年年报至 2026 年三季报） | `finance.Open`、`GetReports` |
+| [股票数据包](docs/finance.md) | ✅ | 市值、股息率、融资融券、股东户数等 | `finance.Open`、`GetStocks` |
+| [沪深北日线包](docs/history.md) | ✅ | 股票、指数、基金、债券日线 | `history.Open`、`GetDays` |
+| [市场统计包](docs/history.md) | ✅ | 按日期读取市场统计表各列 | `history.Open`、`GetStats` |
+
+### 基础资料与盘后数据
+
+| 功能 | 状态 | 数据内容 | 常用方法 |
+|---|:---:|---|---|
+| [证券名录](#跨市场报价与证券列表) | ✅ | 市场、证券数量、代码和名称 | `GetMarkets`、`GetCount`、`GetCode`、`GetCodeAll` |
+| 行业分类 | ✅ | 通达信和申万行业归属 | `GetTdxHy` |
+| [板块成分](#板块与指数成分) | ✅ | 概念、地域、风格板块成分及板块指数代码 | `GetBlockData`、`GetBlockDataWithIndex` |
+| 指数成分 | ✅ | 沪深 300、中证 500 等指数成分股 | `GetBlockData`、`GetSpBlock` |
+| [财务信息](#财务与-f10-公司资料) | ✅ | 股本、股东户数、净利润等 | `GetFinanceInfo` |
+| 公司资料 | ✅ | F10 目录和正文 | `GetCompanyCategory`、`GetCompanyContent` |
+| [股本变迁](docs/queries.md#股本变迁与复权) | ✅ | 股本变动、除权除息记录 | `GetGbbq` |
+| [个股统计](#个股统计与盘后报表) | ✅ | 个股综合统计指标 | `GetTdxStat` |
+| 资金流向 | ✅ | 资金流向、板块归属 | `GetTdxStat2` |
+| 新股申购 | ✅ | 新股发行及申购信息 | `GetXgsg` |
+| 盘后报表 | ✅ | 通达信报表文件 | `GetZHBFiles` |
+| [本地行情](#本地行情文件) | ✅ | 读写通达信日线、1 分钟线和 5 分钟线 | `local.ReadDay`、`local.ReadMinute1`、`local.ReadMinute5` |
 
 ## 证券代码
 
