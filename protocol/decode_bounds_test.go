@@ -88,9 +88,7 @@ func TestMetadataDecodersRejectTruncatedRecords(t *testing.T) {
 	gbbq[23] = 1
 	cat := make([]byte, 2+152)
 	cat[0] = 1
-	content := make([]byte, 12+3)
-	content[10] = 3
-	copy(content[12:], "abc")
+	content := f10Response([]byte("abc"))
 	for _, tc := range []struct {
 		name   string
 		data   []byte
@@ -99,8 +97,14 @@ func TestMetadataDecodersRejectTruncatedRecords(t *testing.T) {
 		{"minute", minute, func(b []byte) error { _, err := MMinute.Decode(b); return err }},
 		{"history minute", minute, func(b []byte) error { _, err := MHistoryMinute.Decode(b); return err }},
 		{"gbbq", gbbq, func(b []byte) error { _, err := MGbbq.Decode(b); return err }},
-		{"company category", cat, func(b []byte) error { _, err := MCompanyCat.Decode(b); return err }},
-		{"company content", content, func(b []byte) error { _, err := MCompanyContent.Decode(b); return err }},
+		{"F10 category", cat, func(b []byte) error { _, err := MF10Category.Decode(b); return err }},
+		{"F10 content", content, func(b []byte) error {
+			_, err := MF10.Decode(b, &F10Cache{
+				Instrument: Instrument{Exchange: ExchangeSZ, Code: "000001"},
+				Category:   F10Entry{Name: "公司报道", Length: 3},
+			})
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.decode(tc.data); err != nil {
@@ -126,11 +130,11 @@ func TestMetadataDecodersRejectTruncatedRecords(t *testing.T) {
 			t.Fatal("accepted invalid history integer", bad)
 		}
 	}
-	if cats, err := MCompanyCat.Decode([]byte{0, 0}); err != nil || len(cats) != 0 {
+	if cats, err := MF10Category.Decode([]byte{0, 0}); err != nil || len(cats) != 0 {
 		t.Fatal("valid empty directory", cats, err)
 	}
-	if text, err := MCompanyContent.Decode(content); err != nil || text != "abc" {
-		t.Fatal(text, err)
+	if f, err := MF10.Decode(content, nil); err == nil || f != nil {
+		t.Fatal("accepted F10 content without a cache", f, err)
 	}
 }
 

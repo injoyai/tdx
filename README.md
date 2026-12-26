@@ -140,7 +140,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | [板块成分](#板块与指数成分) | ✅ | 概念、地域、风格板块成分及板块指数代码 | `GetBlockData`、`GetBlockDataWithIndex` |
 | 指数成分 | ✅ | 沪深 300、中证 500 等指数成分股 | `GetBlockData`、`GetSpBlock` |
 | [财务信息](#财务与-f10-公司资料) | ✅ | 股本、股东户数、净利润等 | `GetFinanceInfo` |
-| 公司资料 | ✅ | F10 目录和正文 | `GetCompanyCategory`、`GetCompanyContent` |
+| [公司资料](#财务与-f10-公司资料) | ✅ | F10 目录和 16 类结构化资料 | `GetF10`、`GetF10Category` |
 | [股本变迁](docs/queries.md#股本变迁与复权) | ✅ | 股本变动、除权除息记录 | `GetGbbq` |
 | [个股统计](#个股统计与盘后报表) | ✅ | 个股综合统计指标 | `GetTdxStat` |
 | 资金流向 | ✅ | 资金流向、板块归属 | `GetTdxStat2` |
@@ -398,7 +398,7 @@ if len(qfq) >= 20 {
 
 ## 财务与 F10 公司资料
 
-`GetFinanceInfo` 返回股本、股东户数、净利润等信息。股票股本以股计，金额以元计。获取 F10 正文时先读分类目录，再按所选条目的文件名和位置读取内容。
+`GetFinanceInfo` 返回股本、股东户数、净利润等信息。用 `GetF10` 选择公司概况后，通过 `f.Profile` 读取公司资料。
 
 ```go
 const code = "sh.600000"
@@ -409,17 +409,29 @@ if err != nil {
 fmt.Printf("总股本 %.0f 股  股东 %.0f 户  归母净利润 %.2f 元\n",
 	fi.ZongGuBen, fi.GuDongRenShu, fi.JingLiRun)
 
-cats, err := c.GetCompanyCategory(code)
+f, err := c.GetF10(code, protocol.F10CategoryProfile)
 if err != nil {
 	panic(err)
 }
-if len(cats) > 0 {
-	cat := cats[0]
-	text, err := c.GetCompanyContent(code, cat.Filename, cat.Start, cat.Length)
-	if err != nil {
-		panic(err)
-	}
-	fmt.Println(text)
+p := f.Profile
+fmt.Println(p.CompanyName, p.MainBusiness, p.ListingDate)
+if p.IssuePrice != nil {
+	fmt.Printf("发行价 %.2f 元\n", *p.IssuePrice)
+}
+```
+
+公司概况中的发行量以股计，金额以元计，未披露的数值为 `nil`。使用 `protocol.F10Category` 开头的常量可选择一个或多个[分类](docs/queries.md#结构化-f10)。`GetF10` 将它们放在同一个 `*protocol.F10` 中，未读取的分类字段为 `nil`。不传分类时，`c.GetF10(code)` 按目录逐项请求全部正文。
+
+```go
+f, err = c.GetF10(code, protocol.F10CategoryShareholders, protocol.F10CategoryFinancing)
+if err != nil {
+	panic(err)
+}
+for _, row := range f.Shareholders.Counts {
+	fmt.Println(row.Date, row.Count, row.Change)
+}
+for _, row := range f.Financing.Dividends {
+	fmt.Println(row.Period, row.Plan, row.ExDate)
 }
 ```
 

@@ -291,7 +291,37 @@ return pool.DoContext(ctx, func(c tdx.StClient) error {
 
 `Client.Close()` 保持关闭已有及晚到连接、停止重连的语义，可重复调用；传输层不再提供 `CloseAll` 兼容入口。财务、F10、集合竞价、除权、板块、报表和标准分类代码列表由 `StConn` 实现。对 `ExConn` 调用这些方法，或对 `StConn` 调用 `GetInstruments`、`GetQuoteList`，均无法编译。门面自动取得标准连接，标准接口的返回类型和单位保持不变。
 
-财务和 F10 的 Go 调用将原 `(exchange, code)` 合并为证券代码字符串，例如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。实现 `Client` 的调用方也需同步更新这三个方法的签名。
+财务和 F10 的 Go 调用将原 `(exchange, code)` 合并为证券代码字符串，例如 `GetFinanceInfo("sh.600000")` 和 `GetF10Category("sh.600000")`。原 `GetCompanyCategory` 改名为 `GetF10Category`，返回的目录项类型由 `protocol.CompanyCategory` 改为 `protocol.F10Entry`。自行实现客户端时需同步更新方法签名。
+
+自行实现 `Client` 或 `StClient` 的类型（包括测试替身）还需实现 `GetF10(code string, categories ...protocol.F10CategoryName) (*protocol.F10, error)`。使用 SDK 自带客户端可直接[查询结构化 F10 资料](queries.md#结构化-f10)。传入动态分类名时，用 `protocol.F10CategoryName(name)` 转换字符串变量。批量传参时使用 `[]protocol.F10CategoryName`。
+
+已移除 `GetCompanyContent` 原文接口。原先按文件名、偏移和长度读取正文的代码，改为按分类调用 `GetF10`。例如 `c.GetF10(code, protocol.F10CategoryFinance)` 会自动续读，查询成功后从 `f.Finance` 取值。
+
+协议层的目录和详情模型分别从 `MCompanyCat`、`MCompanyContent` 改名为 `MF10Category`、`MF10`，指令常量从 `TypeCompanyCat`、`TypeCompanyContent` 改名为 `TypeF10Category`、`TypeF10`，指令编号不变。
+
+`protocol.MF10.Decode(data, cache)` 现在返回 `(*protocol.F10, error)`，当前分类尚未收齐时返回 `nil, nil`。
+
+直接调用 `StConn.SendFrame` 时，连接会自动执行解码。`SendFrame` 的第一个返回值是 `any`，即使其中的 `*protocol.F10` 指针为 `nil`，接口本身也不为 `nil`。请先检查错误，再通过类型断言取出指针，判断是否需要续读。
+
+```go
+func readF10Category(c *tdx.StConn, cache *protocol.F10Cache) (*protocol.F10, error) {
+	for {
+		frame, err := cache.Frame()
+		if err != nil {
+			return nil, err
+		}
+		result, err := c.SendFrame(frame, cache)
+		if err != nil {
+			return nil, err
+		}
+		if f := result.(*protocol.F10); f != nil {
+			return f, nil
+		}
+	}
+}
+```
+
+每次查询用 `cache := &protocol.F10Cache{Instrument: i, Category: cat}` 记录证券和目录项。续读时复用同一缓存。收齐后可更换 `cache.Category` 读取同一证券的下一分类，结果会累积在同一对象中。查询失败后丢弃该缓存。
 
 已移除 `GetGbbqAll()` 和公开常量 `tdx.DefaultRetry`。原先按股票代码读取 `all[code]` 的调用方，改为逐只调用 `resp, err := c.GetGbbq(code)`，成功后读取 `resp.List`。需要沪深北全部股票时先调用 `c.GetStockCodeAll()`。旧方法对每只股票最多尝试三次，任一只最终失败就丢弃整批结果。现在由调用方决定重试次数和失败处理方式，可逐只保存成功结果。
 

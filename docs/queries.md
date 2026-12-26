@@ -110,7 +110,7 @@ func adjustedDays(c tdx.StClient, code string) (protocol.Klines, protocol.Klines
 
 ## 财务与公司资料
 
-`GetFinanceInfo` 可查流通股本、总股本、股东户数和净利润等字段。读取 F10 资料时，先获取目录，再用所选条目的文件名、起始位置和长度读取正文。
+`GetFinanceInfo` 可查流通股本、总股本、股东户数和净利润等字段。`GetF10` 选择 `protocol.F10CategoryProfile` 后会自动续读公司概况，结果中的 `Profile` 类型为 `*protocol.F10Profile`。
 
 ```go
 func printCompany(c tdx.StClient, code string) error {
@@ -120,22 +120,86 @@ func printCompany(c tdx.StClient, code string) error {
 	}
 	fmt.Println(fi.LiuTongGuBen, fi.ZongGuBen, fi.GuDongRenShu, fi.JingLiRun)
 
-	cats, err := c.GetCompanyCategory(code)
+	f, err := c.GetF10(code, protocol.F10CategoryProfile)
 	if err != nil {
 		return err
 	}
-	if len(cats) == 0 {
-		return nil
+	p := f.Profile
+	fmt.Println(p.Code, p.Name, p.CompanyName, p.MainBusiness, p.Introduction)
+	fmt.Println(p.ListingDate, p.IssueMethod, p.LeadUnderwriter)
+	if p.IssueShares != nil {
+		fmt.Printf("发行量 %.0f 股\n", *p.IssueShares)
 	}
-	cat := cats[0]
-	content, err := c.GetCompanyContent(code, cat.Filename, cat.Start, cat.Length)
-	if err != nil {
-		return err
+	if p.IssuePrice != nil {
+		fmt.Printf("发行价 %.2f 元\n", *p.IssuePrice)
 	}
-	fmt.Println(content)
 	return nil
 }
 ```
+
+| 内容 | 结构体字段示例 | 说明 |
+|---|---|---|
+| 基本资料 | `CompanyName`、`TDXIndustry`、`CSRCIndustry`、`Chairman`、`BusinessScope` | 多行内容按列拼接 |
+| 日期 | `ListingDate`、`OnlineIssueDate` | 保留原文日期，如 2001-08-27 |
+| 发行量及金额 | `IssueShares`、`IssueExpenses`、`IssueMarketCap`、`NetProceeds` | 万股换算为股，万元换算为元，精度受原文限制 |
+| 价格及面值 | `IssuePrice`、`FirstDayOpen`、`FirstDayClose`、`ParValue` | 价格以元计，每股面值保留币种和原文 |
+| 中签率 | `OnlineWinRate`、`OfflineWinRate` | 以百分数表示，3.28 表示 3.28% |
+| 做市商 | `MarketMakerCount`、`MarketMakers` | 分别取自字段名中的家数和正文中的名单 |
+
+公司概况中未披露的指针字段为 `nil`，明确披露的零值保留为指向 0 的指针。基本资料和发行交易信息直接读取具名字段，例如 `p.CompanyName`、`p.IssuePrice`。员工效益、研发投入、参股控股分别见 `p.Employees`、`p.Research`、`p.Subsidiaries`。
+
+### 结构化 F10
+
+`GetF10(code string, categories ...protocol.F10CategoryName) (*protocol.F10, error)` 支持标准证券代码。先获取目录，再按目录顺序读取所选分类的正文，重复分类只读取一次。省略分类时读取目录中的全部正文。长正文会分多次请求，按需选择分类能减少请求。
+
+查询成功时始终返回一个 `*protocol.F10`，其中有 16 个分类指针。只查询下面三个分类时，`f.Profile`、`f.Finance` 和 `f.Shareholders` 有值，其余分类指针为 `nil`。
+
+```go
+func printF10(c tdx.StClient, code string) error {
+	f, err := c.GetF10(code,
+		protocol.F10CategoryProfile,
+		protocol.F10CategoryFinance,
+		protocol.F10CategoryShareholders,
+	)
+	if err != nil {
+		return err
+	}
+	fmt.Println(f.Profile.CompanyName, f.Profile.MainBusiness)
+	for _, m := range f.Finance.Metrics {
+		fmt.Println(m.Period, m.EPS, m.ParentProfit)
+	}
+	for _, row := range f.Shareholders.Counts {
+		fmt.Println(row.Date, row.Count, row.ChangeRate)
+	}
+	return nil
+}
+```
+
+| 分类名 | `protocol` 包常量 | 返回字段 | 常用子字段 |
+|---|---|---|---|
+| 最新提示 | `F10CategoryLatest` | `f.Latest` | `Metrics`、`Questions`、`Announcements`、`News`、`Leaders`、`Blocks`、`Margins`、`Risks` |
+| 公司概况 | `F10CategoryProfile` | `f.Profile` | `CompanyName`、`MainBusiness`、`IssuePrice`、`Employees`、`Research`、`Subsidiaries` |
+| 财务分析 | `F10CategoryFinance` | `f.Finance` | `Metrics`、`Solvency`、`Bank`、`Insurance`、`Broker`、`BalanceSheet`、`Income`、`CashFlow` |
+| 股本结构 | `F10CategoryCapital` | `f.Capital` | `Shares`、`Changes`、`Unlocks`、`Buybacks` |
+| 股东研究 | `F10CategoryShareholders` | `f.Shareholders` | `Control`、`Plans`、`Changes`、`Top`、`Exited`、`Counts`、`Related`、`Funds` |
+| 机构持股 | `F10CategoryInstitutions` | `f.Institutions` | `Summary`、`Holdings`、`Northbound` |
+| 分红融资 | `F10CategoryFinancing` | `f.Financing` | `Summary`、`Dividends`、`Rights`、`Placements`、`Incentives`、`Convertibles` |
+| 高管治理 | `F10CategoryManagement` | `f.Management` | `Changes`、`Managers`、`Appointments`、`Bios` |
+| 资金动向 | `F10CategoryTrading` | `f.Trading` | `Leaders`、`Blocks`、`Margins`、`Flows`、`Lending` |
+| 资本运作 | `F10CategoryOperations` | `f.Operations` | `Funding`、`Projects`、`Transfers`、`Mergers`、`Related`、`Pledges`、`Guarantees`、`Events` |
+| 热点题材 | `F10CategoryTopics` | `f.Topics` | `Concepts`、`Styles`、`Indexes`、`Themes`、`Events`、`Information` |
+| 公司公告 | `F10CategoryAnnouncements` | `f.Announcements` | `Index`、`Items`、`Reports` |
+| 公司报道 | `F10CategoryNews` | `f.News` | `Items` |
+| 经营分析 | `F10CategoryBusiness` | `f.Business` | `MainBusiness`、`Segments`、`Customers`、`Suppliers`、`Review` |
+| 行业分析 | `F10CategoryIndustry` | `f.Industry` | `Name`、`Performance`、`Size`、`Valuation`、`Financials` |
+| 研报评级 | `F10CategoryResearch` | `f.Research` | `Ratings`、`Forecasts`、`Estimates`、`Reports`、`Visits` |
+
+- `f.Categories` 记录本次实际读取的分类、更新日期和小节名称。全量查询时，目录未提供的分类也为 `nil`。有分类但小节暂无数据时，相应列表为空。目录为空、指定分类不存在、正文读不全或解码报错时，返回 `nil, err`。
+- 表格中的字符串保留原文精度和万、亿等后缀，原文空值和占位符 `---` 对应空字符串。单位见字段注释。例如 `Finance.Metrics[].ParentProfit` 为未调整归母净利（万元），`Capital.Shares[].Total` 为万股，`Shareholders.Counts[].Count` 为户数。金额、股数在不同表中的展示单位可能不同。
+- `Finance.Income[].TotalRevenue` 为营业总收入（万元）。HTTP 接口 `lib/f10.GetIncome` 的 `TotalRevenue` 以元计，`Revenue` 表示营业收入。
+- `Shareholders.Plans[].Date` 为增减持计划的最新公告日期。计划的起止日期如有披露，可在 `Details` 中查看。
+- 多张报告期表按原文顺序保留，同一日期可能在年报和季度对照表中重复出现。公告首页索引与含正文的公告记录分开。研报、报道和重大事项中的正文以来源提供的摘要为限。
+- `Other` 保留未识别的分类、小节或扩展指标。可调用 `GetF10Category` 查看该证券的可用分类。目录项的 `Name` 是字符串，可用 `protocol.F10CategoryName(cat.Name)` 传给 `GetF10`。
 
 查询全市场行业归属用 `c.GetTdxHy()`。返回记录的 `TdxHy` 和 `SwHy` 分别表示通达信行业和申万行业。
 

@@ -499,38 +499,68 @@ func (c *StConn) gbbq(i protocol.Instrument) (*protocol.GbbqResp, error) {
 	return result.(*protocol.GbbqResp), nil
 }
 
-// GetCompanyCategory 获取 F10 公司信息分类目录。
-func (c *StConn) GetCompanyCategory(code string) ([]protocol.CompanyCategory, error) {
+// GetF10Category 获取 F10 公司信息分类目录。
+func (c *StConn) GetF10Category(code string) ([]protocol.F10Entry, error) {
 	i, err := standardInstrument(code)
 	if err != nil {
 		return nil, err
 	}
-	return c.companyCategory(i)
+	return c.f10Category(i)
 }
 
-func (c *StConn) companyCategory(i protocol.Instrument) ([]protocol.CompanyCategory, error) {
-	r, err := c.SendFrame(protocol.MCompanyCat.Frame(i.Exchange.Uint8(), i.Code))
+func (c *StConn) f10Category(i protocol.Instrument) ([]protocol.F10Entry, error) {
+	r, err := c.SendFrame(protocol.MF10Category.Frame(i.Exchange.Uint8(), i.Code))
 	if err != nil {
 		return nil, err
 	}
-	return r.([]protocol.CompanyCategory), nil
+	return r.([]protocol.F10Entry), nil
 }
 
-// GetCompanyContent 获取 F10 某分类的文本内容。
-func (c *StConn) GetCompanyContent(code, filename string, start, length uint32) (string, error) {
+// GetF10 读取指定分类，默认按目录顺序串行读取全部分类。
+func (c *StConn) GetF10(code string, categories ...protocol.F10CategoryName) (*protocol.F10, error) {
 	i, err := standardInstrument(code)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return c.companyContent(i, filename, start, length)
+	return c.f10(i, categories)
 }
 
-func (c *StConn) companyContent(i protocol.Instrument, filename string, start, length uint32) (string, error) {
-	r, err := c.SendFrame(protocol.MCompanyContent.Frame(i.Exchange.Uint8(), i.Code, filename, start, length))
+func (c *StConn) f10(i protocol.Instrument, categories []protocol.F10CategoryName) (*protocol.F10, error) {
+	cats, err := c.f10Category(i)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return r.(string), nil
+	if len(cats) == 0 {
+		return nil, fmt.Errorf("%s 的 F10 目录为空", i)
+	}
+	for _, name := range categories {
+		if !slices.ContainsFunc(cats, func(cat protocol.F10Entry) bool { return cat.Name == string(name) }) {
+			return nil, fmt.Errorf("%s 的 F10 目录没有 %q", i, name)
+		}
+	}
+	cache := &protocol.F10Cache{Instrument: i}
+	var out *protocol.F10
+	for _, cat := range cats {
+		if len(categories) != 0 && !slices.Contains(categories, protocol.F10CategoryName(cat.Name)) {
+			continue
+		}
+		cache.Category = cat
+		for {
+			frame, err := cache.Frame()
+			if err != nil {
+				return nil, fmt.Errorf("%s F10 %s: %w", i, cat.Name, err)
+			}
+			r, err := c.SendFrame(frame, cache)
+			if err != nil {
+				return nil, fmt.Errorf("%s F10 %s: %w", i, cat.Name, err)
+			}
+			out = r.(*protocol.F10)
+			if out != nil {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // GetFinanceInfo 获取标的财务/基本面信息（流通股本/总股本/行业/地域/股东户数/财务）。
@@ -833,11 +863,12 @@ func (*StConn) decode(f *protocol.Response, val any) (resp any, err error) {
 	case protocol.TypeFinance:
 		resp, err = protocol.MFinance.Decode(f.Data)
 
-	case protocol.TypeCompanyCat:
-		resp, err = protocol.MCompanyCat.Decode(f.Data)
+	case protocol.TypeF10Category:
+		resp, err = protocol.MF10Category.Decode(f.Data)
 
-	case protocol.TypeCompanyContent:
-		resp, err = protocol.MCompanyContent.Decode(f.Data)
+	case protocol.TypeF10:
+		cache, _ := val.(*protocol.F10Cache)
+		resp, err = protocol.MF10.Decode(f.Data, cache)
 
 	default:
 		err = fmt.Errorf("通讯类型未解析:0x%X", f.Type)

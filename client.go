@@ -573,20 +573,20 @@ func (c *MarketClient) GetCallAuction(code string) (*protocol.CallAuctionResp, e
 	return link.callAuction(i)
 }
 
-func (c *MarketClient) GetCompanyCategory(code string) ([]protocol.CompanyCategory, error) {
+func (c *MarketClient) GetF10Category(code string) ([]protocol.F10Entry, error) {
 	link, i, err := c.standardFor(code)
 	if err != nil {
 		return nil, err
 	}
-	return link.companyCategory(i)
+	return link.f10Category(i)
 }
 
-func (c *MarketClient) GetCompanyContent(code, filename string, start, length uint32) (string, error) {
+func (c *MarketClient) GetF10(code string, categories ...protocol.F10CategoryName) (*protocol.F10, error) {
 	link, i, err := c.standardFor(code)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return link.companyContent(i, filename, start, length)
+	return link.f10(i, categories)
 }
 
 func (c *MarketClient) GetETFCodeAll() ([]string, error) {

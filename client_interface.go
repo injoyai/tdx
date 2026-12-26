@@ -158,10 +158,10 @@ type StClient interface {
 	GetBlockFileRaw(file string) ([]byte, error)
 	// GetCallAuction 获取标准证券的集合竞价快照。Time 仅含报文时分秒 HH:MM:SS，无法据此确定交易日。
 	GetCallAuction(code string) (*protocol.CallAuctionResp, error)
-	// GetCompanyCategory 获取标准证券的 F10 分类目录。
-	GetCompanyCategory(code string) ([]protocol.CompanyCategory, error)
-	// GetCompanyContent 按目录中的文件名、字节偏移和长度获取标准 F10 文本。
-	GetCompanyContent(code, filename string, start, length uint32) (string, error)
+	// GetF10Category 获取标准证券的 F10 分类目录。
+	GetF10Category(code string) ([]protocol.F10Entry, error)
+	// GetF10 将所选分类读入同一个结果，省略分类时读取全部，未读取的分类字段为 nil。
+	GetF10(code string, categories ...protocol.F10CategoryName) (*protocol.F10, error)
 	// GetETFCodeAll 获取沪深基金代码，含 ETF、LOF 和公募 REITs，返回值带市场前缀。
 	GetETFCodeAll() ([]string, error)
 	// GetFinanceInfo 获取标准证券财务信息，不支持可转债。字段单位见 protocol.FinanceInfo。

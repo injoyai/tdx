@@ -127,7 +127,7 @@ return err
 
 对 `*StConn` 调用 `GetInstruments()` 或对 `*ExConn` 调用 `GetFinanceInfo(...)` 会编译失败。`standard.GetQuote("hk.00700")` 用的是公共方法，编译器无法判断字符串中的市场，运行时会在发包前返回协议不匹配错误。
 
-财务和 F10 使用统一证券代码，如 `GetFinanceInfo("sh.600000")`、`GetCompanyCategory("sh.600000")` 和 `GetCompanyContent("sh.600000", filename, start, length)`。`GetTdxHy()` 读取全市场行业归属，无需传入证券代码。
+财务和 F10 使用统一证券代码，如 `GetFinanceInfo("sh.600000")` 和 `GetF10("sh.600000", protocol.F10CategoryShareholders, protocol.F10CategoryInstitutions)`。省略分类时查询[全部 F10 资料](queries.md#结构化-f10)。`GetF10Category` 可查看该证券提供的 F10 目录。`GetTdxHy()` 读取全市场行业归属，无需传入证券代码。
 
 `GetFinanceInfo` 在发送前拒绝可转债查询。响应类型、市场或代码与请求不符，或浮点字段出现 NaN 或无穷值时，返回错误和空结果。指数和基金可能只有部分字段有值。
 

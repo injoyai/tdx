@@ -17,6 +17,7 @@ import (
 
 	"github.com/injoyai/ios/v2/client"
 	"github.com/injoyai/tdx/v2/protocol"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func marketTestClient(t *testing.T, std, ex func([]byte, []byte) []byte) *MarketClient {
@@ -941,7 +942,7 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 					t.Error("wrong finance market or code", b)
 				}
 				return interfaceFinanceResponse(b)
-			case protocol.TypeCompanyCat:
+			case protocol.TypeF10Category:
 				if binary.LittleEndian.Uint16(b) != uint16(market) || string(b[2:8]) != i.Code {
 					t.Error("wrong F10 category market or code", b)
 				}
@@ -952,11 +953,12 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 				binary.LittleEndian.PutUint32(r[146:], 7)
 				binary.LittleEndian.PutUint32(r[150:], 4)
 				return r
-			case protocol.TypeCompanyContent:
+			case protocol.TypeF10:
 				if binary.LittleEndian.Uint16(b) != uint16(market) || string(b[2:8]) != i.Code || string(b[10:18]) != "info.txt" || binary.LittleEndian.Uint32(b[90:]) != 7 || binary.LittleEndian.Uint32(b[94:]) != 4 {
 					t.Error("F10 request changed", b)
 				}
 				r := make([]byte, 16)
+				copy(r, b[:8])
 				binary.LittleEndian.PutUint16(r[10:], 4)
 				copy(r[12:], "info")
 				return r
@@ -1000,14 +1002,13 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 		f.ZongZiChan != 4_500 || f.GuDongRenShu != 6 || f.JingLiRun != 7_500 {
 		t.Fatal(f, err)
 	}
-	cats, err := api.GetCompanyCategory(i.String())
+	cats, err := api.GetF10Category(i.String())
 	if err != nil || len(cats) != 1 || cats[0].Start != 7 || cats[0].Length != 4 {
 		t.Fatal(cats, err)
 	}
-	cat := cats[0]
-	content, err := api.GetCompanyContent(i.QueryCode(), cat.Filename, cat.Start, cat.Length)
-	if err != nil || content != "info" {
-		t.Fatal(content, err)
+	info, err := api.GetF10(i.QueryCode(), protocol.F10CategoryName(cats[0].Name))
+	if err != nil || info.Code != i.Code || len(info.Other) != 1 || info.Other[0].Category != "About" || info.Other[0].Text != "info" {
+		t.Fatal(info, err)
 	}
 	if _, err = api.GetGbbq("sz.000001"); err != nil {
 		t.Fatal(err)
@@ -1019,7 +1020,7 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 	if err != nil || string(raw) != "data" {
 		t.Fatal(raw, err)
 	}
-	if std.Load() != 7 || ex.Load() != 1 {
+	if std.Load() != 8 || ex.Load() != 1 {
 		t.Fatal("wrong routing", std.Load(), ex.Load())
 	}
 	if err = api.Close(); err != nil {
@@ -1028,8 +1029,183 @@ func testClientInterfaceRoutesStandardCapabilities(t *testing.T, i protocol.Inst
 	if _, err = api.GetFinanceInfo(code); err == nil {
 		t.Fatal("closed facade queried finance")
 	}
-	if std.Load() != 7 {
+	if std.Load() != 8 {
 		t.Fatal("query wrote after Close")
+	}
+}
+
+func TestGetF10(t *testing.T) {
+	gbk := func(s string) []byte {
+		b, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	contents := [][]byte{
+		gbk("【1.基本资料】\n│公司名称│示例股份│"),
+		gbk("公司报道☆ ◇600000 示例股份 更新日期：2026-12-26◇\n  2026-12-25 12:30│报道标题\n正文"),
+	}
+	cats := make([]byte, 2+152*len(contents))
+	cats[0] = byte(len(contents))
+	for i, name := range []string{"公司概况", "公司报道"} {
+		cat := cats[2+152*i:]
+		copy(cat, gbk(name))
+		copy(cat[64:], "file.txt")
+		binary.LittleEndian.PutUint32(cat[144:], uint32(100*i))
+		binary.LittleEndian.PutUint32(cat[148:], uint32(len(contents[i])))
+	}
+	var dirs, requests atomic.Int32
+	var c Client = marketTestClient(t, func(h, b []byte) []byte {
+		if protocol.Uint16(h[10:]) == protocol.TypeF10Category {
+			dirs.Add(1)
+			return cats
+		}
+		requests.Add(1)
+		offset := protocol.Uint32(b[90:94])
+		if offset != 0 && offset != 100 {
+			t.Errorf("unexpected offset %d", offset)
+			return nil
+		}
+		payload := contents[offset/100]
+		r := make([]byte, 12+len(payload))
+		copy(r, b[:8])
+		binary.LittleEndian.PutUint16(r[10:], uint16(len(payload)))
+		copy(r[12:], payload)
+		return r
+	}, nil)
+	defer c.Close()
+	f, err := c.GetF10("sh.600000")
+	if err != nil || f.Profile.CompanyName != "示例股份" || len(f.News.Items) != 1 || f.News.Items[0].Title != "报道标题" || len(f.Categories) != 2 || f.Finance != nil {
+		t.Fatal(f, err)
+	}
+	f, err = c.GetF10("sh.600000", protocol.F10CategoryNews)
+	if err != nil || f.Profile != nil || f.News == nil || len(f.News.Items) != 1 || f.News.Items[0].Text != "正文" ||
+		len(f.Categories) != 1 || f.Categories[0].Name != protocol.F10CategoryNews {
+		t.Fatal(f, err)
+	}
+	// 参数顺序和重复项不影响目录顺序，也不会重复请求正文。
+	selected := []protocol.F10CategoryName{protocol.F10CategoryNews, protocol.F10CategoryProfile, protocol.F10CategoryNews}
+	f, err = c.GetF10("sh.600000", selected...)
+	if err != nil || f.Profile == nil || f.News == nil || f.Finance != nil || len(f.Categories) != 2 ||
+		f.Categories[0].Name != protocol.F10CategoryProfile || f.Categories[1].Name != protocol.F10CategoryNews {
+		t.Fatal(f, err)
+	}
+	if f, err = c.GetF10("sh.600000", protocol.F10CategoryProfile, "错误分类"); err == nil || f != nil {
+		t.Fatal(f, err)
+	}
+	if dirs.Load() != 4 || requests.Load() != 5 {
+		t.Fatalf("directories=%d content=%d", dirs.Load(), requests.Load())
+	}
+}
+
+func TestGetF10ProfileSegments(t *testing.T) {
+	gbk := func(s string) []byte {
+		b, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	const start = 100
+	text := gbk("【基本资料】\n│证券代码│600519│公司名称│示例公司│\n【发行和交易】\n│发行价格(元)│31.39│")
+	split := len(gbk("【基本资料】\n│证券代码│600519│公司名称│")) + 1
+	cats := make([]byte, 2+2*152)
+	cats[0] = 2
+	copy(cats[2:], gbk("财务分析"))
+	cat := cats[2+152:]
+	copy(cat, gbk("公司概况"))
+	copy(cat[64:], "600519.txt")
+	binary.LittleEndian.PutUint32(cat[144:], start)
+	binary.LittleEndian.PutUint32(cat[148:], uint32(len(text)))
+
+	for _, mode := range []string{"client", "conn", "SendFrame", "missing", "empty", "oversize", "wrong-code", "wrong-text"} {
+		t.Run(mode, func(t *testing.T) {
+			respond := func(h, b []byte) []byte {
+				if protocol.Uint16(b[:2]) != 1 || string(b[2:8]) != "600519" {
+					t.Error("wrong security")
+				}
+				if protocol.Uint16(h[10:]) == protocol.TypeF10Category {
+					if mode == "missing" {
+						return []byte{0, 0}
+					}
+					return cats
+				}
+				offset := int(protocol.Uint32(b[90:94])) - start
+				if string(b[10:20]) != "600519.txt" || int(protocol.Uint32(b[94:98])) != len(text)-offset ||
+					(offset != 0 && offset != split) {
+					t.Errorf("unexpected request %x", b)
+					return nil
+				}
+				chunk := text[:split]
+				if offset == split {
+					chunk = text[split:]
+					switch mode {
+					case "empty":
+						chunk = nil
+					case "oversize":
+						chunk = text
+					}
+				}
+				r := make([]byte, 12+len(chunk)+1)
+				copy(r, b[:8])
+				binary.LittleEndian.PutUint16(r[10:], uint16(len(chunk)))
+				copy(r[12:], chunk)
+				if mode == "wrong-code" {
+					copy(r[2:], "600000")
+				}
+				if mode == "wrong-text" {
+					copy(r[12:], strings.Replace(string(chunk), "600519", "600000", 1))
+				}
+				return r
+			}
+			if mode == "SendFrame" {
+				c := respondingStConn(t, respond)
+				defer c.Close()
+				cache := &protocol.F10Cache{
+					Instrument: protocol.Instrument{Exchange: protocol.ExchangeSH, Code: "600519"},
+					Category:   protocol.F10Entry{Name: "公司概况", Filename: "600519.txt", Start: start, Length: uint32(len(text))},
+				}
+				for n := 1; n <= 2; n++ {
+					frame, err := cache.Frame()
+					if err != nil {
+						t.Fatal(err)
+					}
+					result, err := c.SendFrame(frame, cache)
+					if err != nil {
+						t.Fatal(err)
+					}
+					f := result.(*protocol.F10)
+					if n == 1 && f != nil {
+						t.Fatalf("首帧尚未收齐，得到 %+v", f)
+					}
+					if n == 2 && (f == nil || f.Profile == nil || f.Profile.CompanyName != "示例公司") {
+						t.Fatalf("第二帧未得到完整的公司概况，得到 %+v", f)
+					}
+				}
+				return
+			}
+			var c StClient
+			if mode == "client" {
+				c = marketTestClient(t, respond, nil)
+			} else {
+				c = respondingStConn(t, respond)
+			}
+			defer c.Close()
+			f, err := c.GetF10("sh.600519", protocol.F10CategoryProfile)
+			if mode != "client" && mode != "conn" {
+				if err == nil || f != nil {
+					t.Fatal(f, err)
+				}
+				return
+			}
+			if err != nil || f == nil || f.Profile == nil || f.Finance != nil || len(f.Categories) != 1 {
+				t.Fatal(f, err)
+			}
+			if p := f.Profile; p.CompanyName != "示例公司" || p.IssuePrice == nil || *p.IssuePrice != 31.39 {
+				t.Fatal(p)
+			}
+		})
 	}
 }
 
@@ -1045,8 +1221,14 @@ func TestClientInterfaceRejectsInvalidStandardRequestsBeforeDial(t *testing.T) {
 	if _, err := unified.GetFinanceInfo("sh/bond.113052"); err == nil {
 		t.Fatal("convertible bond finance accepted")
 	}
-	if _, err := unified.GetCompanyContent("sz.too-long", "a", 0, 1); err == nil {
+	if _, err := unified.GetF10("sz.too-long", protocol.F10CategoryProfile); err == nil {
 		t.Fatal("invalid code accepted")
+	}
+	if _, err := unified.GetF10("hk.00700"); err == nil {
+		t.Fatal("HK F10 accepted")
+	}
+	if _, err := unified.GetF10Category("hk.00700"); err == nil {
+		t.Fatal("HK F10 directory accepted")
 	}
 	if _, err := unified.GetGbbq("us.AAPL"); err == nil {
 		t.Fatal("US equity data accepted")
