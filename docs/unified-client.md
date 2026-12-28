@@ -155,6 +155,7 @@ return err
 | `hk.02800`、`hk/fund.02800`、`hk.00823` | 扩展香港基金 49 |
 | `hk.HSI`、`hk/index.CES120`、`hk.HZ5021` | 扩展港股指数 27 |
 | `us.ANT`、`us.BRK.B`、`us/stock.SHOP` | 扩展美股 74 |
+| `of.000001`、`of/fund.161725` | 扩展开放式基金净值 33，六位数字，保留前导零 |
 | `csi.000300`、`csi.H30533`、`csi.932000CN` | 扩展中证指数 62 |
 | `cni.980015`、`cni/index.98000600`、`cni.CN6050`、`cni.CNT` | 扩展国证指数 102，字母统一大写 |
 | `wi.A_IXIC`、`wi.A_NDX`、`global/index.B_SDAX.K` | 扩展国际指数 12 |
@@ -265,14 +266,14 @@ func addBJIndex(code, name string) error {
 
 `protocol.MarketID` 常量包含预留的市场键。`protocol.Markets()` 只列出已注册的市场键。例如，默认情况下可以引用 `protocol.MarketSGE`，但其 `Info()` 返回的 `bool` 为 `false`。
 
-`MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由、时区和收盘时间。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空。
+`MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由、时区和收盘时间。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。国际指数覆盖多个地区，开放式基金净值仅按估值日期提供，两者的 `TimeZone` 和 `CloseTime` 均为空。
 
 每个“市场 + 品类”组合由一个 `protocol.Market` 对象定义。例如 `sh/stock` 和 `sh/index` 分别声明行情规则，共用 `sh` 路由。内置和应用市场使用同一套[注册与校验规则](#注册行情市场)。所有市场键都有 `Use` 方法，注册时检查目标路由或品类的能力。扩展行情的当日和历史分笔都按具体品种的 `Trade.Nature` 解码方向和成交性质，原始编码保留在 `Extended.Nature`。
 
 
 | 市场 | `TimeZone` | `CloseTime` | `SourceTimeZone` |
 |---|---|---|---|
-| 国内股票、指数、基金、可转债、其他国内品种、板块及当前接入的国内期货 | `Asia/Shanghai` | `15:30` | 留空 |
+| 沪深北各品类、中证指数及当前接入的国内期货 | `Asia/Shanghai` | `15:30` | 留空 |
 | 国证指数（含覆盖港股的指数） | `Asia/Shanghai` | `16:00` | 留空 |
 | 港股、港股指数 | `Asia/Hong_Kong` | `16:10` | 留空 |
 | 美股 | `America/New_York` | `20:00` | `Asia/Shanghai` |
@@ -575,6 +576,7 @@ for _, bar := range days.List {
 - `SecurityOther` 只表示未细分品种。美股市场 74 的名录混有股票、ETF 和指数，SDK 使用 `us/stock` 路由，保留该市场明确声明的换算倍率。对于 `Fields.Volume=false` 的接口（如标准指数分钟 K 线），仍可查询价格，`Volume=0` 表示没有可用的成交量。
 - 标准指数和沪市板块指数的分时与分笔数量槽存放金额，解码分别乘 10,000 和 100 转为元。`Standard.Number`（分时）、`Standard.Volume`（分笔）和统一 `Volume` 均为 0。点位为零时仍保留金额。标准分笔未提供金额时，仅在规则同时声明价格和成交量时按 `Price × Volume` 估算。金额缺失时，`protocol.Trade.Amount` 为 0，`tdx.Trade.Amount` 为 nil。
 - 沪深可转债日线统一请求类型 4，两个日线入口均返回 `Category=9`。日线、分钟 K 线、报价、分时和分笔按每手 10 张解码，周、月、季、年线按千张解码。分时价格按其解码值 ÷100，分笔在协议解码时校准为元/张。报价价格继续按代码表精度换算。
+- 开放式基金净值（市场 33）的日线按估值日返回每份单位净值，倍率为 1。周、月、季、年线的开高低收分别取周期内首个、最高、最低和最后一个单位净值。该字段与累计净值、场内成交价口径不同。无成交量额，`Volume=0`、`Amount=nil`。不支持日内 K 线、报价、分时和分笔。
 - 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。`Extended.Trade` 已从百万股换算为股，`Extended.Amount` 已从百万元换算为元。原始量字段精度为百万股。周线及更长周期提供价格。
 - 国证指数（市场 102）按 `GetCodeAll(protocol.ExchangeCNI)` 返回的代码查询，不自动映射深市指数代码。支持各周期 K 线和一分钟区间查询，不支持报价、分时和分笔。价格为指数点位，日线和日内成交量从百万股换算为股，周月季年线从亿股换算为股，成交额按报文值乘 1,000,000 返回原币种金额。`Extended.Trade` 和 `Extended.Amount` 已换算。分钟量相加可能明显低于日量，查询日成交量请直接使用日线。个别跨市场指数的分钟报文含负金额，SDK 保留源值。
 - 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数，`Extended.Trade` 同样为 0。普通和区间 K 线的 `Extended.Amount` 均已换算为原币种金额。恒指金额对应港股市场成交额，单位为港元。报价、分时与分笔的成交数量接口对该市场返回错误。

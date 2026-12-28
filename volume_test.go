@@ -155,6 +155,43 @@ func TestHKIndexKlineWithoutVolume(t *testing.T) {
 	}
 }
 
+func TestOpenFundNetValue(t *testing.T) {
+	const code = "of.000001"
+	i, err := protocol.ParseInstrument(code)
+	if err != nil || i.Exchange != protocol.ExchangeOF || i.CodeKey() != "of/fund.000001" {
+		t.Fatal(i, err)
+	}
+	for _, input := range []string{"of.12345", "of.12345A", "of/stock.000001"} {
+		if _, _, err := protocol.DecodeCode(input); err == nil {
+			t.Errorf("accepted invalid fund code %q", input)
+		}
+	}
+	const nav = float32(0.9620)
+	c := marketTestClient(t, nil, func(h, b []byte) []byte {
+		if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExBars || b[0] != 33 || string(b[1:7]) != "000001" {
+			t.Errorf("unexpected fund request: %x %x", h, b)
+		}
+		reply := testExtendedBar(20261225)
+		for offset := 24; offset < 40; offset += 4 {
+			binary.LittleEndian.PutUint32(reply[offset:], math.Float32bits(nav))
+		}
+		return reply
+	})
+	for _, period := range []uint8{protocol.TypeKlineDay, protocol.TypeKlineWeek, protocol.TypeKlineMonth, protocol.TypeKlineQuarter, protocol.TypeKlineYear} {
+		r, err := c.GetKline(period, i.CodeKey(), 0, 1)
+		if err != nil || r.Count != 1 {
+			t.Fatal(period, r, err)
+		}
+		bar := r.List[0]
+		if bar.Close != float64(nav) || bar.Volume != 0 || bar.Amount != nil {
+			t.Errorf("period %d: unexpected fund values %+v", period, bar)
+		}
+	}
+	if _, err := c.GetKlineMinute(code, 0, 1); err == nil {
+		t.Error("accepted intraday fund net values")
+	}
+}
+
 func TestCSIAndCNIIndexKlineQuantity(t *testing.T) {
 	for _, tc := range []struct {
 		code      string

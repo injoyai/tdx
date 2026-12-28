@@ -8,6 +8,8 @@ SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连
 
 ## 证券代码格式
 
+开放式基金净值（`ExchangeOF`，33）已内置。请移除应用对该市场的重复注册。`DecodeCode` 现在要求六位数字基金代码，例如 `of.000001` 或 `of/fund.000001`。
+
 国证指数（`ExchangeCNI`，102）已内置。原先自行注册该市场的应用应移除重复注册，改用 `cni.980015` 或 `cni/index.980015`。直接解码扩展 K 线时，`Trade` 和 `Amount` 现按[市场规则](unified-client.md#数据契约)返回股数及原币种金额，请移除手动换算。
 
 SDK 查询中的市场键不区分大小写，规范查询输出使用小写市场键和点分隔符。沪深北默认启用 [`CompactCode` 和 `BareStock`](unified-client.md#市场中间件)，支持简称直拼六位数字，A 股还可省略市场前缀。`600000`、`SH600000`、`SH.600000` 和 `Sh/Stock.600000` 的 `QueryCode()` 均为 `sh.600000`。其他市场和完整市场键必须保留点。
@@ -156,11 +158,9 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 ## 市场默认时区与收盘时间
 
-`protocol.MarketInfo` 新增 `TimeZone string`，由 `MarketID.Info()` 返回市场定义中的 IANA 时区，供调用方调度使用。国内市场及当前国内期货为 `Asia/Shanghai`，港股及港股指数为 `Asia/Hong_Kong`，美股为 `America/New_York`。对应关系及查证来源见 [统一接口文档](unified-client.md)。
+`protocol.MarketInfo` 新增 `TimeZone string` 和 `CloseTime string`，由 `MarketID.Info()` 返回市场的 IANA 时区和当地收盘时间（`HH:MM`，不含延迟），供调用方调度使用。各市场取值见[统一接口文档](unified-client.md)。
 
-已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。国际指数市场 12 跨多个来源地区，`TimeZone` 和 `CloseTime` 留空。
-
-`MarketInfo` 同时新增 `CloseTime string`（当地 `HH:MM`，不含延迟）：国内为 `15:30`，港股股票、基金及指数为 `16:10`，美股为 `20:00`（包含盘后）。
+已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。国际指数（12）和开放式基金净值（33）均已注册，但 `TimeZone` 和 `CloseTime` 留空。
 
 `MarketSpec`、`MarketInfo` 和 `MarketDef` 增加 `SourceTimeZone`，结构体字面量请使用字段名。该字段声明扩展日内 K 线、历史分时及历史分笔的来源时区，统一结果使用市场的 `TimeZone`。自定义市场的时区与[定义标识](#自定义市场的定义标识)共用同一声明。使用示例见 [统一接口文档](unified-client.md)。
 
