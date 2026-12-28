@@ -2,8 +2,6 @@ package market
 
 import "strings"
 
-const MarketInternationalIndex ID = "global/index"
-
 type wiIndex struct{ allCodes }
 
 func (wiIndex) Info() MarketSpec {

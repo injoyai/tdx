@@ -2,8 +2,6 @@ package market
 
 import "strings"
 
-const MarketCNI ID = "cni"
-
 type cniIndex struct{ allCodes }
 
 func (cniIndex) Info() MarketSpec {

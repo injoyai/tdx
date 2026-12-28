@@ -47,7 +47,7 @@ tdx/
 
 ### 市场名称与行情路由
 
-[exchange.go](../protocol/market/exchange.go) 集中定义协议编号、SDK 简称和中文名称。简称统一写成字符串，各市场文件单独定义路由和存储用的 `MarketID` 常量。新增枚举时同步导出 [protocol 常量](../protocol/market.go)。接入已有枚举时，市场文件直接从 `exchangeDefs` 取名称和简称，声明路由、代码规则和量价单位，无需迁移枚举。仅在注册成功后，`Exchange.Route()` 和 `Markets()` 才能查到路由。
+[exchange.go](../protocol/market/exchange.go) 集中定义协议编号、SDK 简称和中文名称。[market.go](../protocol/market/market.go) 集中定义配置和存储用的市场键。两类常量均由 [protocol](../protocol/market.go) 导出。接入已有枚举和市场键的市场时，市场文件直接引用对应常量，从 `exchangeDefs` 取名称和简称，声明路由、代码规则和量价单位。仅在注册成功后，`Exchange.Route()` 和 `Markets()` 才能查到路由。
 
 注册校验全部通过后，注册表同时发布路由和名称索引。[ParseExchange](../protocol/market/exchange.go) 按简称或名称直接查表。共享简称指向首条路由，例如 `hk` 返回港股主板，`港股指数` 返回指数路由。原始协议市场接入统一路由后，以注册的名称替换原名称。
 

@@ -2,8 +2,6 @@ package market
 
 import "regexp"
 
-const MarketCFF ID = "cff"
-
 type cffIndex struct{ future }
 
 // 股指现货用股指品种前缀加成分股数量，区别于合约的 YYMM 和连续代码的 L 序号。

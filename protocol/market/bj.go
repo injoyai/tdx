@@ -1,7 +1,5 @@
 package market
 
-const MarketBJ ID = "bj"
-
 type bj struct{ domestic }
 
 func (bj) Info() MarketSpec {

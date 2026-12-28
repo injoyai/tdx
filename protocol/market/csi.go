@@ -2,8 +2,6 @@ package market
 
 import "strings"
 
-const MarketCSI ID = "csi"
-
 type csiIndex struct{ allCodes }
 
 func (csiIndex) Info() MarketSpec {

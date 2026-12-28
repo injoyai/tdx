@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-const MarketUS ID = "us/stock"
-
 type usOther struct{ allCodes }
 
 func (usOther) Info() MarketSpec {

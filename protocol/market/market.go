@@ -16,6 +16,39 @@ import (
 // ID is a stable market key for configuration and storage.
 type ID string
 
+// 市场键用于配置和存储。常量可在接入行情前定义，已注册的市场键由 Markets 返回。
+const (
+	MarketSH                 ID = "sh"
+	MarketSZ                 ID = "sz"
+	MarketBJ                 ID = "bj"
+	MarketHK                 ID = "hk/stock"
+	MarketHKFund             ID = "hk/fund"
+	MarketHKIndex            ID = "hk/index"
+	MarketCSI                ID = "csi"
+	MarketCNI                ID = "cni"
+	MarketUS                 ID = "us/stock"
+	MarketInternationalIndex ID = "global/index"
+	MarketCFF                ID = "cff"
+	MarketCZC                ID = "czc"
+	MarketDCE                ID = "dce"
+	MarketSHF                ID = "shf"
+	MarketGFE                ID = "gfe"
+	MarketQHZ                ID = "qhz"
+	MarketCZCO               ID = "czco"
+	MarketDCEO               ID = "dceo"
+	MarketSHFO               ID = "shfo"
+	MarketCFFO               ID = "cffo"
+	MarketSHO                ID = "sho"
+	MarketSZO                ID = "szo"
+	MarketOF                 ID = "of"
+	MarketHG                 ID = "hg"
+	MarketNQ                 ID = "nq"
+	MarketSGE                ID = "sge"
+	MarketGFEO               ID = "gfeo"
+	MarketUZ                 ID = "uz"
+	MarketIB                 ID = "ib"
+)
+
 func (m ID) String() string { return string(m) }
 
 // Market 是一个市场品类。共用路由的对象共享代码规范化，按注册顺序匹配规范代码。

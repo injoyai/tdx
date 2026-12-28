@@ -1,7 +1,5 @@
 package market
 
-const MarketQHZ ID = "qhz"
-
 type qhzIndex struct{ allCodes }
 
 func (qhzIndex) Info() MarketSpec {

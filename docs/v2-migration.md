@@ -158,7 +158,7 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 `protocol.MarketInfo` 新增 `TimeZone string`，由 `MarketID.Info()` 返回市场定义中的 IANA 时区，供调用方调度使用。国内市场及当前国内期货为 `Asia/Shanghai`，港股及港股指数为 `Asia/Hong_Kong`，美股为 `America/New_York`。对应关系及查证来源见 [统一接口文档](unified-client.md)。
 
-`MarketID.Info()` 返回 `(MarketInfo, bool)`，未知市场返回空资料及 `false`。国际指数市场 12 跨多个来源地区，`TimeZone` 和 `CloseTime` 留空。
+已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。国际指数市场 12 跨多个来源地区，`TimeZone` 和 `CloseTime` 留空。
 
 `MarketInfo` 同时新增 `CloseTime string`（当地 `HH:MM`，不含延迟）：国内为 `15:30`，港股股票、基金及指数为 `16:10`，美股为 `20:00`（包含盘后）。
 

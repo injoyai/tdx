@@ -2,8 +2,6 @@ package market
 
 import "strings"
 
-const MarketSZ ID = "sz"
-
 type sz struct{ domestic }
 
 func (sz) Info() MarketSpec {

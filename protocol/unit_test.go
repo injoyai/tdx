@@ -143,13 +143,17 @@ func TestParseExchange(t *testing.T) {
 func TestExchangeWithoutRoute(t *testing.T) {
 	for _, tc := range []struct {
 		ex           Exchange
+		id           MarketID
 		number       uint8
 		prefix, name string
 	}{
-		{ExchangeSGE, 46, "sge", "上海黄金日结行情"},
-		{ExchangeUZ, 70, "uz", "扩展市场板块"},
-		{ExchangeIB, 90, "ib", "债券类"},
+		{ExchangeSGE, MarketSGE, 46, "sge", "上海黄金日结行情"},
+		{ExchangeUZ, MarketUZ, 70, "uz", "扩展市场板块"},
+		{ExchangeIB, MarketIB, 90, "ib", "债券类"},
 	} {
+		if _, ok := tc.id.Info(); ok || tc.id.String() != tc.prefix {
+			t.Fatalf("预留市场键 %q 不符或已注册，期望 %q", tc.id, tc.prefix)
+		}
 		if tc.ex.Uint8() != tc.number || tc.ex.String() != tc.prefix || tc.ex.Name() != tc.name {
 			t.Fatalf("市场 %d 的简称或名称不符: %s %s", tc.number, tc.ex, tc.ex.Name())
 		}

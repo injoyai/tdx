@@ -7,12 +7,6 @@ import (
 	"strings"
 )
 
-const (
-	MarketHK      ID = "hk/stock"
-	MarketHKFund  ID = "hk/fund"
-	MarketHKIndex ID = "hk/index"
-)
-
 // 三条港股路由共用代码归属表。Resolve 确认协议编号后，每条路由只有一个品类。
 type hk struct {
 	allCodes

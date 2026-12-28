@@ -263,6 +263,8 @@ func addBJIndex(code, name string) error {
 查询在相关行情请求发出前校验支持范围。报价批量查询先检查全部证券，历史分笔在查询日线前检查分笔支持范围。字段有可用声明时校验对应换算参数，规则中的倍率用于转换已声明的字段。
 
 
+`protocol.MarketID` 常量包含预留的市场键。`protocol.Markets()` 只列出已注册的市场键。例如，默认情况下可以引用 `protocol.MarketSGE`，但其 `Info()` 返回的 `bool` 为 `false`。
+
 `MarketID.Info()` 返回 `(MarketInfo, bool)`，其中包含市场简称、名称、协议路由、时区和收盘时间。`Exchange.Route()` 获取指定协议市场的存储键、协议类型及代码表来源。单地区市场提供 IANA 时区。国际指数覆盖多个地区，`TimeZone` 和 `CloseTime` 为空。
 
 每个“市场 + 品类”组合由一个 `protocol.Market` 对象定义。例如 `sh/stock` 和 `sh/index` 分别声明行情规则，共用 `sh` 路由。内置和应用市场使用同一套[注册与校验规则](#注册行情市场)。所有市场键都有 `Use` 方法，注册时检查目标路由或品类的能力。扩展行情的当日和历史分笔都按具体品种的 `Trade.Nature` 解码方向和成交性质，原始编码保留在 `Extended.Nature`。
