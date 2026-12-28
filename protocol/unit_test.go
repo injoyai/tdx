@@ -89,7 +89,7 @@ func TestFloat32(t *testing.T) {
 
 func TestParseExchange(t *testing.T) {
 	// 数字字符串
-	for _, s := range []string{"0", "1", "2", "44", "8", "9", "31", "74", "62", "102", "38", "47", "28", "29", "30", "66", "27", "33", "7", "4", "5", "6", "67", "42"} {
+	for _, s := range []string{"0", "1", "2", "44", "8", "9", "31", "74", "62", "102", "38", "47", "28", "29", "30", "66", "27", "33", "34", "7", "4", "5", "6", "67", "42"} {
 		ex, err := ParseExchange(s)
 		if err != nil {
 			t.Errorf("ParseExchange(%q) error: %v", s, err)
@@ -105,7 +105,7 @@ func TestParseExchange(t *testing.T) {
 		"sho": ExchangeSHO, "szo": ExchangeSZO, "hk": ExchangeHK, "us": ExchangeUS,
 		"csi": ExchangeCSI, "cni": ExchangeCNI, "hg": ExchangeHG, "cff": ExchangeCFF,
 		"czc": ExchangeCZC, "dce": ExchangeDCE, "shf": ExchangeSHF,
-		"gfe": ExchangeGFE, "of": ExchangeOF,
+		"gfe": ExchangeGFE, "of": ExchangeOF, "fb": ExchangeFB,
 		"cffo": ExchangeCFFO, "czco": ExchangeCZCO, "dceo": ExchangeDCEO,
 		"shfo": ExchangeSHFO, "gfeo": ExchangeGFEO, "qhz": ExchangeQHZ,
 	}
@@ -122,7 +122,7 @@ func TestParseExchange(t *testing.T) {
 	// 中文名称
 	zhExpects := map[string]Exchange{
 		"深圳": ExchangeSZ, "上海": ExchangeSH, "北京": ExchangeBJ, "新三板": ExchangeNQ,
-		"香港交易所": ExchangeHK, "美国股票": ExchangeUS,
+		"香港交易所": ExchangeHK, "美国股票": ExchangeUS, "货币型基金": ExchangeFB,
 	}
 	for s, want := range zhExpects {
 		got, err := ParseExchange(s)
@@ -147,8 +147,31 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		number       uint8
 		prefix, name string
 	}{
+		{ExchangeFE, MarketFE, 10, "fe", "基本汇率"},
+		{ExchangeFX, MarketFX, 11, "fx", "交叉汇率"},
+		{ExchangeCO, MarketCO, 16, "co", "纽约COMEX"},
+		{ExchangeNY, MarketNY, 17, "ny", "纽约NYMEX"},
+		{ExchangeCB, MarketCB, 18, "cb", "芝加哥CBOT"},
+		{ExchangePR, MarketPR, 23, "pr", "香港金融期货"},
+		{ExchangePJ, MarketPJ, 24, "pj", "香港金融期权"},
+		{ExchangePH, MarketPH, 25, "ph", "香港股票期货"},
+		{ExchangePQ, MarketPQ, 26, "pq", "香港股票期权"},
+		{ExchangeHB, MarketHB, 43, "hb", "B股转H股"},
+		{ExchangeKG, MarketKG, 48, "kg", "香港创业板"},
+		{ExchangeGY, MarketGY, 54, "gy", "国债预发行"},
+		{ExchangeTA, MarketTA, 56, "ta", "阳光私募基金"},
+		{ExchangeTB, MarketTB, 57, "tb", "券商集合理财"},
+		{ExchangeTC, MarketTC, 58, "tc", "券商货币理财"},
+		{ExchangeMA, MarketMA, 60, "ma", "主力期货合约"},
+		{ExchangeEG, MarketEG, 65, "eg", "广州套利期货"},
 		{ExchangeUZ, MarketUZ, 70, "uz", "扩展市场板块"},
+		{ExchangeDE, MarketDE, 73, "de", "德国股票"},
+		{ExchangeSE, MarketSE, 78, "se", "新加坡股票"},
 		{ExchangeIB, MarketIB, 90, "ib", "债券类"},
+		{ExchangeFD, MarketFD, 91, "fd", "资金市场"},
+		{ExchangeAP, MarketAP, 98, "ap", "港股暗盘"},
+		{ExchangeCM, MarketCM, 100, "cm", "代码镜像"},
+		{ExchangeMZ, MarketMZ, 105, "mz", "更多其它指数"},
 	} {
 		if _, ok := tc.id.Info(); ok || tc.id.String() != tc.prefix {
 			t.Fatalf("预留市场键 %q 不符或已注册，期望 %q", tc.id, tc.prefix)

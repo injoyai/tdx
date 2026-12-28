@@ -192,6 +192,61 @@ func TestOpenFundNetValue(t *testing.T) {
 	}
 }
 
+func TestMoneyFundYield(t *testing.T) {
+	const code = "fb.005097"
+	i, err := protocol.ParseInstrument("FB/Fund.005097")
+	if err != nil || i.Exchange != protocol.ExchangeFB || i.QueryCode() != code || i.CodeKey() != "fb/fund.005097" {
+		t.Fatal(i, err)
+	}
+	for _, input := range []string{"fb.05097", "fb.0050970", "fb.00509A", "fb/stock.005097", "fb005097"} {
+		if _, _, err := protocol.DecodeCode(input); err == nil {
+			t.Errorf("accepted invalid money fund code %q", input)
+		}
+	}
+	// 005097 截至 2026-12-27（周日）的七日年化收益率，单位为 %。
+	for _, tc := range []struct {
+		period, wire uint8
+		ohlc         [4]float32
+	}{
+		{protocol.TypeKlineDay, 4, [4]float32{1.275, 1.275, 1.275, 1.275}},
+		{protocol.TypeKlineWeek, 5, [4]float32{1.223, 1.280, 1.223, 1.275}},
+		{protocol.TypeKlineMonth, 6, [4]float32{1.235, 1.280, 1.202, 1.275}},
+		{protocol.TypeKlineQuarter, 10, [4]float32{1.277, 1.280, 1.202, 1.275}},
+		{protocol.TypeKlineYear, 11, [4]float32{1.464, 1.581, 1.202, 1.275}},
+	} {
+		c := marketTestClient(t, nil, func(h, b []byte) []byte {
+			if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExBars || b[0] != 34 || string(b[1:7]) != "005097" || b[10] != tc.wire {
+				t.Errorf("unexpected money fund request: %x %x", h, b)
+			}
+			reply := testExtendedBar(20261227)
+			for j, value := range tc.ohlc {
+				binary.LittleEndian.PutUint32(reply[24+4*j:], math.Float32bits(value))
+			}
+			return reply
+		})
+		r, err := c.GetKline(tc.period, code, 0, 1)
+		if err != nil || r.Count != 1 {
+			t.Fatal(tc.period, r, err)
+		}
+		bar := r.List[0]
+		if bar.Time != "2026-12-27" || bar.Volume != 0 || bar.Amount != nil ||
+			bar.Open != float64(tc.ohlc[0]) || bar.High != float64(tc.ohlc[1]) ||
+			bar.Low != float64(tc.ohlc[2]) || bar.Close != float64(tc.ohlc[3]) {
+			t.Errorf("period %d: unexpected money fund yield %+v", tc.period, bar)
+		}
+	}
+	c := marketTestClient(t, nil, func(h, b []byte) []byte {
+		t.Errorf("unexpected intraday money fund request: %x %x", h, b)
+		return nil
+	})
+	if _, err := c.GetKlineMinute(code, 0, 1); err == nil {
+		t.Error("accepted intraday money fund yield")
+	}
+	if _, err := c.GetKlineRange(code, "20261225", "20261225"); err == nil {
+		t.Error("accepted minute range for money fund")
+	}
+}
+
 func TestSHOContract(t *testing.T) {
 	i, err := protocol.ParseInstrument("SHO.10013027")
 	if err != nil || i.Exchange != protocol.ExchangeSHO || i.QueryCode() != "sho.10013027" || i.StorageCode() != "10013027" {
@@ -1067,7 +1122,7 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	if _, err := c.GetQuote("sz.000001", "hk.HSI"); err == nil {
 		t.Fatal("mixed quote batch accepted an unsupported query")
 	}
-	for _, code := range []string{"hk.HSI", "hk.CES120", "wi.A_IXIC"} {
+	for _, code := range []string{"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097"} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },
 			func() error { _, err := c.GetMinute(code); return err },

@@ -9,7 +9,8 @@ import (
 
 type Exchange uint8
 
-// 通达信量化市场类型。枚举仅标识市场，行情可用性由 Route 和品种规则决定。
+// 市场编号取自通达信量化市场类型和扩展行情服务器市场表。
+// 枚举仅标识市场，行情可用性由 Route 和品种规则决定。
 // https://help.tdx.com.cn/quant/docs/markdown/Dict.html
 const (
 	ExchangeSZ     Exchange = 0
@@ -21,7 +22,16 @@ const (
 	ExchangeCFFO   Exchange = 7
 	ExchangeSHO    Exchange = 8
 	ExchangeSZO    Exchange = 9
+	ExchangeFE     Exchange = 10
+	ExchangeFX     Exchange = 11
 	ExchangeWI     Exchange = 12
+	ExchangeCO     Exchange = 16
+	ExchangeNY     Exchange = 17
+	ExchangeCB     Exchange = 18
+	ExchangePR     Exchange = 23
+	ExchangePJ     Exchange = 24
+	ExchangePH     Exchange = 25
+	ExchangePQ     Exchange = 26
 	ExchangeHI     Exchange = 27
 	ExchangeCZC    Exchange = 28
 	ExchangeDCE    Exchange = 29
@@ -29,19 +39,34 @@ const (
 	ExchangeINE    Exchange = ExchangeSHF // 上海能源与上期所共用协议编号
 	ExchangeHK     Exchange = 31
 	ExchangeOF     Exchange = 33
+	ExchangeFB     Exchange = 34
 	ExchangeHG     Exchange = 38
 	ExchangeQHZ    Exchange = 42
+	ExchangeHB     Exchange = 43
 	ExchangeNQ     Exchange = 44
 	ExchangeSGE    Exchange = 46
 	ExchangeCFF    Exchange = 47
+	ExchangeKG     Exchange = 48
 	ExchangeHKFund Exchange = 49
+	ExchangeGY     Exchange = 54
+	ExchangeTA     Exchange = 56
+	ExchangeTB     Exchange = 57
+	ExchangeTC     Exchange = 58
+	ExchangeMA     Exchange = 60
 	ExchangeCSI    Exchange = 62
+	ExchangeEG     Exchange = 65
 	ExchangeGFE    Exchange = 66
 	ExchangeGFEO   Exchange = 67
 	ExchangeUZ     Exchange = 70
+	ExchangeDE     Exchange = 73
 	ExchangeUS     Exchange = 74
+	ExchangeSE     Exchange = 78
 	ExchangeIB     Exchange = 90
+	ExchangeFD     Exchange = 91
+	ExchangeAP     Exchange = 98
+	ExchangeCM     Exchange = 100
 	ExchangeCNI    Exchange = 102
+	ExchangeMZ     Exchange = 105
 )
 
 // 简称和名称在行情接入前即可使用。共享简称只由默认路由声明，
@@ -56,26 +81,50 @@ var exchangeDefs = map[Exchange]struct{ prefix, name string }{
 	ExchangeCFFO:   {"cffo", "中金所期权"},
 	ExchangeSHO:    {"sho", "上海个股期权"},
 	ExchangeSZO:    {"szo", "深圳个股期权"},
+	ExchangeFE:     {"fe", "基本汇率"},
+	ExchangeFX:     {"fx", "交叉汇率"},
 	ExchangeWI:     {"wi", "国际指数"},
+	ExchangeCO:     {"co", "纽约COMEX"},
+	ExchangeNY:     {"ny", "纽约NYMEX"},
+	ExchangeCB:     {"cb", "芝加哥CBOT"},
+	ExchangePR:     {"pr", "香港金融期货"},
+	ExchangePJ:     {"pj", "香港金融期权"},
+	ExchangePH:     {"ph", "香港股票期货"},
+	ExchangePQ:     {"pq", "香港股票期权"},
 	ExchangeHI:     {"", "港股指数"},
 	ExchangeCZC:    {"czc", "郑州期货"},
 	ExchangeDCE:    {"dce", "大连期货"},
 	ExchangeSHF:    {"shf", "上海期货"},
 	ExchangeHK:     {"hk", "香港交易所"},
 	ExchangeOF:     {"of", "开放式基金净值"},
+	ExchangeFB:     {"fb", "货币型基金"},
 	ExchangeHG:     {"hg", "国内宏观指标"},
 	ExchangeQHZ:    {"qhz", "期货类指数"},
+	ExchangeHB:     {"hb", "B股转H股"},
 	ExchangeNQ:     {"nq", "新三板"},
 	ExchangeSGE:    {"sge", "上海黄金日结行情"},
 	ExchangeCFF:    {"cff", "中金期货"},
+	ExchangeKG:     {"kg", "香港创业板"},
 	ExchangeHKFund: {"", "香港基金"},
+	ExchangeGY:     {"gy", "国债预发行"},
+	ExchangeTA:     {"ta", "阳光私募基金"},
+	ExchangeTB:     {"tb", "券商集合理财"},
+	ExchangeTC:     {"tc", "券商货币理财"},
+	ExchangeMA:     {"ma", "主力期货合约"},
 	ExchangeCSI:    {"csi", "中证指数"},
+	ExchangeEG:     {"eg", "广州套利期货"},
 	ExchangeGFE:    {"gfe", "广州期货"},
 	ExchangeGFEO:   {"gfeo", "广州期货期权"},
 	ExchangeUZ:     {"uz", "扩展市场板块"},
+	ExchangeDE:     {"de", "德国股票"},
 	ExchangeUS:     {"us", "美国股票"},
+	ExchangeSE:     {"se", "新加坡股票"},
 	ExchangeIB:     {"ib", "债券类"},
+	ExchangeFD:     {"fd", "资金市场"},
+	ExchangeAP:     {"ap", "港股暗盘"},
+	ExchangeCM:     {"cm", "代码镜像"},
 	ExchangeCNI:    {"cni", "国证指数"},
+	ExchangeMZ:     {"mz", "更多其它指数"},
 }
 
 func defaultExchangeNames() map[string]Exchange {

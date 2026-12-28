@@ -542,7 +542,8 @@ func (c *ExConn) GetMarkets() ([]Exchange, error) {
 		m := &markets[j]
 		shortName := m.ShortName
 		ex := protocol.Exchange(m.Market)
-		if _, ok := ex.Route(); ok {
+		// 标准与扩展协议可使用相同的市场编号。
+		if route, ok := ex.Route(); ok && route.Protocol == protocol.ProtocolExtended {
 			shortName = ex.String()
 		}
 		out = append(out, Exchange{Market: m.Market, Name: m.Name, ShortName: shortName, Protocol: protocol.ProtocolExtended, Extended: m})

@@ -22,7 +22,7 @@ func (m tradeMarket) Rules(i Instrument) (InstrumentRules, error) {
 
 func TestTradeNatureWithoutCode(t *testing.T) {
 	preserveRegistry(t)
-	if TradeNatureOf(48) != TradeHK || TradeNatureOf(ExchangeCFFO) != TradeFutures || TradeNatureOf(ExchangeCZCO) != TradeFutures {
+	if TradeNatureOf(ExchangeKG) != TradeHK || TradeNatureOf(ExchangeCFFO) != TradeFutures || TradeNatureOf(ExchangeCZCO) != TradeFutures {
 		t.Fatal("unexpected trade nature before registration")
 	}
 	for _, tc := range []struct {
@@ -34,7 +34,7 @@ func TestTradeNatureWithoutCode(t *testing.T) {
 		{"tradesingle", 216, []TradeNature{TradeHK}, TradeHK},
 		{"tradeshared", 217, []TradeNature{TradeHK, TradeHK}, TradeHK},
 		{"trademixed", 218, []TradeNature{TradeHK, TradeFutures, TradeHK}, TradeNeutral},
-		{"tradehk", 48, []TradeNature{TradeHK, TradeFutures}, TradeNeutral},
+		{MarketKG, ExchangeKG, []TradeNature{TradeHK, TradeFutures}, TradeNeutral},
 		{"czco", ExchangeCZCO, []TradeNature{TradeHK}, TradeHK},
 	} {
 		if _, ok := tc.id.Exchange(); !ok {

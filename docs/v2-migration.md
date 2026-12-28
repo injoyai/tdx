@@ -8,6 +8,10 @@ SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连
 
 ## 证券代码格式
 
+新增 23 组扩展市场的预留编号和市场键，见[市场码对照表](../README.md#市场码对照表)。这些市场仍需应用注册才能查询行情。已使用自定义市场的应用请核对简称和编号是否配对，例如香港创业板 48 使用 `kg`。同一编号使用其他简称或同一简称绑定其他编号时，注册会失败。
+
+`GetMarkets()` 返回的扩展临时股（编号 1）简称已从 `sh` 修正为服务器返回的 `TP`。标准上海市场仍为 `sh`。缓存市场表时，请用 `Protocol` 和 `Market` 共同区分记录。
+
 广期所商品期权（`ExchangeGFEO`，67）已内置。请移除应用对该市场的重复注册。`DecodeCode` 原先接受的六位数字改为名录中的八位编码，例如 `gfeo.LC924ABL`。按合约名 `LC2702-C-100000` 查找名录条目后，使用 `Instrument.QueryCode()` 查询。直接解码周、月、季、年 K 线时，`Trade` 已从百手换算为手，无需再乘 100。
 
 上期所商品期权（`ExchangeSHFO`，6）已内置。请移除应用对该市场的重复注册。`DecodeCode` 原先接受的六位数字改为名录中的八位编码，例如 `shfo.BR920TBL`。可按合约名 `BR2702-C-19000` 查找名录条目，使用 `Instrument.QueryCode()` 查询。直接解码周、月、季、年 K 线时，`Trade` 已从百手换算为手，无需再乘 100。保留分钟线的夜盘、日盘顺序。
@@ -19,6 +23,8 @@ SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连
 上海黄金日结行情（`ExchangeSGE`，46）已内置。请移除应用对该市场的重复注册，保留合约代码的大小写和标点，例如 `sge.Au99.99`、`sge.Au(T+D)`。直接解码扩展 K 线时，`Trade` 和 `Amount` 已按[市场规则](unified-client.md#数据契约)返回千克和人民币元，无需再次换算。
 
 开放式基金净值（`ExchangeOF`，33）已内置。请移除应用对该市场的重复注册。`DecodeCode` 现在要求六位数字基金代码，例如 `of.000001` 或 `of/fund.000001`。
+
+货币型基金（`ExchangeFB`，34）已内置。请移除应用对该市场的重复注册。使用 `fb.005097` 或 `fb/fund.005097` 查询七日年化收益率，单位为百分数。使用万份收益或单位净值的应用需注意[字段口径](unified-client.md#数据契约)。
 
 国证指数（`ExchangeCNI`，102）已内置。原先自行注册该市场的应用应移除重复注册，改用 `cni.980015` 或 `cni/index.980015`。直接解码扩展 K 线时，`Trade` 和 `Amount` 现按[市场规则](unified-client.md#数据契约)返回股数及原币种金额，请移除手动换算。
 
@@ -170,7 +176,7 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 `protocol.MarketInfo` 新增 `TimeZone string` 和 `CloseTime string`，由 `MarketID.Info()` 返回市场的 IANA 时区和当地收盘时间（`HH:MM`，不含延迟），供调用方调度使用。各市场取值见[统一接口文档](unified-client.md)。
 
-已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。国际指数（12）和开放式基金净值（33）均已注册，但 `TimeZone` 和 `CloseTime` 留空。
+已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。国际指数（12）、开放式基金净值（33）和货币型基金（34）的 `TimeZone` 和 `CloseTime` 留空。
 
 `MarketSpec`、`MarketInfo` 和 `MarketDef` 增加 `SourceTimeZone`，结构体字面量请使用字段名。该字段声明扩展日内 K 线、历史分时及历史分笔的来源时区，统一结果使用市场的 `TimeZone`。自定义市场的时区与[定义标识](#自定义市场的定义标识)共用同一声明。使用示例见 [统一接口文档](unified-client.md)。
 

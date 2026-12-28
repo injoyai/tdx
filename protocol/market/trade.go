@@ -14,7 +14,7 @@ func TradeNatureOf(ex Exchange) TradeNature {
 		return route.tradeNature
 	}
 	switch ex {
-	case 48: // 港股协议编号 48 的原始分笔
+	case ExchangeKG:
 		return TradeHK
 	case ExchangeCFFO, ExchangeCZCO, ExchangeDCEO, ExchangeSHFO, ExchangeGFEO, ExchangeSHO, ExchangeSZO:
 		return TradeFutures

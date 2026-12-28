@@ -160,7 +160,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 
 查询行情时用市场前缀，如 `c.GetQuote("sh.600000")`。查询证券名录时用对应的市场码，如 `c.GetCodeAll(protocol.ExchangeSH)`。数字市场码不能用作证券代码前缀。
 
-下表包含沪深北、2026-12-22 从一台扩展行情服务器查到的全部市场，以及仅在[通达信市场类型枚举](https://help.tdx.com.cn/quant/docs/markdown/Dict.html)中查到的债券类（90）。不同服务器的市场列表可能不同，可用 `tdx.NewClient()` 创建的客户端调用 `c.GetMarkets()` 查看当前列表。
+下表包含沪深北、2026-12-28 从一台扩展行情服务器查到的全部市场，以及仅在[通达信市场类型枚举](https://help.tdx.com.cn/quant/docs/markdown/Dict.html)中查到的债券类（90）。不同服务器的市场列表可能不同，可用 `tdx.NewClient()` 创建的客户端调用 `c.GetMarkets()` 查看当前列表。
 
 ✅ 表示 SDK 默认已接入行情查询，❌ 表示未接入。服务器简称取自扩展行情的 `Extended.ShortName`。查询行情时使用已接入市场的 SDK 简称。
 
@@ -176,54 +176,54 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 中金所期权 | 7 | 扩展 | ✅ | `cffo` | `OJ` | `ExchangeCFFO` | `cffo.IO910669` |
 | 上海个股期权 | 8 | 扩展 | ✅ | `sho` | `QQ` | `ExchangeSHO` | `sho.10013027` |
 | 深圳个股期权 | 9 | 扩展 | ✅ | `szo` | `SQ` | `ExchangeSZO` | `szo.90008243` |
-| 基本汇率 | 10 | 扩展 | ❌ | — | `FE` | — | — |
-| 交叉汇率 | 11 | 扩展 | ❌ | — | `FX` | — | — |
+| 基本汇率 | 10 | 扩展 | ❌ | `fe` | `FE` | `ExchangeFE` | — |
+| 交叉汇率 | 11 | 扩展 | ❌ | `fx` | `FX` | `ExchangeFX` | — |
 | 国际指数 | 12 | 扩展 | ✅ | `wi` | `WI` | `ExchangeWI` | `wi.A_IXIC` |
-| 纽约COMEX | 16 | 扩展 | ❌ | — | `CO` | — | — |
-| 纽约NYMEX | 17 | 扩展 | ❌ | — | `NY` | — | — |
-| 芝加哥CBOT | 18 | 扩展 | ❌ | — | `CB` | — | — |
-| 香港金融期货 | 23 | 扩展 | ❌ | — | `PR` | — | — |
-| 香港金融期权 | 24 | 扩展 | ❌ | — | `PJ` | — | — |
-| 香港股票期货 | 25 | 扩展 | ❌ | — | `PH` | — | — |
-| 香港股票期权 | 26 | 扩展 | ❌ | — | `PQ` | — | — |
+| 纽约COMEX | 16 | 扩展 | ❌ | `co` | `CO` | `ExchangeCO` | — |
+| 纽约NYMEX | 17 | 扩展 | ❌ | `ny` | `NY` | `ExchangeNY` | — |
+| 芝加哥CBOT | 18 | 扩展 | ❌ | `cb` | `CB` | `ExchangeCB` | — |
+| 香港金融期货 | 23 | 扩展 | ❌ | `pr` | `PR` | `ExchangePR` | — |
+| 香港金融期权 | 24 | 扩展 | ❌ | `pj` | `PJ` | `ExchangePJ` | — |
+| 香港股票期货 | 25 | 扩展 | ❌ | `ph` | `PH` | `ExchangePH` | — |
+| 香港股票期权 | 26 | 扩展 | ❌ | `pq` | `PQ` | `ExchangePQ` | — |
 | 港股指数 | 27 | 扩展 | ✅ | `hk` | `FH` | `ExchangeHI` | `hk.HSI`、`hk/index.HSI` |
 | 郑州商品交易所 | 28 | 扩展 | ✅ | `czc` | `QZ` | `ExchangeCZC` | `czc.SR2609` |
 | 大连商品交易所 | 29 | 扩展 | ✅ | `dce` | `QD` | `ExchangeDCE` | `dce.A2609` |
 | 上海期货交易所<br>上海国际能源交易中心 | 30 | 扩展 | ✅ | `shf` | `QS` | `ExchangeSHF`<br>`ExchangeINE` | `shf.cu2609` |
 | 香港主板 | 31 | 扩展 | ✅ | `hk` | `KH` | `ExchangeHK` | `hk/stock.00700` |
 | 开放式基金净值 | 33 | 扩展 | ✅ | `of` | `FU` | `ExchangeOF` | `of.000001` |
-| 货币型基金 | 34 | 扩展 | ❌ | — | `FB` | — | — |
+| 货币型基金 | 34 | 扩展 | ✅ | `fb` | `FB` | `ExchangeFB` | `fb.005097` |
 | 国内宏观指标 | 38 | 扩展 | ❌ | `hg` | `HG` | `ExchangeHG` | — |
 | 期货类指数 | 42 | 扩展 | ✅ | `qhz` | `TI` | `ExchangeQHZ` | `qhz.IMCI` |
-| B股转H股 | 43 | 扩展 | ❌ | — | `HB` | — | — |
+| B股转H股 | 43 | 扩展 | ❌ | `hb` | `HB` | `ExchangeHB` | — |
 | 新三板 | 44 | 扩展 | ❌ | `nq` | `SB` | `ExchangeNQ` | — |
 | 上海黄金 | 46 | 扩展 | ✅ | `sge` | `SG` | `ExchangeSGE` | `sge.Au99.99` |
 | 中国金融期货交易所 | 47 | 扩展 | ✅ | `cff` | `CZ` | `ExchangeCFF` | `cff.IF2609` |
-| 香港创业板 | 48 | 扩展 | ❌ | — | `KG` | — | — |
+| 香港创业板 | 48 | 扩展 | ❌ | `kg` | `KG` | `ExchangeKG` | — |
 | 香港基金 | 49 | 扩展 | ✅ | `hk` | `KT` | `ExchangeHKFund` | `hk/fund.02800` |
-| 国债预发行 | 54 | 扩展 | ❌ | — | `GY` | — | — |
-| 阳光私募基金 | 56 | 扩展 | ❌ | — | `TA` | — | — |
-| 券商集合理财 | 57 | 扩展 | ❌ | — | `TB` | — | — |
-| 券商货币理财 | 58 | 扩展 | ❌ | — | `TC` | — | — |
-| 主力期货合约 | 60 | 扩展 | ❌ | — | `MA` | — | — |
+| 国债预发行 | 54 | 扩展 | ❌ | `gy` | `GY` | `ExchangeGY` | — |
+| 阳光私募基金 | 56 | 扩展 | ❌ | `ta` | `TA` | `ExchangeTA` | — |
+| 券商集合理财 | 57 | 扩展 | ❌ | `tb` | `TB` | `ExchangeTB` | — |
+| 券商货币理财 | 58 | 扩展 | ❌ | `tc` | `TC` | `ExchangeTC` | — |
+| 主力期货合约 | 60 | 扩展 | ❌ | `ma` | `MA` | `ExchangeMA` | — |
 | 中证指数 | 62 | 扩展 | ✅ | `csi` | `ZZ` | `ExchangeCSI` | `csi.000300` |
-| 广州套利期货 | 65 | 扩展 | ❌ | — | `EG` | — | — |
+| 广州套利期货 | 65 | 扩展 | ❌ | `eg` | `EG` | `ExchangeEG` | — |
 | 广州期货交易所 | 66 | 扩展 | ✅ | `gfe` | `QG` | `ExchangeGFE` | `gfe.SI2609` |
 | 广州期货期权 | 67 | 扩展 | ✅ | `gfeo` | `OG` | `ExchangeGFEO` | `gfeo.LC924ABL` |
 | 风控指数 | 68 | 扩展 | ❌ | — | `TZ` | — | — |
 | 华证指数 | 69 | 扩展 | ❌ | — | `BZ` | — | — |
 | 扩展板块指数 | 70 | 扩展 | ❌ | `uz` | `UZ` | `ExchangeUZ` | — |
-| 德国股票 | 73 | 扩展 | ❌ | — | `DE` | — | — |
+| 德国股票 | 73 | 扩展 | ❌ | `de` | `DE` | `ExchangeDE` | — |
 | 美股 | 74 | 扩展 | ✅ | `us` | `US` | `ExchangeUS` | `us.AAPL`、`us.BRK.B` |
-| 新加坡股票 | 78 | 扩展 | ❌ | — | `SE` | — | — |
+| 新加坡股票 | 78 | 扩展 | ❌ | `se` | `SE` | `ExchangeSE` | — |
 | 债券类 | 90 | — | ❌ | `ib` | — | `ExchangeIB` | — |
-| 资金市场 | 91 | 扩展 | ❌ | — | `FD` | — | — |
-| 港股暗盘 | 98 | 扩展 | ❌ | — | `AP` | — | — |
-| 代码镜像 | 100 | 扩展 | ❌ | — | `CM` | — | — |
+| 资金市场 | 91 | 扩展 | ❌ | `fd` | `FD` | `ExchangeFD` | — |
+| 港股暗盘 | 98 | 扩展 | ❌ | `ap` | `AP` | `ExchangeAP` | — |
+| 代码镜像 | 100 | 扩展 | ❌ | `cm` | `CM` | `ExchangeCM` | — |
 | 国证指数 | 102 | 扩展 | ✅ | `cni` | `GZ` | `ExchangeCNI` | `cni.980015` |
-| 更多其它指数 | 105 | 扩展 | ❌ | — | `MZ` | — | — |
+| 更多其它指数 | 105 | 扩展 | ❌ | `mz` | `MZ` | `ExchangeMZ` | — |
 
-市场码需结合协议区分。标准行情的 `1` 是上海证券交易所，扩展行情的 `1` 是临时股。`protocol.ExchangeSH` 只对应上海证券交易所。
+读取 `GetMarkets()` 时请同时使用 `Protocol` 和 `Market` 区分市场。标准行情的 `1` 是上海证券交易所（`sh`），扩展行情的 `1` 是临时股（`TP`）。`protocol.ExchangeSH` 只对应上海证券交易所。
 
 官方枚举把华证指数（`SSI`）列为 68，扩展行情服务器返回的 68 为风控指数、69 为华证指数。表中这两行按服务器列示，SDK 暂未给 `ssi` 分配市场码。
 
@@ -236,6 +236,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 沪深期权分别用 `c.GetCodeAll(protocol.ExchangeSHO)` 和 `c.GetCodeAll(protocol.ExchangeSZO)` 查询名录。用名录中的八位合约编码查询 K 线，例如 `c.GetKlineDay("sho.10013027", 0, 5)`、`c.GetKlineDay("szo.90008243", 0, 5)`。成交量按张返回，周线及以上只精确到百张，见[行情单位](docs/unified-client.md#数据契约)。
 
 开放式基金可用 `c.GetCodeAll(protocol.ExchangeOF)` 查询名录，用 `c.GetKlineDay("of.000001", 0, 5)` 查询单位净值。支持日、周、月、季、年线。
+
+货币型基金可用 `c.GetCodeAll(protocol.ExchangeFB)` 查询名录，用 `c.GetKlineDay("fb.005097", 0, 5)` 查询七日年化收益率。返回值 `1.275` 表示 `1.275%`。支持日、周、月、季、年线，可能包含周末数据。
 
 上海黄金可用 `c.GetCodeAll(protocol.ExchangeSGE)` 查询名录，用 `c.GetKlineDay("sge.Au99.99", 0, 5)` 查询日线。合约代码区分大小写。成交量按千克返回，日线精度为 1 千克，周、月、季、年线精度为 100 千克。
 
