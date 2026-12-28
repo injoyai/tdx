@@ -174,7 +174,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 大连期货期权 | 5 | 扩展 | ❌ | `dceo` | `OD` | `ExchangeDCEO` | — |
 | 上海期货期权 | 6 | 扩展 | ❌ | `shfo` | `OS` | `ExchangeSHFO` | — |
 | 中金所期权 | 7 | 扩展 | ❌ | `cffo` | `OJ` | `ExchangeCFFO` | — |
-| 上海个股期权 | 8 | 扩展 | ❌ | `sho` | `QQ` | `ExchangeSHO` | — |
+| 上海个股期权 | 8 | 扩展 | ✅ | `sho` | `QQ` | `ExchangeSHO` | `sho.10013027` |
 | 深圳个股期权 | 9 | 扩展 | ❌ | `szo` | `SQ` | `ExchangeSZO` | — |
 | 基本汇率 | 10 | 扩展 | ❌ | — | `FE` | — | — |
 | 交叉汇率 | 11 | 扩展 | ❌ | — | `FX` | — | — |
@@ -226,6 +226,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 市场码需结合协议区分。标准行情的 `1` 是上海证券交易所，扩展行情的 `1` 是临时股。`protocol.ExchangeSH` 只对应上海证券交易所。
 
 官方枚举把华证指数（`SSI`）列为 68，扩展行情服务器返回的 68 为风控指数、69 为华证指数。表中这两行按服务器列示，SDK 暂未给 `ssi` 分配市场码。
+
+上海期权可用 `c.GetCodeAll(protocol.ExchangeSHO)` 查询名录，使用其中的八位合约编码查询 K 线，例如 `c.GetKlineDay("sho.10013027", 0, 5)`。成交量按张返回，周线及以上只精确到百张，见[行情单位](docs/unified-client.md#数据契约)。
 
 开放式基金可用 `c.GetCodeAll(protocol.ExchangeOF)` 查询名录，用 `c.GetKlineDay("of.000001", 0, 5)` 查询单位净值。支持日、周、月、季、年线。
 

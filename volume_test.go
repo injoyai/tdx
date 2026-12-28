@@ -192,6 +192,73 @@ func TestOpenFundNetValue(t *testing.T) {
 	}
 }
 
+func TestSHOContract(t *testing.T) {
+	i, err := protocol.ParseInstrument("SHO.10013027")
+	if err != nil || i.Exchange != protocol.ExchangeSHO || i.QueryCode() != "sho.10013027" || i.StorageCode() != "10013027" {
+		t.Fatal(i, err)
+	}
+	rules, ok := i.Rules()
+	if !ok || rules.Trade.Nature != protocol.TradeFutures || rules.Trade.Supported || rules.Quote.Supported || rules.TimeShare.Supported {
+		t.Fatal(rules, ok)
+	}
+	for _, code := range []string{"10013027", "sho.510050", "sho.510050C3M02800", "sho.90007897", "sho.1001302A"} {
+		if _, _, err := protocol.DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid SHO code %q", code)
+		}
+	}
+}
+
+func TestSHOKlineUnits(t *testing.T) {
+	const code = "sho.10013027"
+	for _, tc := range []struct {
+		period, wire  uint8
+		position, raw uint32
+		volume        int64
+	}{
+		{protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 5158, 2, 2},
+		{protocol.TypeKlineDay, protocol.TypeKlineDay2, 4841, 1111, 1111},
+		{protocol.TypeKlineWeek, protocol.TypeKlineWeek, 4841, 11, 1100},
+		{protocol.TypeKlineMonth, protocol.TypeKlineMonth, 4841, 163, 16300},
+		{protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 4841, 163, 16300},
+		{protocol.TypeKlineYear, protocol.TypeKlineYear, 4841, 163, 16300},
+	} {
+		c := marketTestClient(t, nil, func(h, b []byte) []byte {
+			if b[0] != 8 || string(b[1:10]) != "10013027\x00" {
+				t.Errorf("unexpected SHO contract: %x", b)
+			}
+			bar := testExtendedBar(20261228)
+			binary.LittleEndian.PutUint32(bar[40:], tc.position)
+			binary.LittleEndian.PutUint32(bar[44:], tc.raw)
+			if tc.period == protocol.TypeKlineMinute {
+				binary.LittleEndian.PutUint16(bar[20:], (2026-2004)*2048+1228)
+				binary.LittleEndian.PutUint16(bar[22:], 15*60)
+				if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBarsRange {
+					return bar[6:]
+				}
+			}
+			if b[10] != tc.wire {
+				t.Errorf("SHO period = %d, want %d", b[10], tc.wire)
+			}
+			return bar
+		})
+		check := func(r *KlineResp, err error) {
+			t.Helper()
+			if err != nil || r.Count != 1 {
+				t.Fatal(tc.period, r, err)
+			}
+			b := r.List[0]
+			if b.Volume != tc.volume || b.Amount != nil || b.Extended == nil || b.Extended.Trade != tc.volume ||
+				b.Extended.Position != tc.position || b.Extended.Amount != 0 {
+				t.Fatalf("SHO period %d: %+v", tc.period, b)
+			}
+		}
+		check(c.GetKline(tc.period, code, 0, 1))
+		if tc.period == protocol.TypeKlineMinute {
+			check(c.GetKlineRange(code, "20261228", "20261228"))
+		}
+	}
+}
+
 func TestSGEKlineUnits(t *testing.T) {
 	const code = "sge.Au99.99"
 	for _, tc := range []struct {
