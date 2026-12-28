@@ -230,11 +230,20 @@ func TestSZOContract(t *testing.T) {
 }
 
 func TestSZORawQuantities(t *testing.T) {
-	// 按 2026-12-28 的 90008243 报文重建数量槽。注册市场后直接解码仍须保留数量。
+	checkOptionRawQuantities(t, protocol.ExchangeSZO, "90008243")
+}
+
+func TestCFFORawQuantities(t *testing.T) {
+	checkOptionRawQuantities(t, protocol.ExchangeCFFO, "IO910669")
+}
+
+func checkOptionRawQuantities(t *testing.T, ex protocol.Exchange, code string) {
+	t.Helper()
+	// 两个市场用同一组构造数量，检查注册后原始解码仍保留数量槽。
 	frame := func(size int) []byte {
 		b := make([]byte, size)
-		b[0] = 9
-		copy(b[1:], "90008243")
+		b[0] = ex.Uint8()
+		copy(b[1:], code)
 		return b
 	}
 	quote := frame(150)
@@ -255,7 +264,25 @@ func TestSZORawQuantities(t *testing.T) {
 	}
 }
 
-func TestStockOptionKlineUnits(t *testing.T) {
+func TestCFFOContract(t *testing.T) {
+	for _, symbol := range []string{"IO910669", "HO9104BK", "MO9109KH", "IO9C06BT"} {
+		i, err := protocol.ParseInstrument("CFFO." + symbol)
+		if err != nil || i.Exchange != protocol.ExchangeCFFO || i.QueryCode() != "cffo."+symbol || i.StorageCode() != symbol {
+			t.Fatal(i, err)
+		}
+		r, ok := i.Rules()
+		if !ok || r.Trade.Nature != protocol.TradeFutures || r.Quote.Supported || r.TimeShare.Supported || r.Trade.Supported {
+			t.Fatal(r, ok)
+		}
+	}
+	for _, code := range []string{"IO910669", "cffo.IO2701-C-4000", "cffo.IF2701", "cffo.90008243", "cffo.IO91066", "cffo.IO91066!", "cffo.IO9106690", "cffo.io910669"} {
+		if _, _, err := protocol.DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid CFFO code %q", code)
+		}
+	}
+}
+
+func TestOptionKlineUnits(t *testing.T) {
 	for _, tc := range []struct {
 		exchange      protocol.Exchange
 		symbol        string
@@ -263,6 +290,12 @@ func TestStockOptionKlineUnits(t *testing.T) {
 		position, raw uint32
 		volume        int64
 	}{
+		{7, "IO910669", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 13191, 80, 80},
+		{7, "IO910669", protocol.TypeKlineDay, protocol.TypeKlineDay2, 13135, 6917, 6917},
+		{7, "IO910669", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 13135, 69, 6900},
+		{7, "IO910669", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 13135, 851, 85100},
+		{7, "IO910669", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 13135, 933, 93300},
+		{7, "IO910669", protocol.TypeKlineYear, protocol.TypeKlineYear, 13135, 933, 93300},
 		{8, "10013027", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 5158, 2, 2},
 		{8, "10013027", protocol.TypeKlineDay, protocol.TypeKlineDay2, 4841, 1111, 1111},
 		{8, "10013027", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 4841, 11, 1100},

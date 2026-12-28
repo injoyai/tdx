@@ -228,7 +228,7 @@ func TestDecodeCode(t *testing.T) {
 		{"sz/index.399001", ExchangeSZ, "399001"},
 		{"nq.400001", ExchangeNQ, "400001"},
 		{"NQ.400001", ExchangeNQ, "400001"},
-		{"cffo.123456", ExchangeCFFO, "123456"},
+		{"cffo.IO910669", ExchangeCFFO, "IO910669"},
 		{"gfeo.123456", ExchangeGFEO, "123456"},
 		{"sh.000001", ExchangeSH, "000001"}, //上证指数
 		{"sh/block.880741", ExchangeSH, "880741"},
@@ -269,6 +269,7 @@ func TestDecodeCode(t *testing.T) {
 		"sz",          //只有前缀
 		"sh",          //只有前缀
 		"IF2609",      //期货裸合约,无法确定交易所,需显式前缀
+		"cffo.123456", //中金所期权使用名录中的八位编码
 		"shf.6000000", //代码超长
 		"us.1",        //美股不能是纯数字
 		"000001.XX",   //点后缀非交易所
