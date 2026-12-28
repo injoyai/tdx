@@ -208,23 +208,78 @@ func TestSHOContract(t *testing.T) {
 	}
 }
 
-func TestSHOKlineUnits(t *testing.T) {
-	const code = "sho.10013027"
+func TestSZOContract(t *testing.T) {
+	i, err := protocol.ParseInstrument("SZO.90008243")
+	if err != nil || i.Exchange != protocol.ExchangeSZO || i.QueryCode() != "szo.90008243" || i.StorageCode() != "90008243" {
+		t.Fatal(i, err)
+	}
+	rules, ok := i.Rules()
+	if !ok || rules.Trade.Nature != protocol.TradeFutures || rules.Trade.Supported || rules.Quote.Supported || rules.TimeShare.Supported {
+		t.Fatal(rules, ok)
+	}
+	for _, symbol := range []string{"90000001", "91999999", "92000001", "99999999"} {
+		if ex, got, err := protocol.DecodeCode("szo." + symbol); err != nil || ex != protocol.ExchangeSZO || got != symbol {
+			t.Errorf("SZO %s: %v, %q, %v", symbol, ex, got, err)
+		}
+	}
+	for _, code := range []string{"90008243", "szo.159915", "szo.159915C3M002600", "szo.10013027", "szo.9000824A", "szo.90000000", "szo.92000000"} {
+		if _, _, err := protocol.DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid SZO code %q", code)
+		}
+	}
+}
+
+func TestSZORawQuantities(t *testing.T) {
+	// 按 2026-12-28 的 90008243 报文重建数量槽。注册市场后直接解码仍须保留数量。
+	frame := func(size int) []byte {
+		b := make([]byte, size)
+		b[0] = 9
+		copy(b[1:], "90008243")
+		return b
+	}
+	quote := frame(150)
+	binary.LittleEndian.PutUint32(quote[42:], 2306)
+	quote[90], quote[130] = 5, 10
+	if q, err := protocol.MEx.DecodeQuote(quote); err != nil || q.ZongLiang != 2306 || q.BidVol[0] != 5 || q.AskVol[0] != 10 {
+		t.Error(q, err)
+	}
+	minute := frame(12 + 18)
+	minute[10], minute[22] = 1, 56
+	if rows, err := protocol.MEx.DecodeMinute(minute); err != nil || len(rows) != 1 || rows[0].Volume != 56 {
+		t.Error(rows, err)
+	}
+	trade := frame(16 + 16)
+	trade[14], trade[22] = 1, 10
+	if rows, err := protocol.MEx.DecodeTrade(trade, protocol.ExTradeCache{}); err != nil || len(rows) != 1 || rows[0].Volume != 10 {
+		t.Error(rows, err)
+	}
+}
+
+func TestStockOptionKlineUnits(t *testing.T) {
 	for _, tc := range []struct {
+		exchange      protocol.Exchange
+		symbol        string
 		period, wire  uint8
 		position, raw uint32
 		volume        int64
 	}{
-		{protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 5158, 2, 2},
-		{protocol.TypeKlineDay, protocol.TypeKlineDay2, 4841, 1111, 1111},
-		{protocol.TypeKlineWeek, protocol.TypeKlineWeek, 4841, 11, 1100},
-		{protocol.TypeKlineMonth, protocol.TypeKlineMonth, 4841, 163, 16300},
-		{protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 4841, 163, 16300},
-		{protocol.TypeKlineYear, protocol.TypeKlineYear, 4841, 163, 16300},
+		{8, "10013027", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 5158, 2, 2},
+		{8, "10013027", protocol.TypeKlineDay, protocol.TypeKlineDay2, 4841, 1111, 1111},
+		{8, "10013027", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 4841, 11, 1100},
+		{8, "10013027", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 4841, 163, 16300},
+		{8, "10013027", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 4841, 163, 16300},
+		{8, "10013027", protocol.TypeKlineYear, protocol.TypeKlineYear, 4841, 163, 16300},
+		{9, "90008848", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 2014, 1, 1},
+		{9, "90008243", protocol.TypeKlineDay, protocol.TypeKlineDay2, 11542, 2306, 2306},
+		{9, "90008243", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 11542, 23, 2300},
+		{9, "90008243", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 11542, 379, 37900},
+		{9, "90008243", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 11542, 836, 83600},
+		{9, "90008243", protocol.TypeKlineYear, protocol.TypeKlineYear, 11542, 836, 83600},
 	} {
+		code := tc.exchange.String() + "." + tc.symbol
 		c := marketTestClient(t, nil, func(h, b []byte) []byte {
-			if b[0] != 8 || string(b[1:10]) != "10013027\x00" {
-				t.Errorf("unexpected SHO contract: %x", b)
+			if b[0] != tc.exchange.Uint8() || string(b[1:10]) != tc.symbol+"\x00" {
+				t.Errorf("unexpected contract for %s: %x", code, b)
 			}
 			bar := testExtendedBar(20261228)
 			binary.LittleEndian.PutUint32(bar[40:], tc.position)
@@ -233,11 +288,14 @@ func TestSHOKlineUnits(t *testing.T) {
 				binary.LittleEndian.PutUint16(bar[20:], (2026-2004)*2048+1228)
 				binary.LittleEndian.PutUint16(bar[22:], 15*60)
 				if binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBarsRange {
+					if b[10] != protocol.TypeKlineMinute {
+						t.Errorf("%s range period = %d", code, b[10])
+					}
 					return bar[6:]
 				}
 			}
 			if b[10] != tc.wire {
-				t.Errorf("SHO period = %d, want %d", b[10], tc.wire)
+				t.Errorf("%s period = %d, want %d", code, b[10], tc.wire)
 			}
 			return bar
 		})
@@ -249,7 +307,7 @@ func TestSHOKlineUnits(t *testing.T) {
 			b := r.List[0]
 			if b.Volume != tc.volume || b.Amount != nil || b.Extended == nil || b.Extended.Trade != tc.volume ||
 				b.Extended.Position != tc.position || b.Extended.Amount != 0 {
-				t.Fatalf("SHO period %d: %+v", tc.period, b)
+				t.Fatalf("%s period %d: %+v", code, tc.period, b)
 			}
 		}
 		check(c.GetKline(tc.period, code, 0, 1))
