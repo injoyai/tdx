@@ -241,6 +241,10 @@ func TestSHFORawQuantities(t *testing.T) {
 	checkOptionRawQuantities(t, protocol.ExchangeSHFO, "BR920TBL")
 }
 
+func TestGFEORawQuantities(t *testing.T) {
+	checkOptionRawQuantities(t, protocol.ExchangeGFEO, "LC924ABL")
+}
+
 func checkOptionRawQuantities(t *testing.T, ex protocol.Exchange, code string) {
 	t.Helper()
 	// 各市场用同一组构造数量，检查注册后原始解码仍保留数量槽。
@@ -304,6 +308,24 @@ func TestSHFOContract(t *testing.T) {
 	}
 }
 
+func TestGFEOContract(t *testing.T) {
+	for _, symbol := range []string{"LC924ABL", "SI920D48", "PS921I0G", "PD9200AK", "PT9200SX", "LI96300X"} {
+		i, err := protocol.ParseInstrument("GfEo." + symbol)
+		if err != nil || i.Exchange != protocol.ExchangeGFEO || i.QueryCode() != "gfeo."+symbol || i.StorageCode() != symbol {
+			t.Fatal(i, err)
+		}
+		r, ok := i.Rules()
+		if !ok || r.MinuteClockWraps() || r.Trade.Nature != protocol.TradeFutures || r.Quote.Supported || r.TimeShare.Supported || r.Trade.Supported {
+			t.Fatal(r, ok)
+		}
+	}
+	for _, code := range []string{"LC924ABL", "gfeo.LC2702-C-100000", "gfeo.LC2702", "gfeo.90008243", "gfeo.LC924AB", "gfeo.LC924AB!", "gfeo.LC924ABL0", "gfeo.lc924abl"} {
+		if _, _, err := protocol.DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid GFEO code %q", code)
+		}
+	}
+}
+
 func TestOptionKlineUnits(t *testing.T) {
 	for _, tc := range []struct {
 		exchange      protocol.Exchange
@@ -336,6 +358,12 @@ func TestOptionKlineUnits(t *testing.T) {
 		{9, "90008243", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 11542, 379, 37900},
 		{9, "90008243", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 11542, 836, 83600},
 		{9, "90008243", protocol.TypeKlineYear, protocol.TypeKlineYear, 11542, 836, 83600},
+		{67, "LC924ABL", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 27650, 490, 490},
+		{67, "LC924ABL", protocol.TypeKlineDay, protocol.TypeKlineDay2, 27650, 21171, 21171},
+		{67, "LC924ABL", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 27650, 211, 21100},
+		{67, "LC924ABL", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 27650, 5299, 529900},
+		{67, "LC924ABL", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 27650, 5313, 531300},
+		{67, "LC924ABL", protocol.TypeKlineYear, protocol.TypeKlineYear, 27650, 5313, 531300},
 	} {
 		code := tc.exchange.String() + "." + tc.symbol
 		c := marketTestClient(t, nil, func(h, b []byte) []byte {

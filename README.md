@@ -209,7 +209,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 中证指数 | 62 | 扩展 | ✅ | `csi` | `ZZ` | `ExchangeCSI` | `csi.000300` |
 | 广州套利期货 | 65 | 扩展 | ❌ | — | `EG` | — | — |
 | 广州期货交易所 | 66 | 扩展 | ✅ | `gfe` | `QG` | `ExchangeGFE` | `gfe.SI2609` |
-| 广州期货期权 | 67 | 扩展 | ❌ | `gfeo` | `OG` | `ExchangeGFEO` | — |
+| 广州期货期权 | 67 | 扩展 | ✅ | `gfeo` | `OG` | `ExchangeGFEO` | `gfeo.LC924ABL` |
 | 风控指数 | 68 | 扩展 | ❌ | — | `TZ` | — | — |
 | 华证指数 | 69 | 扩展 | ❌ | — | `BZ` | — | — |
 | 扩展板块指数 | 70 | 扩展 | ❌ | `uz` | `UZ` | `ExchangeUZ` | — |
@@ -226,6 +226,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 市场码需结合协议区分。标准行情的 `1` 是上海证券交易所，扩展行情的 `1` 是临时股。`protocol.ExchangeSH` 只对应上海证券交易所。
 
 官方枚举把华证指数（`SSI`）列为 68，扩展行情服务器返回的 68 为风控指数、69 为华证指数。表中这两行按服务器列示，SDK 暂未给 `ssi` 分配市场码。
+
+广期所商品期权可用 `c.GetCodeAll(protocol.ExchangeGFEO)` 查询名录。按 `Name` 查找合约，例如 `LC2702-C-100000`，再用该条目的 `Instrument.QueryCode()` 查询 K 线，例如 `c.GetKlineDay("gfeo.LC924ABL", 0, 5)`。成交量按手返回，周线及以上只精确到百手。
 
 上期所商品期权可用 `c.GetCodeAll(protocol.ExchangeSHFO)` 查询名录。按 `Name` 查找合约，例如 `BR2702-C-19000`，再用该条目的 `Instrument.QueryCode()` 查询 K 线，例如 `c.GetKlineDay("shfo.BR920TBL", 0, 5)`。同一交易日内夜盘排在日盘之前，详见[行情单位](docs/unified-client.md#数据契约)。
 
