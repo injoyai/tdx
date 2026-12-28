@@ -182,9 +182,9 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 纽约COMEX | 16 | 扩展 | ❌ | `co` | `CO` | `ExchangeCO` | — |
 | 纽约NYMEX | 17 | 扩展 | ❌ | `ny` | `NY` | `ExchangeNY` | — |
 | 芝加哥CBOT | 18 | 扩展 | ❌ | `cb` | `CB` | `ExchangeCB` | — |
-| 香港金融期货 | 23 | 扩展 | ❌ | `pr` | `PR` | `ExchangePR` | — |
+| 香港金融期货 | 23 | 扩展 | ✅ | `pr` | `PR` | `ExchangePR` | `pr.HSI2612` |
 | 香港金融期权 | 24 | 扩展 | ❌ | `pj` | `PJ` | `ExchangePJ` | — |
-| 香港股票期货 | 25 | 扩展 | ❌ | `ph` | `PH` | `ExchangePH` | — |
+| 香港股票期货 | 25 | 扩展 | ✅ | `ph` | `PH` | `ExchangePH` | `ph.TCH2612` |
 | 香港股票期权 | 26 | 扩展 | ❌ | `pq` | `PQ` | `ExchangePQ` | — |
 | 港股指数 | 27 | 扩展 | ✅ | `hk` | `FH` | `ExchangeHI` | `hk.HSI`、`hk/index.HSI` |
 | 郑州商品交易所 | 28 | 扩展 | ✅ | `czc` | `QZ` | `ExchangeCZC` | `czc.SR2609` |
@@ -195,7 +195,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 货币型基金 | 34 | 扩展 | ✅ | `fb` | `FB` | `ExchangeFB` | `fb.005097` |
 | 国内宏观指标 | 38 | 扩展 | ❌ | `hg` | `HG` | `ExchangeHG` | — |
 | 期货类指数 | 42 | 扩展 | ✅ | `qhz` | `TI` | `ExchangeQHZ` | `qhz.IMCI` |
-| B股转H股 | 43 | 扩展 | ❌ | `hb` | `HB` | `ExchangeHB` | — |
+| B股转H股 | 43 | 扩展 | ✅ | `hb` | `HB` | `ExchangeHB` | `hb.299883` |
 | 新三板 | 44 | 扩展 | ❌ | `nq` | `SB` | `ExchangeNQ` | — |
 | 上海黄金 | 46 | 扩展 | ✅ | `sge` | `SG` | `ExchangeSGE` | `sge.Au99.99` |
 | 中国金融期货交易所 | 47 | 扩展 | ✅ | `cff` | `CZ` | `ExchangeCFF` | `cff.IF2609` |
@@ -218,7 +218,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 新加坡股票 | 78 | 扩展 | ❌ | `se` | `SE` | `ExchangeSE` | — |
 | 债券类 | 90 | — | ❌ | `ib` | — | `ExchangeIB` | — |
 | 资金市场 | 91 | 扩展 | ❌ | `fd` | `FD` | `ExchangeFD` | — |
-| 港股暗盘 | 98 | 扩展 | ❌ | `ap` | `AP` | `ExchangeAP` | — |
+| 港股暗盘 | 98 | 扩展 | ✅ | `ap` | `AP` | `ExchangeAP` | `ap.03917F`、`ap.03917H` |
 | 代码镜像 | 100 | 扩展 | ❌ | `cm` | `CM` | `ExchangeCM` | — |
 | 国证指数 | 102 | 扩展 | ✅ | `cni` | `GZ` | `ExchangeCNI` | `cni.980015` |
 | 更多其它指数 | 105 | 扩展 | ❌ | `mz` | `MZ` | `ExchangeMZ` | — |
@@ -243,7 +243,13 @@ go run ./examples/GetCodeAll -exchange 2 -all
 
 国证指数支持证券名录和 K 线，例如 `c.GetKlineDay("cni.980015", 0, 5)`。请使用市场 102 的名录代码。成交量精度随周期变化，见[行情单位](docs/unified-client.md#数据契约)。
 
+香港金融期货和股票期货分别用 `c.GetCodeAll(protocol.ExchangePR)`、`c.GetCodeAll(protocol.ExchangePH)` 获取合约。支持 1/5/15/30/60 分钟线和日周月季年线，例如 `c.GetKlineMinute("pr.HSI2612", 0, 10)`。其中股票期货还支持一分钟区间查询。成交量按张返回，周线及以上只精确到百张。暂不支持报价、分时和分笔。香港金融期权和股票期权仅预留编号。
+
 香港创业板使用独立前缀 `kg`。用 `c.GetCodeAll(protocol.ExchangeKG)` 获取名录，用 `c.GetKlineMinute("kg.08017", 0, 10)` 查询最近 10 根一分钟线。代码保留前导零。
+
+B股转H股使用 `c.GetCodeAll(protocol.ExchangeHB)` 名录中的六位代码，例如 `hb.299883`。查询时保留 `hb` 前缀。
+
+港股暗盘用 `c.GetCodeAll(protocol.ExchangeAP)` 查询当期名录。保留五位数字和券商后缀，例如 `ap.03917F`（富途）和 `ap.03917H`（辉立）。两家分别成交，价格和数量可能不同。分钟线使用分页查询。
 
 香港主板、香港基金和港股指数共用前缀 `hk`。用 `hk.00700`、`hk.02800` 等五位数字简写查询行情时，客户端根据证券归属选择市场码 `31` 或 `49`。期货示例请换成所需合约。
 

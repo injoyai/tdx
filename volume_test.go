@@ -113,26 +113,37 @@ func TestForeignIndexTickVolumeRejected(t *testing.T) {
 	}
 }
 
-func TestHongKongGEMKline(t *testing.T) {
-	// 捷利交易宝 2026-12-28 的原始量额。当天为周一，周线与日线覆盖相同交易。
-	const code = "kg.08017"
+func TestHongKongStockKlineUnits(t *testing.T) {
+	// 2026-12-28 为周一，样本的周线与日线覆盖相同交易，数量单位不同。
 	for _, tc := range []struct {
+		exchange     protocol.Exchange
+		symbol       string
 		period, wire uint8
 		raw          uint32
 		shares       int64
 		amount       float32
 	}{
-		{protocol.TypeKlineMinute, 8, 20_000, 20_000, 20_740},
-		{protocol.TypeKlineDay, 4, 1_196_000, 1_196_000, 1_287_940},
-		{protocol.TypeKlineWeek, 5, 11_960, 1_196_000, 1_287_940},
-		{protocol.TypeKlineMonth, 6, 119_497, 11_949_700, 11_527_416},
-		{protocol.TypeKlineQuarter, 10, 313_058, 31_305_800, 29_643_806},
-		{protocol.TypeKlineYear, 11, 3_318_140, 331_814_000, 419_282_304},
+		{48, "08017", protocol.TypeKlineMinute, 8, 20_000, 20_000, 20_740},
+		{48, "08017", protocol.TypeKlineDay, 4, 1_196_000, 1_196_000, 1_287_940},
+		{48, "08017", protocol.TypeKlineWeek, 5, 11_960, 1_196_000, 1_287_940},
+		{48, "08017", protocol.TypeKlineMonth, 6, 119_497, 11_949_700, 11_527_416},
+		{48, "08017", protocol.TypeKlineQuarter, 10, 313_058, 31_305_800, 29_643_806},
+		{48, "08017", protocol.TypeKlineYear, 11, 3_318_140, 331_814_000, 419_282_304},
+		{43, "299883", protocol.TypeKlineMinute, 8, 212_700, 212_700, 546_104},
+		{43, "299883", protocol.TypeKlineDay, 4, 30_685_100, 30_685_100, 84_201_824},
+		{43, "299883", protocol.TypeKlineWeek, 5, 306_851, 30_685_100, 84_201_824},
+		{98, "03917F", protocol.TypeKlineDay, 4, 2_261_500, 2_261_500, 21_447_148},
+		{98, "03917F", protocol.TypeKlineWeek, 5, 22_615, 2_261_500, 21_447_148},
+		{98, "03917H", protocol.TypeKlineDay, 4, 2_453_500, 2_453_500, 22_600_000},
+		{98, "03917H", protocol.TypeKlineWeek, 5, 24_535, 2_453_500, 22_600_000},
 	} {
+		code := tc.exchange.String() + "." + tc.symbol
 		c := marketTestClient(t, nil, func(h, b []byte) []byte {
 			window := binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBarsRange
-			if b[0] != 48 || string(b[1:6]) != "08017" || (!window && b[10] != tc.wire) || (window && b[10] != 7) {
-				t.Errorf("unexpected GEM request: %x %x", h, b)
+			var symbol [9]byte
+			copy(symbol[:], tc.symbol)
+			if b[0] != tc.exchange.Uint8() || [9]byte(b[1:10]) != symbol || (!window && b[10] != tc.wire) || (window && b[10] != 7) {
+				t.Errorf("unexpected request for %s: %x %x", code, h, b)
 			}
 			bar := testExtendedBar(20261228)
 			if protocol.IsIntraday(b[10]) {
@@ -148,13 +159,13 @@ func TestHongKongGEMKline(t *testing.T) {
 		})
 		check := func(r *KlineResp, err error) {
 			t.Helper()
-			if err != nil || r.Count != 1 || r.Instrument.Exchange != protocol.ExchangeKG {
+			if err != nil || r.Count != 1 || r.Instrument.Exchange != tc.exchange || r.Instrument.Code != tc.symbol {
 				t.Fatal(tc.period, r, err)
 			}
 			bar := r.List[0]
 			if bar.Volume != tc.shares || bar.Amount == nil || *bar.Amount != float64(tc.amount) ||
 				bar.Extended == nil || bar.Extended.Trade != tc.shares || bar.Extended.Amount != *bar.Amount {
-				t.Errorf("period %d: unexpected GEM values %+v", tc.period, bar)
+				t.Errorf("%s period %d: unexpected values %+v", code, tc.period, bar)
 			}
 		}
 		check(c.GetKline(tc.period, code, 0, 1))
@@ -432,7 +443,7 @@ func TestGFEOContract(t *testing.T) {
 	}
 }
 
-func TestOptionKlineUnits(t *testing.T) {
+func TestDerivativeKlineUnits(t *testing.T) {
 	for _, tc := range []struct {
 		exchange      protocol.Exchange
 		symbol        string
@@ -464,6 +475,18 @@ func TestOptionKlineUnits(t *testing.T) {
 		{9, "90008243", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 11542, 379, 37900},
 		{9, "90008243", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 11542, 836, 83600},
 		{9, "90008243", protocol.TypeKlineYear, protocol.TypeKlineYear, 11542, 836, 83600},
+		{23, "HSI2612", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 79174, 19172, 19172},
+		{23, "HSI2612", protocol.TypeKlineDay, protocol.TypeKlineDay2, 79174, 109883, 109883},
+		{23, "HSI2612", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 109533, 3744, 374400},
+		{23, "HSI2612", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 142576, 5008, 500800},
+		{23, "HSI2612", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 10057, 163, 16300},
+		{23, "HSI2612", protocol.TypeKlineYear, protocol.TypeKlineYear, 764, 5, 500},
+		{25, "TCH2612", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 799, 11, 11},
+		{25, "TCH2612", protocol.TypeKlineDay, protocol.TypeKlineDay2, 799, 333, 333},
+		{25, "TCH2612", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 799, 3, 300},
+		{25, "TCH2612", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 799, 47, 4700},
+		{25, "TCH2612", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 799, 114, 11400},
+		{25, "TCH2612", protocol.TypeKlineYear, protocol.TypeKlineYear, 799, 115, 11500},
 		{67, "LC924ABL", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 27650, 490, 490},
 		{67, "LC924ABL", protocol.TypeKlineDay, protocol.TypeKlineDay2, 27650, 21171, 21171},
 		{67, "LC924ABL", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 27650, 211, 21100},
@@ -473,7 +496,9 @@ func TestOptionKlineUnits(t *testing.T) {
 	} {
 		code := tc.exchange.String() + "." + tc.symbol
 		c := marketTestClient(t, nil, func(h, b []byte) []byte {
-			if b[0] != tc.exchange.Uint8() || string(b[1:10]) != tc.symbol+"\x00" {
+			var symbol [9]byte
+			copy(symbol[:], tc.symbol)
+			if b[0] != tc.exchange.Uint8() || [9]byte(b[1:10]) != symbol {
 				t.Errorf("unexpected contract for %s: %x", code, b)
 			}
 			bar := testExtendedBar(20261228)
@@ -507,7 +532,14 @@ func TestOptionKlineUnits(t *testing.T) {
 		}
 		check(c.GetKline(tc.period, code, 0, 1))
 		if tc.period == protocol.TypeKlineMinute {
-			check(c.GetKlineRange(code, "20261228", "20261228"))
+			r, err := c.GetKlineRange(code, "20261228", "20261228")
+			if tc.exchange == protocol.ExchangePR {
+				if err == nil {
+					t.Fatalf("%s 不应接受区间查询", code)
+				}
+			} else {
+				check(r, err)
+			}
 		}
 	}
 }
