@@ -34,7 +34,8 @@ func TestTradeNatureWithoutCode(t *testing.T) {
 		{"tradesingle", 216, []TradeNature{TradeHK}, TradeHK},
 		{"tradeshared", 217, []TradeNature{TradeHK, TradeHK}, TradeHK},
 		{"trademixed", 218, []TradeNature{TradeHK, TradeFutures, TradeHK}, TradeNeutral},
-		{MarketKG, ExchangeKG, []TradeNature{TradeHK, TradeFutures}, TradeNeutral},
+		{MarketKG, ExchangeKG, []TradeNature{TradeHK}, TradeHK},
+		{MarketDCEO, ExchangeDCEO, []TradeNature{TradeHK, TradeFutures}, TradeNeutral},
 		{"czco", ExchangeCZCO, []TradeNature{TradeHK}, TradeHK},
 	} {
 		if _, ok := tc.id.Exchange(); !ok {

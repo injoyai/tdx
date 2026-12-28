@@ -157,7 +157,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		{ExchangePH, MarketPH, 25, "ph", "香港股票期货"},
 		{ExchangePQ, MarketPQ, 26, "pq", "香港股票期权"},
 		{ExchangeHB, MarketHB, 43, "hb", "B股转H股"},
-		{ExchangeKG, MarketKG, 48, "kg", "香港创业板"},
 		{ExchangeGY, MarketGY, 54, "gy", "国债预发行"},
 		{ExchangeTA, MarketTA, 56, "ta", "阳光私募基金"},
 		{ExchangeTB, MarketTB, 57, "tb", "券商集合理财"},
@@ -189,6 +188,31 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		}
 		if _, _, err := DecodeCode(tc.prefix + ".123456"); err == nil {
 			t.Fatalf("%s 未定义证券代码规则，不应默认接受六位数字", tc.prefix)
+		}
+	}
+}
+
+func TestHongKongGEM(t *testing.T) {
+	route, ok := ExchangeKG.Route()
+	if !ok || route.ID != MarketKG || route.Exchange != 48 || route.Name != "香港创业板" ||
+		route.Protocol != ProtocolExtended || route.CodeSource != CodeListExtended || route.Snapshot || route.QuoteListCategory != 2 {
+		t.Fatal(route, ok)
+	}
+	for _, name := range []string{"kg", "48", route.Name} {
+		if ex, err := ParseExchange(name); err != nil || ex != ExchangeKG {
+			t.Fatal(name, ex, err)
+		}
+	}
+	for _, code := range []string{"kg.08017", "KG/Stock.08017"} {
+		i, err := ParseInstrument(code)
+		if err != nil || i.Exchange != ExchangeKG || i.Kind() != SecurityStock || i.QueryCode() != "kg.08017" ||
+			i.CodeKey() != "kg/stock.08017" || i.StorageCode() != "08017" {
+			t.Fatal(code, i, err)
+		}
+	}
+	for _, code := range []string{"kg.8017", "kg.008017", "kg.0801A", "kg.HSI", "kg/fund.08017", "kg08017", "08017", "48.08017"} {
+		if _, _, err := DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid GEM code %q", code)
 		}
 	}
 }

@@ -113,6 +113,57 @@ func TestForeignIndexTickVolumeRejected(t *testing.T) {
 	}
 }
 
+func TestHongKongGEMKline(t *testing.T) {
+	// 捷利交易宝 2026-12-28 的原始量额。当天为周一，周线与日线覆盖相同交易。
+	const code = "kg.08017"
+	for _, tc := range []struct {
+		period, wire uint8
+		raw          uint32
+		shares       int64
+		amount       float32
+	}{
+		{protocol.TypeKlineMinute, 8, 20_000, 20_000, 20_740},
+		{protocol.TypeKlineDay, 4, 1_196_000, 1_196_000, 1_287_940},
+		{protocol.TypeKlineWeek, 5, 11_960, 1_196_000, 1_287_940},
+		{protocol.TypeKlineMonth, 6, 119_497, 11_949_700, 11_527_416},
+		{protocol.TypeKlineQuarter, 10, 313_058, 31_305_800, 29_643_806},
+		{protocol.TypeKlineYear, 11, 3_318_140, 331_814_000, 419_282_304},
+	} {
+		c := marketTestClient(t, nil, func(h, b []byte) []byte {
+			window := binary.LittleEndian.Uint16(h[10:]) == protocol.TypeExBarsRange
+			if b[0] != 48 || string(b[1:6]) != "08017" || (!window && b[10] != tc.wire) || (window && b[10] != 7) {
+				t.Errorf("unexpected GEM request: %x %x", h, b)
+			}
+			bar := testExtendedBar(20261228)
+			if protocol.IsIntraday(b[10]) {
+				binary.LittleEndian.PutUint16(bar[20:], (2026-2004)*2048+1228)
+				binary.LittleEndian.PutUint16(bar[22:], 16*60)
+			}
+			binary.LittleEndian.PutUint32(bar[40:], math.Float32bits(tc.amount))
+			binary.LittleEndian.PutUint32(bar[44:], tc.raw)
+			if window {
+				return bar[6:]
+			}
+			return bar
+		})
+		check := func(r *KlineResp, err error) {
+			t.Helper()
+			if err != nil || r.Count != 1 || r.Instrument.Exchange != protocol.ExchangeKG {
+				t.Fatal(tc.period, r, err)
+			}
+			bar := r.List[0]
+			if bar.Volume != tc.shares || bar.Amount == nil || *bar.Amount != float64(tc.amount) ||
+				bar.Extended == nil || bar.Extended.Trade != tc.shares || bar.Extended.Amount != *bar.Amount {
+				t.Errorf("period %d: unexpected GEM values %+v", tc.period, bar)
+			}
+		}
+		check(c.GetKline(tc.period, code, 0, 1))
+		if tc.period == protocol.TypeKlineMinute {
+			check(c.GetKlineRange(code, "20261228", "20261228"))
+		}
+	}
+}
+
 func TestHKIndexKlineWithoutVolume(t *testing.T) {
 	const rawAmount float32 = 198051.5625 // 恒指 2026-11-17 日线的报文金额，单位百万港元。
 	c := marketTestClient(t, nil, func(h, b []byte) []byte {

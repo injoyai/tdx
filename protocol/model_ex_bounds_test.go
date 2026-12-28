@@ -194,9 +194,10 @@ func TestExTradeSecondsByNature(t *testing.T) {
 
 func TestExRawQuantities(t *testing.T) {
 	// 未注册市场只有报文数量，不能当作已声明缺量的指数。
+	const unregistered = 219
 	frame := func(header, size int) []byte {
 		b := make([]byte, header+size)
-		b[0] = 48
+		b[0] = unregistered
 		copy(b[1:], "00700")
 		b[header-2] = 1
 		return b
@@ -204,7 +205,7 @@ func TestExRawQuantities(t *testing.T) {
 	trade := frame(16, 16)
 	trade[22] = 17
 	binary.LittleEndian.PutUint16(trade[30:], 256)
-	if rows, err := MEx.DecodeTrade(trade, ExTradeCache{}); err != nil || len(rows) != 1 || rows[0].Volume != 17 || rows[0].Direction != -1 {
+	if rows, err := MEx.DecodeTrade(trade, ExTradeCache{}); err != nil || len(rows) != 1 || rows[0].Volume != 17 || rows[0].Direction != 0 {
 		t.Error(rows, err)
 	}
 	rule := TickRule{Fields: Fields{Volume: true}, VolumeScale: 10}
@@ -217,12 +218,12 @@ func TestExRawQuantities(t *testing.T) {
 		t.Error(rows, err)
 	}
 	quote := make([]byte, 150)
-	quote[0], quote[42], quote[90] = 48, 17, 5
+	quote[0], quote[42], quote[90] = unregistered, 17, 5
 	if q, err := MEx.DecodeQuote(quote); err != nil || q.ZongLiang != 17 || q.BidVol[0] != 5 {
 		t.Error(q, err)
 	}
 	list := make([]byte, 302)
-	list[0], list[2], list[44] = 1, 48, 17
+	list[0], list[2], list[44] = 1, unregistered, 17
 	if rows, err := MEx.DecodeQuoteList(list, ExQuoteListCache{Category: 2}); err != nil || len(rows) != 1 || rows[0].ZongLiang != 17 {
 		t.Error(rows, err)
 	}
@@ -255,7 +256,9 @@ func TestExTradeNatureOverride(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Direction != 0 || rows[0].NatureName != "" || rows[0].Nature != 256 {
 		t.Fatal("explicit neutral", rows, err)
 	}
-	rows, err = MEx.DecodeHistTrade(b, ExTradeCache{Market: 48})
+	b[0] = ExchangeKG.Uint8()
+	copy(b[1:], "08017")
+	rows, err = MEx.DecodeHistTrade(b, ExTradeCache{})
 	if err != nil || len(rows) != 1 || rows[0].Direction != -1 || rows[0].NatureName != "S" {
 		t.Fatal("raw HK market", rows, err)
 	}
