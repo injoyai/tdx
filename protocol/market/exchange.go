@@ -27,8 +27,6 @@ func (e Exchange) rawPrefix() string {
 		return "sho"
 	case ExchangeSZO:
 		return "szo"
-	case ExchangeCNI:
-		return "cni"
 	case ExchangeHG:
 		return "hg"
 	case ExchangeOF:
@@ -63,8 +61,6 @@ func (e Exchange) rawName() string {
 		return "上海个股期权"
 	case ExchangeSZO:
 		return "深圳个股期权"
-	case ExchangeCNI:
-		return "国证指数"
 	case ExchangeHG:
 		return "国内宏观指标"
 	case ExchangeOF:
@@ -130,7 +126,7 @@ func ParseExchange(s string) (Exchange, error) {
 var rawExchanges = []Exchange{
 	ExchangeNQ, ExchangeSHO, ExchangeSZO, ExchangeCFFO, ExchangeCZCO,
 	ExchangeDCEO, ExchangeSHFO, ExchangeGFEO, ExchangeOF,
-	ExchangeHG, ExchangeCNI,
+	ExchangeHG,
 }
 
 // 原始协议市场在接入统一路由前也可以按简称和名称查询。
@@ -150,8 +146,7 @@ const (
 	ExchangeSHO Exchange = 8  //上海个股期权
 	ExchangeSZO Exchange = 9  //深圳个股期权
 
-	ExchangeCNI Exchange = 102 //国证指数
-	ExchangeHG  Exchange = 38  //国内宏观指标
+	ExchangeHG Exchange = 38 //国内宏观指标
 
 	ExchangeOF   Exchange = 33 //开放式基金净值
 	ExchangeCFFO Exchange = 7  //中金所期权

@@ -155,10 +155,10 @@ func TestHKIndexKlineWithoutVolume(t *testing.T) {
 	}
 }
 
-func TestCSIIndexKlineQuantity(t *testing.T) {
-	const code = "csi.000300"
+func TestCSIAndCNIIndexKlineQuantity(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
+		code      string
+		exchange  protocol.Exchange
 		period    uint8
 		minute    uint16
 		rawVolume uint32
@@ -166,14 +166,17 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 		volume    int64
 		amount    float64
 	}{
-		{"day", protocol.TypeKlineDay2, 0, 15995, 371397.59375, 15_995_000_000, 371_397_593_750},
-		{"minute", protocol.TypeKlineMinute2, 15 * 60, 339, 6430.875, 339_000_000, 6_430_875_000},
-		{"zero minute", protocol.TypeKlineMinute2, 14*60 + 59, 0, 0, 0, 0},
+		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineDay2, 0, 15995, 371397.59375, 15_995_000_000, 371_397_593_750},
+		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineMinute2, 15 * 60, 339, 6430.875, 339_000_000, 6_430_875_000},
+		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineMinute2, 14*60 + 59, 0, 0, 0, 0},
+		{"cni.980015", protocol.ExchangeCNI, protocol.TypeKlineDay2, 0, 507, 17054.236328125, 507_000_000, 17_054_236_328.125},
+		{"cni.980015", protocol.ExchangeCNI, protocol.TypeKlineMinute2, 9*60 + 31, 12, 516.6134033203125, 12_000_000, 516_613_403.3203125},
+		{"cni.980015", protocol.ExchangeCNI, protocol.TypeKlineWeek, 0, 28, 109450.5, 2_800_000_000, 109_450_500_000},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.code, func(t *testing.T) {
 			c := marketTestClient(t, nil, func(h, request []byte) []byte {
-				if request[0] != byte(protocol.ExchangeCSI) || string(request[1:7]) != "000300" {
-					t.Errorf("CSI request routed incorrectly: %x", request)
+				if request[0] != byte(tc.exchange) || strings.TrimRight(string(request[1:10]), "\x00") != strings.SplitN(tc.code, ".", 2)[1] {
+					t.Errorf("index request routed incorrectly: %x", request)
 				}
 				reply := testExtendedBar(20261126)
 				binary.LittleEndian.PutUint32(reply[40:44], math.Float32bits(tc.rawAmount))
@@ -186,7 +189,7 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 					return reply[6:]
 				}
 				if request[10] != tc.period {
-					t.Errorf("CSI request category = %d, want %d", request[10], tc.period)
+					t.Errorf("index request category = %d, want %d", request[10], tc.period)
 				}
 				return reply
 			})
@@ -198,12 +201,12 @@ func TestCSIIndexKlineQuantity(t *testing.T) {
 				row := r.List[0]
 				if row.Volume != tc.volume || row.Extended == nil || row.Extended.Trade != tc.volume ||
 					row.Amount == nil || *row.Amount != tc.amount || row.Extended.Amount != tc.amount {
-					t.Fatalf("CSI quantity = %+v, want volume %d and amount %f", row, tc.volume, tc.amount)
+					t.Fatalf("index quantity = %+v, want volume %d and amount %f", row, tc.volume, tc.amount)
 				}
 			}
-			check(c.GetKline(tc.period, code, 0, 1))
+			check(c.GetKline(tc.period, tc.code, 0, 1))
 			if tc.minute != 0 {
-				check(c.GetKlineRange(code, "20261126", "20261126"))
+				check(c.GetKlineRange(tc.code, "20261126", "20261126"))
 			}
 		})
 	}

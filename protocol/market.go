@@ -58,6 +58,7 @@ const (
 	MarketHKFund             = market.MarketHKFund
 	MarketHKIndex            = market.MarketHKIndex
 	MarketCSI                = market.MarketCSI
+	MarketCNI                = market.MarketCNI
 	MarketUS                 = market.MarketUS
 	MarketInternationalIndex = market.MarketInternationalIndex
 	MarketCFF                = market.MarketCFF

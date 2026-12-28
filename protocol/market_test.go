@@ -26,6 +26,7 @@ func TestMarketTimeZones(t *testing.T) {
 		{MarketBJ, "Asia/Shanghai", "15:30", 8 * 3600, 8 * 3600},
 		{MarketCFF, "Asia/Shanghai", "15:30", 8 * 3600, 8 * 3600},
 		{MarketQHZ, "Asia/Shanghai", "15:30", 8 * 3600, 8 * 3600},
+		{MarketCNI, "Asia/Shanghai", "16:00", 8 * 3600, 8 * 3600},
 		{MarketHK, "Asia/Hong_Kong", "16:10", 8 * 3600, 8 * 3600},
 		{MarketHKIndex, "Asia/Hong_Kong", "16:10", 8 * 3600, 8 * 3600},
 		{MarketUS, "America/New_York", "20:00", -5 * 3600, -4 * 3600},

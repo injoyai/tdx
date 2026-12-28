@@ -25,6 +25,8 @@ func TestParseInstrument(t *testing.T) {
 		{"us.DCOM-", ExchangeUS, "DCOM-"}, {"us.WING", ExchangeUS, "WING"},
 		{"wi.A_IXIC", ExchangeWI, "A_IXIC"}, {"wi.a_ndx", ExchangeWI, "A_NDX"},
 		{"wi.A_SOX", ExchangeWI, "A_SOX"}, {"wi.B_SDAX.K", ExchangeWI, "B_SDAX.K"},
+		{"cni.980015", ExchangeCNI, "980015"}, {"cni/index.98000600", ExchangeCNI, "98000600"},
+		{"CNI.cn6050", ExchangeCNI, "CN6050"}, {"cni.cnt", ExchangeCNI, "CNT"},
 		{"cff.IF2609", ExchangeCFF, "IF2609"}, {"us.ANT", ExchangeUS, "ANT"},
 		{"shf.cu2609", ExchangeSHF, "cu2609"}, {"qhz.IMCI", ExchangeQHZ, "IMCI"}, {"qhz.T001", ExchangeQHZ, "T001"},
 	} {
@@ -45,6 +47,7 @@ func TestParseInstrument(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"wi.", "wi.1234", "wi.A__IXIC", "wi.A_IXIC.", "wi.ABCDEFGHIJ", "qhz.1234", "qhz.IM_CI", "us.A_IXIC",
+		"cni.98001", "cni.CN_6050", "cni/stock.980015", "cni980015", "980015",
 		"us.+", "us.+A", "us.A++", "us.A=B", "us.A^B", "us.A=-", "us.123+", "us.ABCDEFGHI+", "hk.AAC+", "AAPL.330"} {
 		if i, err := ParseInstrument(s); err == nil {
 			t.Errorf("accepted invalid code %q as %s", s, i)

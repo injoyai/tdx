@@ -156,6 +156,7 @@ return err
 | `hk.HSI`、`hk/index.CES120`、`hk.HZ5021` | 扩展港股指数 27 |
 | `us.ANT`、`us.BRK.B`、`us/stock.SHOP` | 扩展美股 74 |
 | `csi.000300`、`csi.H30533`、`csi.932000CN` | 扩展中证指数 62 |
+| `cni.980015`、`cni/index.98000600`、`cni.CN6050`、`cni.CNT` | 扩展国证指数 102，字母统一大写 |
 | `wi.A_IXIC`、`wi.A_NDX`、`global/index.B_SDAX.K` | 扩展国际指数 12 |
 | `cff.IF2609`、`cff/future.IF2609` | 中金所期货合约 47 |
 | `cff.IF300`、`cff/index.IF300` | 中金所行情中的现货指数 47 |
@@ -270,6 +271,7 @@ func addBJIndex(code, name string) error {
 | 市场 | `TimeZone` | `CloseTime` | `SourceTimeZone` |
 |---|---|---|---|
 | 国内股票、指数、基金、可转债、其他国内品种、板块及当前接入的国内期货 | `Asia/Shanghai` | `15:30` | 留空 |
+| 国证指数（含覆盖港股的指数） | `Asia/Shanghai` | `16:00` | 留空 |
 | 港股、港股指数 | `Asia/Hong_Kong` | `16:10` | 留空 |
 | 美股 | `America/New_York` | `20:00` | `Asia/Shanghai` |
 
@@ -570,6 +572,7 @@ for _, bar := range days.List {
 - 标准指数和沪市板块指数的分时与分笔数量槽存放金额，解码分别乘 10,000 和 100 转为元。`Standard.Number`（分时）、`Standard.Volume`（分笔）和统一 `Volume` 均为 0。点位为零时仍保留金额。标准分笔未提供金额时，仅在规则同时声明价格和成交量时按 `Price × Volume` 估算。金额缺失时，`protocol.Trade.Amount` 为 0，`tdx.Trade.Amount` 为 nil。
 - 沪深可转债日线统一请求类型 4，两个日线入口均返回 `Category=9`。日线、分钟 K 线、报价、分时和分笔按每手 10 张解码，周、月、季、年线按千张解码。分时价格按其解码值 ÷100，分笔在协议解码时校准为元/张。报价价格继续按代码表精度换算。
 - 中证指数（市场 62）的日线和日内 K 线返回股数及人民币成交额。`Extended.Trade` 已从百万股换算为股，`Extended.Amount` 已从百万元换算为元。原始量字段精度为百万股。周线及更长周期提供价格。
+- 国证指数（市场 102）按 `GetCodeAll(protocol.ExchangeCNI)` 返回的代码查询，不自动映射深市指数代码。支持各周期 K 线和一分钟区间查询，不支持报价、分时和分笔。价格为指数点位，日线和日内成交量从百万股换算为股，周月季年线从亿股换算为股，成交额按报文值乘 1,000,000 返回原币种金额。`Extended.Trade` 和 `Extended.Amount` 已换算。分钟量相加可能明显低于日量，查询日成交量请直接使用日线。个别跨市场指数的分钟报文含负金额，SDK 保留源值。
 - 港股指数（市场 27）的 K 线返回指数点位，`Volume=0` 表示协议没有提供股数，`Extended.Trade` 同样为 0。普通和区间 K 线的 `Extended.Amount` 均已换算为原币种金额。恒指金额对应港股市场成交额，单位为港元。报价、分时与分笔的成交数量接口对该市场返回错误。
 - 国际指数 K 线返回指数点位，量为 0、金额为 nil，`Extended.Trade` 为 0。报价列表可经 `GetQuoteList` 获取原始字段，单品种报价、分时和分笔的统一数量接口返回错误。
 - 美股日线采用实际周期 4；AAPL 单根、多根请求对比及 MSFT 样本与独立报价确认量为股。原周期 9 的量值依请求数量变化，不能用固定乘数修复。
