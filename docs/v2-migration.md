@@ -8,6 +8,8 @@ SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连
 
 ## 证券代码格式
 
+上期所商品期权（`ExchangeSHFO`，6）已内置。请移除应用对该市场的重复注册。`DecodeCode` 原先接受的六位数字改为名录中的八位编码，例如 `shfo.BR920TBL`。可按合约名 `BR2702-C-19000` 查找名录条目，使用 `Instrument.QueryCode()` 查询。直接解码周、月、季、年 K 线时，`Trade` 已从百手换算为手，无需再乘 100。保留分钟线的夜盘、日盘顺序。
+
 中金所股指期权（`ExchangeCFFO`，7）已内置。请移除应用对该市场的重复注册。`DecodeCode` 原先接受的六位数字改为通达信名录中的八位编码，例如 `cffo.IO910669`。可按合约名 `IO2701-C-4000` 在名录中查找对应编码。直接解码周、月、季、年 K 线时，`Trade` 已从百张换算为张，无需再乘 100。
 
 上海个股期权（`ExchangeSHO`，8）和深圳个股期权（`ExchangeSZO`，9）已内置。请移除应用对这两个市场的重复注册。`DecodeCode` 现在要求八位合约编码，上海以 1 开头，例如 `sho.10013027`，深圳使用[深交所期权编码区间](https://www.szse.cn/marketServices/technicalservice/doc/P020240510623040090566.pdf#page=6)，例如 `szo.90008243`。直接解码扩展 K 线时，周线及以上的 `Trade` 已从百张换算为张，无需再乘 100。

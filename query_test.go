@@ -1482,7 +1482,7 @@ func BenchmarkKlineLongPagination(b *testing.B) {
 func TestExtendedOvernightOrder(t *testing.T) {
 	const day = "2026-12-14 "
 	want := []string{day + "23:59", day + "00:00", day + "00:01"}
-	for _, code := range []string{"wi.A_NDX", "qhz.IMCI", "shf.SC2701"} {
+	for _, code := range []string{"wi.A_NDX", "qhz.IMCI", "shf.SC2701", "shfo.AL920RS0"} {
 		t.Run(code, func(t *testing.T) {
 			c := respondingTestClient(t, true, func(h, b []byte) []byte {
 				header := 20

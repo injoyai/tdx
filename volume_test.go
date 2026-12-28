@@ -237,9 +237,13 @@ func TestCFFORawQuantities(t *testing.T) {
 	checkOptionRawQuantities(t, protocol.ExchangeCFFO, "IO910669")
 }
 
+func TestSHFORawQuantities(t *testing.T) {
+	checkOptionRawQuantities(t, protocol.ExchangeSHFO, "BR920TBL")
+}
+
 func checkOptionRawQuantities(t *testing.T, ex protocol.Exchange, code string) {
 	t.Helper()
-	// 两个市场用同一组构造数量，检查注册后原始解码仍保留数量槽。
+	// 各市场用同一组构造数量，检查注册后原始解码仍保留数量槽。
 	frame := func(size int) []byte {
 		b := make([]byte, size)
 		b[0] = ex.Uint8()
@@ -282,6 +286,24 @@ func TestCFFOContract(t *testing.T) {
 	}
 }
 
+func TestSHFOContract(t *testing.T) {
+	for _, symbol := range []string{"BR920TBL", "AL920RS0", "SC9200XD", "SN92C03K"} {
+		i, err := protocol.ParseInstrument("ShFo." + symbol)
+		if err != nil || i.Exchange != protocol.ExchangeSHFO || i.QueryCode() != "shfo."+symbol || i.StorageCode() != symbol {
+			t.Fatal(i, err)
+		}
+		r, ok := i.Rules()
+		if !ok || !r.MinuteClockWraps() || r.Trade.Nature != protocol.TradeFutures || r.Quote.Supported || r.TimeShare.Supported || r.Trade.Supported {
+			t.Fatal(r, ok)
+		}
+	}
+	for _, code := range []string{"BR920TBL", "shfo.BR2702-C-19000", "shfo.BR2702", "shfo.123456", "shfo.90008243", "shfo.BR920TB", "shfo.BR920TB!", "shfo.BR920TBL0", "shfo.br920tbl"} {
+		if _, _, err := protocol.DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid SHFO code %q", code)
+		}
+	}
+}
+
 func TestOptionKlineUnits(t *testing.T) {
 	for _, tc := range []struct {
 		exchange      protocol.Exchange
@@ -290,6 +312,12 @@ func TestOptionKlineUnits(t *testing.T) {
 		position, raw uint32
 		volume        int64
 	}{
+		{6, "BR920TBL", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 4090, 79, 79},
+		{6, "BR920TBL", protocol.TypeKlineDay, protocol.TypeKlineDay2, 4090, 31597, 31597},
+		{6, "BR920TBL", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 4090, 315, 31500},
+		{6, "BR920TBL", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 4090, 400, 40000},
+		{6, "BR920TBL", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 4090, 402, 40200},
+		{6, "BR920TBL", protocol.TypeKlineYear, protocol.TypeKlineYear, 4090, 402, 40200},
 		{7, "IO910669", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 13191, 80, 80},
 		{7, "IO910669", protocol.TypeKlineDay, protocol.TypeKlineDay2, 13135, 6917, 6917},
 		{7, "IO910669", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 13135, 69, 6900},
