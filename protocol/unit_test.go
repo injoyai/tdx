@@ -147,7 +147,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		number       uint8
 		prefix, name string
 	}{
-		{ExchangeSGE, MarketSGE, 46, "sge", "上海黄金日结行情"},
 		{ExchangeUZ, MarketUZ, 70, "uz", "扩展市场板块"},
 		{ExchangeIB, MarketIB, 90, "ib", "债券类"},
 	} {
@@ -167,6 +166,29 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		}
 		if _, _, err := DecodeCode(tc.prefix + ".123456"); err == nil {
 			t.Fatalf("%s 未定义证券代码规则，不应默认接受六位数字", tc.prefix)
+		}
+	}
+}
+
+func TestShanghaiGoldExchange(t *testing.T) {
+	route, ok := ExchangeSGE.Route()
+	if !ok || route.ID != MarketSGE || route.Exchange != 46 || route.Name != "上海黄金日结行情" || route.CodeSource != CodeListExtended {
+		t.Fatal(route, ok)
+	}
+	for _, name := range []string{"sge", route.Name} {
+		if ex, err := ParseExchange(name); err != nil || ex != ExchangeSGE {
+			t.Fatal(name, ex, err)
+		}
+	}
+	for _, symbol := range []string{"Au99.99", "iAu99.5", "Pt99.95", "Au100g", "PGC30g", "NYAuTN06", "mAu(T+D)", "Ag(T+D)"} {
+		i, err := ParseInstrument("SGE." + symbol)
+		if err != nil || i.Exchange != ExchangeSGE || i.StorageCode() != symbol || i.QueryCode() != "sge."+symbol {
+			t.Fatal(symbol, i, err)
+		}
+	}
+	for _, code := range []string{"sge.123456", "sge.AU99.99", "sge.Au9999", "sge.Au(T+D", "sge.Au99.99.SH"} {
+		if _, _, err := DecodeCode(code); err == nil {
+			t.Errorf("accepted invalid SGE code %q", code)
 		}
 	}
 }

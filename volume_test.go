@@ -192,6 +192,51 @@ func TestOpenFundNetValue(t *testing.T) {
 	}
 }
 
+func TestSGEKlineUnits(t *testing.T) {
+	const code = "sge.Au99.99"
+	for _, tc := range []struct {
+		period, wire uint8
+		raw          uint32
+		kg           int64
+		yuan         float32
+	}{
+		{protocol.TypeKlineDay, protocol.TypeKlineDay2, 16169, 16169, 7723899481.40},
+		{protocol.TypeKlineWeek, protocol.TypeKlineWeek, 1078, 107800, 50283220992},
+		{protocol.TypeKlineMonth, protocol.TypeKlineMonth, 3725, 372500, 173128613888},
+		{protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 8387, 838700, 388670128128},
+		{protocol.TypeKlineYear, protocol.TypeKlineYear, 31498, 3149800, 1401517375488},
+	} {
+		c := marketTestClient(t, nil, func(h, b []byte) []byte {
+			if b[0] != 46 || strings.TrimRight(string(b[1:10]), "\x00") != "Au99.99" || b[10] != tc.wire {
+				t.Errorf("unexpected SGE request: %x", b)
+			}
+			bar := testExtendedBar(20231229)
+			binary.LittleEndian.PutUint32(bar[40:], math.Float32bits(tc.yuan))
+			binary.LittleEndian.PutUint32(bar[44:], tc.raw)
+			return bar
+		})
+		r, err := c.GetKline(tc.period, code, 0, 1)
+		if err != nil || r.Count != 1 {
+			t.Fatal(tc.period, r, err)
+		}
+		bar := r.List[0]
+		if bar.Volume != tc.kg || bar.Amount == nil || *bar.Amount != float64(tc.yuan) ||
+			bar.Extended == nil || bar.Extended.Trade != tc.kg || bar.Extended.Amount != *bar.Amount {
+			t.Fatalf("SGE period %d: %+v", tc.period, bar)
+		}
+	}
+	c := marketTestClient(t, nil, func(_, _ []byte) []byte {
+		t.Error("sent unsupported SGE request")
+		return nil
+	})
+	if _, err := c.GetKlineMinute(code, 0, 1); err == nil {
+		t.Error("accepted intraday SGE bars")
+	}
+	if _, err := c.GetKlineRange(code, "20231229", "20231229"); err == nil {
+		t.Error("accepted SGE minute range")
+	}
+}
+
 func TestCSIAndCNIIndexKlineQuantity(t *testing.T) {
 	for _, tc := range []struct {
 		code      string

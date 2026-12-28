@@ -197,7 +197,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 期货类指数 | 42 | 扩展 | ✅ | `qhz` | `TI` | `ExchangeQHZ` | `qhz.IMCI` |
 | B股转H股 | 43 | 扩展 | ❌ | — | `HB` | — | — |
 | 新三板 | 44 | 扩展 | ❌ | `nq` | `SB` | `ExchangeNQ` | — |
-| 上海黄金 | 46 | 扩展 | ❌ | `sge` | `SG` | `ExchangeSGE` | — |
+| 上海黄金 | 46 | 扩展 | ✅ | `sge` | `SG` | `ExchangeSGE` | `sge.Au99.99` |
 | 中国金融期货交易所 | 47 | 扩展 | ✅ | `cff` | `CZ` | `ExchangeCFF` | `cff.IF2609` |
 | 香港创业板 | 48 | 扩展 | ❌ | — | `KG` | — | — |
 | 香港基金 | 49 | 扩展 | ✅ | `hk` | `KT` | `ExchangeHKFund` | `hk/fund.02800` |
@@ -228,6 +228,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 官方枚举把华证指数（`SSI`）列为 68，扩展行情服务器返回的 68 为风控指数、69 为华证指数。表中这两行按服务器列示，SDK 暂未给 `ssi` 分配市场码。
 
 开放式基金可用 `c.GetCodeAll(protocol.ExchangeOF)` 查询名录，用 `c.GetKlineDay("of.000001", 0, 5)` 查询单位净值。支持日、周、月、季、年线。
+
+上海黄金可用 `c.GetCodeAll(protocol.ExchangeSGE)` 查询名录，用 `c.GetKlineDay("sge.Au99.99", 0, 5)` 查询日线。合约代码区分大小写。成交量按千克返回，日线精度为 1 千克，周、月、季、年线精度为 100 千克。
 
 国证指数支持证券名录和 K 线，例如 `c.GetKlineDay("cni.980015", 0, 5)`。请使用市场 102 的名录代码。成交量精度随周期变化，见[行情单位](docs/unified-client.md#数据契约)。
 

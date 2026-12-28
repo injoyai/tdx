@@ -8,6 +8,8 @@ SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连
 
 ## 证券代码格式
 
+上海黄金日结行情（`ExchangeSGE`，46）已内置。请移除应用对该市场的重复注册，保留合约代码的大小写和标点，例如 `sge.Au99.99`、`sge.Au(T+D)`。直接解码扩展 K 线时，`Trade` 和 `Amount` 已按[市场规则](unified-client.md#数据契约)返回千克和人民币元，无需再次换算。
+
 开放式基金净值（`ExchangeOF`，33）已内置。请移除应用对该市场的重复注册。`DecodeCode` 现在要求六位数字基金代码，例如 `of.000001` 或 `of/fund.000001`。
 
 国证指数（`ExchangeCNI`，102）已内置。原先自行注册该市场的应用应移除重复注册，改用 `cni.980015` 或 `cni/index.980015`。直接解码扩展 K 线时，`Trade` 和 `Amount` 现按[市场规则](unified-client.md#数据契约)返回股数及原币种金额，请移除手动换算。
@@ -567,7 +569,7 @@ tdx.ExHosts = tdx.ExHosts.Sort()
 
 ### 重复逻辑收敛后的兼容边界
 
-- `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，已有代码规则的原始协议市场也接受不区分大小写的简称，简称和代码之间须加点。新增的 `sge`（46）、`uz`（70）、`ib`（90）仅提供市场枚举，可用 `ParseExchange` 解析。应用若已自定义使用这些简称或编号，注册时须按上述对应关系配对。
+- `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，已有代码规则的原始协议市场也接受不区分大小写的简称，简称和代码之间须加点。`uz`（70）、`ib`（90）仅提供市场枚举，可用 `ParseExchange` 解析。应用若已自定义使用这些简称或编号，注册时须按上述对应关系配对。
 - 标准分笔的 `HH:MM` 不做时区转换。合成分钟线时，`Trades.Klines(date)` 依据显式交易日和固定东八区生成 K 线时间。本地日线保持 00:00，协议日线和同花顺日线保持 15:00，同花顺金额按交易日期关联。
 - `Merge241` 单独保留 09:30 竞价，后续按连续交易分钟聚合，保留 11:30 和 13:01 的午休边界。
 - `KlineResp.StandardResponse()` 和 `KlineResp.Klines()` 的成交量单位相同。计算指标或写入本地文件时可用后者取得副本。交易所参数支持混合大小写。
