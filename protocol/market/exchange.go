@@ -9,6 +9,86 @@ import (
 
 type Exchange uint8
 
+// 通达信量化市场类型。枚举仅标识市场，行情可用性由 Route 和品种规则决定。
+// https://help.tdx.com.cn/quant/docs/markdown/Dict.html
+const (
+	ExchangeSZ     Exchange = 0
+	ExchangeSH     Exchange = 1
+	ExchangeBJ     Exchange = 2
+	ExchangeCZCO   Exchange = 4
+	ExchangeDCEO   Exchange = 5
+	ExchangeSHFO   Exchange = 6
+	ExchangeCFFO   Exchange = 7
+	ExchangeSHO    Exchange = 8
+	ExchangeSZO    Exchange = 9
+	ExchangeWI     Exchange = 12
+	ExchangeHI     Exchange = 27
+	ExchangeCZC    Exchange = 28
+	ExchangeDCE    Exchange = 29
+	ExchangeSHF    Exchange = 30
+	ExchangeINE    Exchange = ExchangeSHF // 上海能源与上期所共用协议编号
+	ExchangeHK     Exchange = 31
+	ExchangeOF     Exchange = 33
+	ExchangeHG     Exchange = 38
+	ExchangeQHZ    Exchange = 42
+	ExchangeNQ     Exchange = 44
+	ExchangeSGE    Exchange = 46
+	ExchangeCFF    Exchange = 47
+	ExchangeHKFund Exchange = 49
+	ExchangeCSI    Exchange = 62
+	ExchangeGFE    Exchange = 66
+	ExchangeGFEO   Exchange = 67
+	ExchangeUZ     Exchange = 70
+	ExchangeUS     Exchange = 74
+	ExchangeIB     Exchange = 90
+	ExchangeCNI    Exchange = 102
+)
+
+// 简称和名称在行情接入前即可使用。共享简称只由默认路由声明，
+// 例如港股指数和基金沿用香港主板的 hk，各自保留独立名称。
+var exchangeDefs = map[Exchange]struct{ prefix, name string }{
+	ExchangeSZ:     {"sz", "深圳"},
+	ExchangeSH:     {"sh", "上海"},
+	ExchangeBJ:     {"bj", "北京"},
+	ExchangeCZCO:   {"czco", "郑州期货期权"},
+	ExchangeDCEO:   {"dceo", "大连期货期权"},
+	ExchangeSHFO:   {"shfo", "上海期货期权"},
+	ExchangeCFFO:   {"cffo", "中金所期权"},
+	ExchangeSHO:    {"sho", "上海个股期权"},
+	ExchangeSZO:    {"szo", "深圳个股期权"},
+	ExchangeWI:     {"wi", "国际指数"},
+	ExchangeHI:     {"", "港股指数"},
+	ExchangeCZC:    {"czc", "郑州期货"},
+	ExchangeDCE:    {"dce", "大连期货"},
+	ExchangeSHF:    {"shf", "上海期货"},
+	ExchangeHK:     {"hk", "香港交易所"},
+	ExchangeOF:     {"of", "开放式基金净值"},
+	ExchangeHG:     {"hg", "国内宏观指标"},
+	ExchangeQHZ:    {"qhz", "期货类指数"},
+	ExchangeNQ:     {"nq", "新三板"},
+	ExchangeSGE:    {"sge", "上海黄金日结行情"},
+	ExchangeCFF:    {"cff", "中金期货"},
+	ExchangeHKFund: {"", "香港基金"},
+	ExchangeCSI:    {"csi", "中证指数"},
+	ExchangeGFE:    {"gfe", "广州期货"},
+	ExchangeGFEO:   {"gfeo", "广州期货期权"},
+	ExchangeUZ:     {"uz", "扩展市场板块"},
+	ExchangeUS:     {"us", "美国股票"},
+	ExchangeIB:     {"ib", "债券类"},
+	ExchangeCNI:    {"cni", "国证指数"},
+}
+
+func defaultExchangeNames() map[string]Exchange {
+	names := make(map[string]Exchange, 2*len(exchangeDefs))
+	for ex, def := range exchangeDefs {
+		if def.prefix != "" {
+			names[def.prefix] = ex
+		}
+		names[marketNameKey(def.name)] = ex
+	}
+	return names
+}
+
 func (e Exchange) Uint8() uint8 { return uint8(e) }
 
 // String 返回证券代码前缀。港股股票、基金和指数共用 hk。
@@ -16,68 +96,20 @@ func (e Exchange) String() string {
 	if route, ok := routeFor(e); ok {
 		return route.owner.info.Prefix
 	}
-	return e.rawPrefix()
-}
-
-func (e Exchange) rawPrefix() string {
-	switch e {
-	case ExchangeNQ:
-		return "nq"
-	case ExchangeSHO:
-		return "sho"
-	case ExchangeSZO:
-		return "szo"
-	case ExchangeHG:
-		return "hg"
-	case ExchangeOF:
-		return "of"
-	case ExchangeCFFO:
-		return "cffo"
-	case ExchangeCZCO:
-		return "czco"
-	case ExchangeDCEO:
-		return "dceo"
-	case ExchangeSHFO:
-		return "shfo"
-	case ExchangeGFEO:
-		return "gfeo"
-	default:
-		return "unknown"
+	if def, ok := exchangeDefs[e]; ok && def.prefix != "" {
+		return def.prefix
 	}
+	return "unknown"
 }
 
 func (e Exchange) Name() string {
 	if route, ok := routeFor(e); ok {
 		return route.Name
 	}
-	return e.rawName()
-}
-
-func (e Exchange) rawName() string {
-	switch e {
-	case ExchangeNQ:
-		return "新三板"
-	case ExchangeSHO:
-		return "上海个股期权"
-	case ExchangeSZO:
-		return "深圳个股期权"
-	case ExchangeHG:
-		return "国内宏观指标"
-	case ExchangeOF:
-		return "开放式基金净值"
-	case ExchangeCFFO:
-		return "中金所期权"
-	case ExchangeCZCO:
-		return "郑州期货期权"
-	case ExchangeDCEO:
-		return "大连期货期权"
-	case ExchangeSHFO:
-		return "上海期货期权"
-	case ExchangeGFEO:
-		return "广州期货期权"
-	default:
-		return "未知"
+	if def, ok := exchangeDefs[e]; ok {
+		return def.name
 	}
+	return "未知"
 }
 
 // Route returns the protocol metadata associated with the wire exchange.
@@ -121,38 +153,3 @@ func ParseExchange(s string) (Exchange, error) {
 	}
 	return Exchange(n), nil
 }
-
-// Known exchange names include raw protocol exchanges with no unified market.
-var rawExchanges = []Exchange{
-	ExchangeNQ, ExchangeSHO, ExchangeSZO, ExchangeCFFO, ExchangeCZCO,
-	ExchangeDCEO, ExchangeSHFO, ExchangeGFEO, ExchangeOF,
-	ExchangeHG,
-}
-
-// 原始协议市场在接入统一路由前也可以按简称和名称查询。
-func rawExchangeNames() map[string]Exchange {
-	names := make(map[string]Exchange, 2*len(rawExchanges))
-	for _, ex := range rawExchanges {
-		names[ex.rawPrefix()] = ex
-		names[marketNameKey(ex.rawName())] = ex
-	}
-	return names
-}
-
-// 市场类型, 来源: 通达信量化 Dict 枚举
-// https://help.tdx.com.cn/quant/docs/markdown/Dict.html
-const (
-	ExchangeNQ  Exchange = 44 //新三板
-	ExchangeSHO Exchange = 8  //上海个股期权
-	ExchangeSZO Exchange = 9  //深圳个股期权
-
-	ExchangeHG Exchange = 38 //国内宏观指标
-
-	ExchangeOF   Exchange = 33 //开放式基金净值
-	ExchangeCFFO Exchange = 7  //中金所期权
-	ExchangeCZCO Exchange = 4  //郑州期货期权
-	ExchangeDCEO Exchange = 5  //大连期货期权
-	ExchangeSHFO Exchange = 6  //上海期货期权
-	ExchangeGFEO Exchange = 67 //广州期货期权
-
-)

@@ -82,10 +82,12 @@ const (
 	ExchangeHI               = market.ExchangeHI
 	ExchangeHK               = market.ExchangeHK
 	ExchangeHKFund           = market.ExchangeHKFund
+	ExchangeIB               = market.ExchangeIB
 	ExchangeINE              = market.ExchangeINE
 	ExchangeNQ               = market.ExchangeNQ
 	ExchangeOF               = market.ExchangeOF
 	ExchangeQHZ              = market.ExchangeQHZ
+	ExchangeSGE              = market.ExchangeSGE
 	ExchangeSH               = market.ExchangeSH
 	ExchangeSHF              = market.ExchangeSHF
 	ExchangeSHFO             = market.ExchangeSHFO
@@ -93,6 +95,7 @@ const (
 	ExchangeSZ               = market.ExchangeSZ
 	ExchangeSZO              = market.ExchangeSZO
 	ExchangeUS               = market.ExchangeUS
+	ExchangeUZ               = market.ExchangeUZ
 	ExchangeWI               = market.ExchangeWI
 	ProtocolExtended         = market.ProtocolExtended
 	ProtocolStandard         = market.ProtocolStandard

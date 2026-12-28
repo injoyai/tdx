@@ -1,10 +1,7 @@
 package market
 
-const (
-	MarketCZC   ID       = "czc"
-	ExchangeCZC Exchange = 28
-)
+const MarketCZC ID = "czc"
 
 func init() {
-	registerMarket(future{id: MarketCZC, exchange: ExchangeCZC, name: "郑州期货"})
+	registerMarket(future{id: MarketCZC, exchange: ExchangeCZC})
 }

@@ -2,18 +2,16 @@ package market
 
 import "strings"
 
-const (
-	MarketSH   ID       = "sh"
-	ExchangeSH Exchange = 1
-)
+const MarketSH ID = "sh"
 
 type sh struct{ domestic }
 
 func (sh) Info() MarketSpec {
+	def := exchangeDefs[ExchangeSH]
 	return MarketSpec{
-		Prefix: "sh", Name: "上海", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
 		Route: RouteInfo{
-			ID: MarketSH, Exchange: ExchangeSH, Name: "上海", Protocol: ProtocolStandard,
+			ID: MarketSH, Exchange: ExchangeSH, Name: def.name, Protocol: ProtocolStandard,
 			CodeSource: CodeListStandard, DiscoverBlocks: true, Session: DomesticSession,
 		},
 	}

@@ -281,21 +281,18 @@ func parseInstrument(s string, allowRaw bool, snapshot InstrumentSnapshot) (Inst
 	}
 	marketMu.RLock()
 	m := prefixMarkets[prefix]
+	if m == nil && allowRaw {
+		// 名称索引还包含中文名称，证券代码只接受市场简称。
+		if ex, ok := exchangeNames[prefix]; ok && exchangeDefs[ex].prefix == prefix {
+			marketMu.RUnlock()
+			return rawInstrument(ex, body)
+		}
+	}
 	marketMu.RUnlock()
 	if m != nil {
 		ex := m.info.Routes[0].Exchange
 		route, _ := routeFor(ex)
 		return route.resolve(Code{Symbol: body, Exchange: ex}, snapshot)
-	}
-	if allowRaw {
-		for _, ex := range rawExchanges {
-			if prefix == ex.rawPrefix() {
-				if _, registered := routeFor(ex); !registered {
-					return rawInstrument(ex, body)
-				}
-				break
-			}
-		}
 	}
 	return ID(prefix).parseInstrument(body, snapshot)
 }

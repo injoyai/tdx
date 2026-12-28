@@ -5,18 +5,16 @@ import (
 	"strings"
 )
 
-const (
-	MarketUS   ID       = "us/stock"
-	ExchangeUS Exchange = 74
-)
+const MarketUS ID = "us/stock"
 
 type usOther struct{ allCodes }
 
 func (usOther) Info() MarketSpec {
+	def := exchangeDefs[ExchangeUS]
 	return MarketSpec{
-		Prefix: "us", Name: "美国股票", TimeZone: "America/New_York", CloseTime: "20:00",
+		Prefix: def.prefix, Name: def.name, TimeZone: "America/New_York", CloseTime: "20:00",
 		SourceTimeZone: "Asia/Shanghai",
-		Route:          RouteInfo{ID: MarketUS, Exchange: ExchangeUS, Name: "美国股票", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
+		Route:          RouteInfo{ID: MarketUS, Exchange: ExchangeUS, Name: def.name, Protocol: ProtocolExtended, CodeSource: CodeListExtended},
 	}
 }
 

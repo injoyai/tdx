@@ -316,6 +316,8 @@ fmt.Println(time.Now().In(loc)) // 查看市场当地时间
 
 `GetMarkets` 的 `Exchange` 包含协议市场编号 `Market`、名称、简称和 `Protocol`；扩展原始分类等字段保留在 `Extended`。标准单连接返回内置沪深北，扩展单连接返回服务器市场表；跨市场入口合并两者，只需建立扩展连接，发现失败不返回部分结果。发现市场不意味着对应行情路由已接入。旧扩展全局计数和全局列表分页可使用 `SendFrame` 与 `protocol.MEx.FrameCount/FrameInstrument`。
 
+`protocol.ParseExchange` 可离线识别已定义的市场简称和名称。例如 `sge`、`uz`、`ib` 分别对应 46、70、90，默认均无行情路由。枚举不会向 `GetMarkets()` 补入服务器未返回的扩展市场。接入自定义路由时，已定义的简称和编号须配对使用。
+
 北交所保留通达信报表的顺序和名称，仅在末尾追加[指数名录](#北交所指数名录)中报表缺少的代码。`GetCodeAll(ExchangeBJ)`、`GetCount` 和 `GetCode` 都使用合并后的列表。空报表、仅有注释、缺字段、市场错误或代码无效时，整次获取失败。`protocol.ParseTdxBjMore` 仍只宽松解析原始文本，不能用它判断全量快照是否完整。
 
 `GetCodeAll` 获取沪深名录时，按每页实际返回的条数推进偏移。即使一页不足 1000 条，也继续请求，直到返回 0 条。中途请求或解码失败时返回错误，不返回部分名录。

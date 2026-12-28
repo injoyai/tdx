@@ -8,12 +8,9 @@ import (
 )
 
 const (
-	MarketHK       ID       = "hk/stock"
-	MarketHKFund   ID       = "hk/fund"
-	MarketHKIndex  ID       = "hk/index"
-	ExchangeHK     Exchange = 31
-	ExchangeHKFund Exchange = 49
-	ExchangeHI     Exchange = 27
+	MarketHK      ID = "hk/stock"
+	MarketHKFund  ID = "hk/fund"
+	MarketHKIndex ID = "hk/index"
 )
 
 // 三条港股路由共用代码归属表。Resolve 确认协议编号后，每条路由只有一个品类。
@@ -27,29 +24,31 @@ type hkFund struct{ *hk }
 type hkIndex struct{ *hk }
 
 func hkSpec(route RouteInfo) MarketSpec {
+	def := exchangeDefs[ExchangeHK]
+	route.Name = exchangeDefs[route.Exchange].name
 	return MarketSpec{
-		Prefix: "hk", Name: "香港交易所", TimeZone: "Asia/Hong_Kong", CloseTime: "16:10",
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Hong_Kong", CloseTime: "16:10",
 		Route: route,
 	}
 }
 
 func (hkStock) Info() MarketSpec {
 	return hkSpec(RouteInfo{
-		ID: MarketHK, Exchange: ExchangeHK, Name: "香港交易所",
+		ID: MarketHK, Exchange: ExchangeHK,
 		Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2,
 	})
 }
 
 func (hkFund) Info() MarketSpec {
 	return hkSpec(RouteInfo{
-		ID: MarketHKFund, Exchange: ExchangeHKFund, Name: "香港基金",
+		ID: MarketHKFund, Exchange: ExchangeHKFund,
 		Protocol: ProtocolExtended, CodeSource: CodeListExtended, Snapshot: true, QuoteListCategory: 2,
 	})
 }
 
 func (hkIndex) Info() MarketSpec {
 	return hkSpec(RouteInfo{
-		ID: MarketHKIndex, Exchange: ExchangeHI, Name: "港股指数",
+		ID: MarketHKIndex, Exchange: ExchangeHI,
 		Protocol: ProtocolExtended, CodeSource: CodeListExtended,
 	})
 }
@@ -61,7 +60,7 @@ func (m *hk) Resolve(code Code, snapshot InstrumentSnapshot) (Instrument, error)
 			if !code.explicit {
 				return snapshot.Resolve(InstrumentLookup{
 					Code: code.Symbol, Exchanges: []Exchange{ExchangeHK, ExchangeHKFund},
-					Prefix: "hk", owner: m,
+					Prefix: exchangeDefs[ExchangeHK].prefix, owner: m,
 				})
 			}
 			return Instrument{Exchange: code.Exchange, Code: code.Symbol}, nil
@@ -113,7 +112,7 @@ func (hkIndex) Rules(i Instrument) (InstrumentRules, error) {
 
 func (m *hk) probe(ctx context.Context, lookup InstrumentLookup, query func() (Exchange, error)) (Exchange, error) {
 	// 防止修改公开的候选列表后将单边报价写入共享表。
-	if lookup.Prefix != "hk" || !isHKCode(lookup.Code) ||
+	if lookup.Prefix != exchangeDefs[ExchangeHK].prefix || !isHKCode(lookup.Code) ||
 		!slices.Equal(lookup.Exchanges, []Exchange{ExchangeHK, ExchangeHKFund}) {
 		return 0, fmt.Errorf("无效的香港证券查询 %s", lookup)
 	}

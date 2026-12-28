@@ -234,6 +234,21 @@ func TestRegisterReplacesRawExchangeName(t *testing.T) {
 	}
 }
 
+func TestRegisterKnownExchange(t *testing.T) {
+	preserveRegistry(t)
+	def := Definition{Key: "sge", Exchange: ExchangeSGE, CodePattern: "[A-Z]+"}
+	if err := registerDef(def); err != nil {
+		t.Fatal(err)
+	}
+	route, ok := ExchangeSGE.Route()
+	if !ok || route.ID != def.Key || route.Name != "上海黄金日结行情" {
+		t.Fatalf("注册未沿用市场定义: %+v", route)
+	}
+	if ex, code, err := DecodeCode("SGE.TEST"); err != nil || ex != ExchangeSGE || code != "TEST" {
+		t.Fatalf("未使用注册的代码规则: %d %q %v", ex, code, err)
+	}
+}
+
 type kindMarket struct {
 	Market
 	kind SecurityKind

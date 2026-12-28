@@ -1,17 +1,15 @@
 package market
 
-const (
-	MarketBJ   ID       = "bj"
-	ExchangeBJ Exchange = 2
-)
+const MarketBJ ID = "bj"
 
 type bj struct{ domestic }
 
 func (bj) Info() MarketSpec {
+	def := exchangeDefs[ExchangeBJ]
 	return MarketSpec{
-		Prefix: "bj", Name: "北京", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
 		Route: RouteInfo{
-			ID: MarketBJ, Exchange: ExchangeBJ, Name: "北京", Protocol: ProtocolStandard,
+			ID: MarketBJ, Exchange: ExchangeBJ, Name: def.name, Protocol: ProtocolStandard,
 			CodeSource: CodeListZHBReport,
 			// 标准协议不支持北交所代码分页，改取 zhb.zip 中的北交所名录。
 			Report:  &CodeReport{Member: "tdxbjmore.cfg", Parser: ReportTdxBjMore},

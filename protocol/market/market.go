@@ -174,7 +174,7 @@ var (
 	productMarkets = map[ID]ProductInfo{}
 	exchangeRoutes = map[Exchange]registeredRoute{}
 	markets        []ID
-	exchangeNames  = rawExchangeNames()
+	exchangeNames  = defaultExchangeNames()
 	bareStocks     = map[ID]Market{}
 )
 
@@ -376,8 +376,8 @@ func register(external bool, objects []Market) error {
 	for ex, route := range routes {
 		route.owner = entry
 		exchangeRoutes[ex] = route
-		if slices.Contains(rawExchanges, ex) {
-			delete(exchangeNames, marketNameKey(ex.rawName()))
+		if def, ok := exchangeDefs[ex]; ok && def.name != route.Name {
+			delete(exchangeNames, marketNameKey(def.name))
 		}
 		if route.Name != "" {
 			exchangeNames[marketNameKey(route.Name)] = ex
@@ -405,16 +405,21 @@ func marketNameKey(name string) string { return strings.ToLower(name) }
 
 // checkMarketNames checks aliases against both storage routes and product keys.
 func checkMarketNames(info MarketInfo, keys map[ID]RouteInfo) error {
-	for _, ex := range rawExchanges {
-		prefix, name := ex.rawPrefix(), marketNameKey(ex.rawName())
+	for ex, def := range exchangeDefs {
+		prefix, name := def.prefix, marketNameKey(def.name)
 		if info.Prefix == name || (info.Prefix == prefix && info.Routes[0].Exchange != ex) {
 			return fmt.Errorf("市场简称 %q 已用于协议市场 %d", info.Prefix, ex)
 		}
 		for _, route := range info.Routes {
+			if ex == route.Exchange {
+				if prefix != "" && info.Prefix != prefix {
+					return fmt.Errorf("协议市场 %d 的简称须为 %s", ex, prefix)
+				}
+				continue
+			}
 			alias := marketNameKey(route.Name)
-			if (ex == route.Exchange && info.Prefix != prefix) ||
-				(ex != route.Exchange && (route.ID.String() == prefix || route.ID.String() == name ||
-					alias == name || alias == prefix)) {
+			if route.ID.String() == name || alias == name ||
+				(prefix != "" && (route.ID.String() == prefix || alias == prefix)) {
 				return fmt.Errorf("市场 %s 与协议市场 %d 的既有名称冲突", route.ID, ex)
 			}
 		}

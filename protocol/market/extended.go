@@ -34,15 +34,15 @@ type future struct {
 	allCodes
 	id                ID
 	exchange          Exchange
-	name              string
 	quoteListCategory uint8
 }
 
 func (f future) Info() MarketSpec {
+	def := exchangeDefs[f.exchange]
 	return MarketSpec{
-		Prefix: f.id.String(), Name: f.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
 		Route: RouteInfo{
-			ID: f.id, Exchange: f.exchange, Name: f.name, Protocol: ProtocolExtended,
+			ID: f.id, Exchange: f.exchange, Name: def.name, Protocol: ProtocolExtended,
 			CodeSource: CodeListExtended, QuoteListCategory: f.quoteListCategory,
 		},
 	}

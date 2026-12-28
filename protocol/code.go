@@ -4,7 +4,7 @@ import "github.com/injoyai/tdx/v2/protocol/market"
 
 // DecodeCode 返回协议市场编号和证券代码主体。支持市场.代码和已注册的完整市场键.代码。
 // 市场键不区分大小写。沪深北支持简称直拼六位数字，A 股还可省略市场前缀，如 600000。
-// 与 ParseInstrument 相比，DecodeCode 也支持尚未接入统一 Client 的原始协议市场。
+// DecodeCode 还支持已有原始代码规则的未接入市场。仅有市场枚举时请用 ParseExchange。
 func DecodeCode(code string) (Exchange, string, error) { return market.DecodeCode(code) }
 
 // IsStock 判断是否属于标准行情的 stock 品类，不含独立分类的 B 股。

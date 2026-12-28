@@ -2,10 +2,7 @@ package market
 
 import "regexp"
 
-const (
-	MarketCFF   ID       = "cff"
-	ExchangeCFF Exchange = 47
-)
+const MarketCFF ID = "cff"
 
 type cffIndex struct{ future }
 
@@ -30,6 +27,6 @@ func (cffIndex) defaults() routeDefaults {
 }
 
 func init() {
-	f := future{id: MarketCFF, exchange: ExchangeCFF, name: "中金期货", quoteListCategory: 3}
+	f := future{id: MarketCFF, exchange: ExchangeCFF, quoteListCategory: 3}
 	registerMarket(cffIndex{f}, f)
 }

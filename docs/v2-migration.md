@@ -567,7 +567,7 @@ tdx.ExHosts = tdx.ExHosts.Sort()
 
 ### 重复逻辑收敛后的兼容边界
 
-- `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，原始协议市场也接受不区分大小写的简称，简称和代码之间须加点。
+- `protocol.DecodeCode` 对已接入市场复用 `ParseInstrument`，已有代码规则的原始协议市场也接受不区分大小写的简称，简称和代码之间须加点。新增的 `sge`（46）、`uz`（70）、`ib`（90）仅提供市场枚举，可用 `ParseExchange` 解析。应用若已自定义使用这些简称或编号，注册时须按上述对应关系配对。
 - 标准分笔的 `HH:MM` 不做时区转换。合成分钟线时，`Trades.Klines(date)` 依据显式交易日和固定东八区生成 K 线时间。本地日线保持 00:00，协议日线和同花顺日线保持 15:00，同花顺金额按交易日期关联。
 - `Merge241` 单独保留 09:30 竞价，后续按连续交易分钟聚合，保留 11:30 和 13:01 的午休边界。
 - `KlineResp.StandardResponse()` 和 `KlineResp.Klines()` 的成交量单位相同。计算指标或写入本地文件时可用后者取得副本。交易所参数支持混合大小写。

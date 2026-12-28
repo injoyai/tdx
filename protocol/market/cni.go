@@ -2,18 +2,16 @@ package market
 
 import "strings"
 
-const (
-	MarketCNI   ID       = "cni"
-	ExchangeCNI Exchange = 102
-)
+const MarketCNI ID = "cni"
 
 type cniIndex struct{ allCodes }
 
 func (cniIndex) Info() MarketSpec {
 	// 同一路由还包含覆盖港股的指数，日内报文可到北京时间 16:00。
+	def := exchangeDefs[ExchangeCNI]
 	return MarketSpec{
-		Prefix: "cni", Name: "国证指数", TimeZone: "Asia/Shanghai", CloseTime: "16:00",
-		Route: RouteInfo{ID: MarketCNI, Exchange: ExchangeCNI, Name: "国证指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Shanghai", CloseTime: "16:00",
+		Route: RouteInfo{ID: MarketCNI, Exchange: ExchangeCNI, Name: def.name, Protocol: ProtocolExtended, CodeSource: CodeListExtended},
 	}
 }
 

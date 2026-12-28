@@ -2,17 +2,15 @@ package market
 
 import "strings"
 
-const (
-	MarketCSI   ID       = "csi"
-	ExchangeCSI Exchange = 62
-)
+const MarketCSI ID = "csi"
 
 type csiIndex struct{ allCodes }
 
 func (csiIndex) Info() MarketSpec {
+	def := exchangeDefs[ExchangeCSI]
 	return MarketSpec{
-		Prefix: "csi", Name: "中证指数", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Route: RouteInfo{ID: MarketCSI, Exchange: ExchangeCSI, Name: "中证指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Route: RouteInfo{ID: MarketCSI, Exchange: ExchangeCSI, Name: def.name, Protocol: ProtocolExtended, CodeSource: CodeListExtended},
 	}
 }
 

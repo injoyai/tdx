@@ -140,6 +140,33 @@ func TestParseExchange(t *testing.T) {
 	}
 }
 
+func TestExchangeWithoutRoute(t *testing.T) {
+	for _, tc := range []struct {
+		ex           Exchange
+		number       uint8
+		prefix, name string
+	}{
+		{ExchangeSGE, 46, "sge", "上海黄金日结行情"},
+		{ExchangeUZ, 70, "uz", "扩展市场板块"},
+		{ExchangeIB, 90, "ib", "债券类"},
+	} {
+		if tc.ex.Uint8() != tc.number || tc.ex.String() != tc.prefix || tc.ex.Name() != tc.name {
+			t.Fatalf("市场 %d 的简称或名称不符: %s %s", tc.number, tc.ex, tc.ex.Name())
+		}
+		for _, input := range []string{tc.prefix, tc.name} {
+			if got, err := ParseExchange(input); err != nil || got != tc.ex {
+				t.Fatalf("ParseExchange(%q) = %d, %v", input, got, err)
+			}
+		}
+		if _, ok := tc.ex.Route(); ok {
+			t.Fatalf("%s 仅有枚举，不应有行情路由", tc.prefix)
+		}
+		if _, _, err := DecodeCode(tc.prefix + ".123456"); err == nil {
+			t.Fatalf("%s 未定义证券代码规则，不应默认接受六位数字", tc.prefix)
+		}
+	}
+}
+
 func TestHongKongExchangePrefix(t *testing.T) {
 	for _, ex := range []Exchange{ExchangeHK, ExchangeHKFund, ExchangeHI} {
 		if got := ex.String(); got != "hk" {

@@ -1,16 +1,14 @@
 package market
 
-const (
-	MarketQHZ   ID       = "qhz"
-	ExchangeQHZ Exchange = 42
-)
+const MarketQHZ ID = "qhz"
 
 type qhzIndex struct{ allCodes }
 
 func (qhzIndex) Info() MarketSpec {
+	def := exchangeDefs[ExchangeQHZ]
 	return MarketSpec{
-		Prefix: "qhz", Name: "期货类指数", TimeZone: "Asia/Shanghai", CloseTime: "15:30",
-		Route: RouteInfo{ID: MarketQHZ, Exchange: ExchangeQHZ, Name: "期货类指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended, QuoteListCategory: 3},
+		Prefix: def.prefix, Name: def.name, TimeZone: "Asia/Shanghai", CloseTime: "15:30",
+		Route: RouteInfo{ID: MarketQHZ, Exchange: ExchangeQHZ, Name: def.name, Protocol: ProtocolExtended, CodeSource: CodeListExtended, QuoteListCategory: 3},
 	}
 }
 

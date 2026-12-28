@@ -160,7 +160,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 
 查询行情时用市场前缀，如 `c.GetQuote("sh.600000")`。查询证券名录时用对应的市场码，如 `c.GetCodeAll(protocol.ExchangeSH)`。数字市场码不能用作证券代码前缀。
 
-下表包含沪深北和 2026-12-22 从一台扩展行情服务器查到的全部市场。不同服务器的市场列表可能不同，可用 `tdx.NewClient()` 创建的客户端调用 `c.GetMarkets()` 查看当前列表。
+下表包含沪深北、2026-12-22 从一台扩展行情服务器查到的全部市场，以及仅在[通达信市场类型枚举](https://help.tdx.com.cn/quant/docs/markdown/Dict.html)中查到的债券类（90）。不同服务器的市场列表可能不同，可用 `tdx.NewClient()` 创建的客户端调用 `c.GetMarkets()` 查看当前列表。
 
 ✅ 表示 SDK 默认已接入行情查询，❌ 表示未接入。服务器简称取自扩展行情的 `Extended.ShortName`。查询行情时使用已接入市场的 SDK 简称。
 
@@ -197,7 +197,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 期货类指数 | 42 | 扩展 | ✅ | `qhz` | `TI` | `ExchangeQHZ` | `qhz.IMCI` |
 | B股转H股 | 43 | 扩展 | ❌ | — | `HB` | — | — |
 | 新三板 | 44 | 扩展 | ❌ | `nq` | `SB` | `ExchangeNQ` | — |
-| 上海黄金 | 46 | 扩展 | ❌ | — | `SG` | — | — |
+| 上海黄金 | 46 | 扩展 | ❌ | `sge` | `SG` | `ExchangeSGE` | — |
 | 中国金融期货交易所 | 47 | 扩展 | ✅ | `cff` | `CZ` | `ExchangeCFF` | `cff.IF2609` |
 | 香港创业板 | 48 | 扩展 | ❌ | — | `KG` | — | — |
 | 香港基金 | 49 | 扩展 | ✅ | `hk` | `KT` | `ExchangeHKFund` | `hk/fund.02800` |
@@ -212,10 +212,11 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 广州期货期权 | 67 | 扩展 | ❌ | `gfeo` | `OG` | `ExchangeGFEO` | — |
 | 风控指数 | 68 | 扩展 | ❌ | — | `TZ` | — | — |
 | 华证指数 | 69 | 扩展 | ❌ | — | `BZ` | — | — |
-| 扩展板块指数 | 70 | 扩展 | ❌ | — | `UZ` | — | — |
+| 扩展板块指数 | 70 | 扩展 | ❌ | `uz` | `UZ` | `ExchangeUZ` | — |
 | 德国股票 | 73 | 扩展 | ❌ | — | `DE` | — | — |
 | 美股 | 74 | 扩展 | ✅ | `us` | `US` | `ExchangeUS` | `us.AAPL`、`us.BRK.B` |
 | 新加坡股票 | 78 | 扩展 | ❌ | — | `SE` | — | — |
+| 债券类 | 90 | — | ❌ | `ib` | — | `ExchangeIB` | — |
 | 资金市场 | 91 | 扩展 | ❌ | — | `FD` | — | — |
 | 港股暗盘 | 98 | 扩展 | ❌ | — | `AP` | — | — |
 | 代码镜像 | 100 | 扩展 | ❌ | — | `CM` | — | — |
@@ -223,6 +224,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 更多其它指数 | 105 | 扩展 | ❌ | — | `MZ` | — | — |
 
 市场码需结合协议区分。标准行情的 `1` 是上海证券交易所，扩展行情的 `1` 是临时股。`protocol.ExchangeSH` 只对应上海证券交易所。
+
+官方枚举把华证指数（`SSI`）列为 68，扩展行情服务器返回的 68 为风控指数、69 为华证指数。表中这两行按服务器列示，SDK 暂未给 `ssi` 分配市场码。
 
 国证指数支持证券名录和 K 线，例如 `c.GetKlineDay("cni.980015", 0, 5)`。请使用市场 102 的名录代码。成交量精度随周期变化，见[行情单位](docs/unified-client.md#数据契约)。
 

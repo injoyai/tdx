@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"slices"
 )
 
 // Definition describes a 7727 market using the existing K-line layouts.
@@ -66,8 +65,8 @@ func validAmountScale(scale float64) bool {
 
 func (m customMarket) Info() MarketSpec {
 	name := m.def.Key.String()
-	if slices.Contains(rawExchanges, m.def.Exchange) {
-		name = m.def.Exchange.rawName()
+	if def, ok := exchangeDefs[m.def.Exchange]; ok {
+		name = def.name
 	}
 	return MarketSpec{
 		Prefix: m.def.Key.String(), Name: name,

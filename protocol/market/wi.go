@@ -2,17 +2,15 @@ package market
 
 import "strings"
 
-const (
-	MarketInternationalIndex ID       = "global/index"
-	ExchangeWI               Exchange = 12
-)
+const MarketInternationalIndex ID = "global/index"
 
 type wiIndex struct{ allCodes }
 
 func (wiIndex) Info() MarketSpec {
+	def := exchangeDefs[ExchangeWI]
 	return MarketSpec{
-		Prefix: "wi", Name: "国际指数",
-		Route: RouteInfo{ID: MarketInternationalIndex, Exchange: ExchangeWI, Name: "国际指数", Protocol: ProtocolExtended, CodeSource: CodeListExtended},
+		Prefix: def.prefix, Name: def.name,
+		Route: RouteInfo{ID: MarketInternationalIndex, Exchange: ExchangeWI, Name: def.name, Protocol: ProtocolExtended, CodeSource: CodeListExtended},
 	}
 }
 

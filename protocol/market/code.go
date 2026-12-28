@@ -3,7 +3,7 @@ package market
 import "fmt"
 
 // DecodeCode 解析协议市场编号和证券代码主体。
-// 对尚未接入统一 Client 的原始协议市场，也接受市场.代码格式。
+// 尚未接入统一 Client 时，仅接受已有原始代码规则的市场。
 func DecodeCode(code string) (Exchange, string, error) {
 	i, err := parseInstrument(code, true, InstrumentSnapshot{})
 	return i.Exchange, i.Code, err
@@ -15,10 +15,12 @@ func rawInstrument(ex Exchange, code string) (Instrument, error) {
 		if len(code) == 0 || len(code) > 6 || isStockSymbol(code) {
 			return Instrument{}, fmt.Errorf("市场 %s 的代码 %q 无效", ex, code)
 		}
-	default:
+	case ExchangeCFFO, ExchangeCZCO, ExchangeDCEO, ExchangeSHFO, ExchangeGFEO:
 		if len(code) != 6 || !isDigits(code) {
 			return Instrument{}, fmt.Errorf("市场 %d 的代码 %q 须为六位数字", ex, code)
 		}
+	default:
+		return Instrument{}, fmt.Errorf("市场 %s 未定义证券代码规则", ex)
 	}
 	return Instrument{Exchange: ex, Code: code}, nil
 }
