@@ -183,13 +183,13 @@ func TestZZQStandardMarket(t *testing.T) {
 		t.Fatalf("未接入分笔仍发送了 %d 次请求", got-before)
 	}
 
-	// 国内宏观指标有协议编号，尚未注册行情路由。
-	if ex, err := protocol.ParseExchange("38"); err != nil || ex != protocol.ExchangeHG {
-		t.Fatal("38 协议编号无法识别", ex, err)
+	// 资金市场有协议编号，尚未注册行情路由。
+	if ex, err := protocol.ParseExchange("91"); err != nil || ex != protocol.ExchangeFD {
+		t.Fatal("91 协议编号无法识别", ex, err)
 	} else if _, ok := ex.Route(); ok {
-		t.Fatal("38 不应被注册为已接入市场")
+		t.Fatal("91 不应被注册为已接入市场")
 	}
-	if _, err := protocol.ParseInstrument("hg.1_GDP"); err == nil {
+	if _, err := protocol.ParseInstrument("fd.10YGB"); err == nil {
 		t.Fatal("未接入市场的显式代码不应解析成功")
 	}
 	if _, err := protocol.ParseInstrument("430047.44"); err == nil {

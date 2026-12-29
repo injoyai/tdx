@@ -19,9 +19,11 @@ func TestRegisterDefinition(t *testing.T) {
 		func(d *Definition) { d.Key = "sh" },
 		func(d *Definition) { d.Key = "cni" },
 		func(d *Definition) { d.Key = "hg" },
+		func(d *Definition) { d.Key = "fd" },
 		func(d *Definition) { d.Exchange = ExchangeSH },
 		func(d *Definition) { d.Exchange = ExchangeCNI },
 		func(d *Definition) { d.Exchange = ExchangeHG },
+		func(d *Definition) { d.Exchange = ExchangeFD },
 		func(d *Definition) { d.CodePattern = "[" },
 		func(d *Definition) { d.DayVolumeScale = -1 },
 		func(d *Definition) { d.AmountScale = math.NaN() },
@@ -214,8 +216,8 @@ func preserveRegistry(t *testing.T) {
 
 func TestRegisterReplacesRawExchangeName(t *testing.T) {
 	preserveRegistry(t)
-	oldName := ExchangeHG.Name()
-	m, err := New(Definition{Key: "hg", Exchange: ExchangeHG, CodePattern: "[A-Z]+"})
+	oldName := ExchangeFD.Name()
+	m, err := New(Definition{Key: "fd", Exchange: ExchangeFD, CodePattern: "[A-Z]+"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +226,8 @@ func TestRegisterReplacesRawExchangeName(t *testing.T) {
 	if err := Register(namedMarket{Market: m, info: info}); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{" HG ", info.Route.Name} {
-		if ex, err := ParseExchange(name); err != nil || ex != ExchangeHG {
+	for _, name := range []string{" FD ", info.Route.Name} {
+		if ex, err := ParseExchange(name); err != nil || ex != ExchangeFD {
 			t.Errorf("ParseExchange(%q) = %d, %v", name, ex, err)
 		}
 	}

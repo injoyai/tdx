@@ -193,7 +193,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 香港主板 | 31 | 扩展 | ✅ | `hk` | `KH` | `ExchangeHK` | `hk/stock.00700` |
 | 开放式基金净值 | 33 | 扩展 | ✅ | `of` | `FU` | `ExchangeOF` | `of.000001` |
 | 货币型基金 | 34 | 扩展 | ✅ | `fb` | `FB` | `ExchangeFB` | `fb.005097` |
-| 国内宏观指标 | 38 | 扩展 | ❌ | `hg` | `HG` | `ExchangeHG` | — |
+| 国内宏观指标 | 38 | 扩展 | ✅ | `hg` | `HG` | `ExchangeHG` | `hg.2_CPI` |
 | 期货类指数 | 42 | 扩展 | ✅ | `qhz` | `TI` | `ExchangeQHZ` | `qhz.IMCI` |
 | B股转H股 | 43 | 扩展 | ✅ | `hb` | `HB` | `ExchangeHB` | `hb.299883` |
 | 新三板 | 44 | 扩展 | ✅ | `nq` | `SB` | `ExchangeNQ` | `nq.830899`、`nq/bshare.420008` |
@@ -203,7 +203,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 香港基金 | 49 | 扩展 | ✅ | `hk` | `KT` | `ExchangeHKFund` | `hk/fund.02800` |
 | 国债预发行 | 54 | 扩展 | ❌ | `gy` | `GY` | `ExchangeGY` | — |
 | 阳光私募基金 | 56 | 扩展 | ❌ | `ta` | `TA` | `ExchangeTA` | — |
-| 券商集合理财 | 57 | 扩展 | ❌ | `tb` | `TB` | `ExchangeTB` | — |
+| 券商集合理财 | 57 | 扩展 | ✅ | `tb` | `TB` | `ExchangeTB` | `tb.880007` |
 | 券商货币理财 | 58 | 扩展 | ❌ | `tc` | `TC` | `ExchangeTC` | — |
 | 主力期货合约 | 60 | 扩展 | ❌ | `ma` | `MA` | `ExchangeMA` | — |
 | 中证指数 | 62 | 扩展 | ✅ | `csi` | `ZZ` | `ExchangeCSI` | `csi.000300` |
@@ -221,7 +221,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 港股暗盘 | 98 | 扩展 | ✅ | `ap` | `AP` | `ExchangeAP` | `ap.03917F`、`ap.03917H` |
 | 代码镜像 | 100 | 扩展 | ❌ | `cm` | `CM` | `ExchangeCM` | — |
 | 国证指数 | 102 | 扩展 | ✅ | `cni` | `GZ` | `ExchangeCNI` | `cni.980015` |
-| 更多其它指数 | 105 | 扩展 | ❌ | `mz` | `MZ` | `ExchangeMZ` | — |
+| 更多其它指数 | 105 | 扩展 | ✅ | `mz` | `MZ` | `ExchangeMZ` | `mz.000001` |
 
 读取 `GetMarkets()` 时请同时使用 `Protocol` 和 `Market` 区分市场。标准行情的 `1` 是上海证券交易所（`sh`），扩展行情的 `1` 是临时股（`TP`）。`protocol.ExchangeSH` 只对应上海证券交易所。
 
@@ -239,9 +239,15 @@ go run ./examples/GetCodeAll -exchange 2 -all
 
 货币型基金可用 `c.GetCodeAll(protocol.ExchangeFB)` 查询名录，用 `c.GetKlineDay("fb.005097", 0, 5)` 查询七日年化收益率。返回值 `1.275` 表示 `1.275%`。支持日、周、月、季、年线，可能包含周末数据。
 
+国内宏观指标可用 `c.GetCodeAll(protocol.ExchangeHG)` 查询名录。用 `c.GetKlineDay("hg.2_CPI", 0, 12)` 查询最近 12 期全国居民消费价格指数，`100.6` 表示同比上涨 0.6%。支持日、周、年线。月度指标的日线日期标记统计期末，不能据此判断发布日期。
+
 上海黄金可用 `c.GetCodeAll(protocol.ExchangeSGE)` 查询名录，用 `c.GetKlineDay("sge.Au99.99", 0, 5)` 查询日线。合约代码区分大小写。成交量按千克返回，日线精度为 1 千克，周、月、季、年线精度为 100 千克。
 
+券商集合理财可用 `c.GetCodeAll(protocol.ExchangeTB)` 查询名录，用 `c.GetKlineDay("tb.880007", 0, 5)` 查询单位净值。目前支持六位数字代码的日、周、月、季、年线。
+
 国证指数支持证券名录和 K 线，例如 `c.GetKlineDay("cni.980015", 0, 5)`。请使用市场 102 的名录代码。成交量精度随周期变化，见[行情单位](docs/unified-client.md#数据契约)。
+
+更多其它指数（105）目前支持名录中的六位数字中证商品指数。用 `c.GetKlineDay("mz.000001", 0, 5)` 查询中证商品价格指数，收盘值为指数点位。支持日、周、月、季、年线，数据可能延迟，请检查返回日期。
 
 香港金融期货和股票期货分别用 `c.GetCodeAll(protocol.ExchangePR)`、`c.GetCodeAll(protocol.ExchangePH)` 获取合约。支持 1/5/15/30/60 分钟线和日周月季年线，例如 `c.GetKlineMinute("pr.HSI2612", 0, 10)`。其中股票期货还支持一分钟区间查询。成交量按张返回，周线及以上只精确到百张。暂不支持报价、分时和分笔。香港金融期权和股票期权仅预留编号。
 

@@ -348,6 +348,54 @@ func TestMoneyFundYield(t *testing.T) {
 	}
 }
 
+func TestDateOnlyKlines(t *testing.T) {
+	for _, tc := range []struct {
+		ex     protocol.Exchange
+		symbol string
+		day    uint32
+		date   string
+		ohlc   [4]float32
+	}{
+		// 全国 CPI 以上年同月为 100。
+		{protocol.ExchangeHG, "2_CPI", 20261130, "2026-11-30", [4]float32{100.6, 100.6, 100.6, 100.6}},
+		// 券商集合理财的单位净值，当日累计净值为 1.6725。
+		{protocol.ExchangeTB, "880007", 20261228, "2026-12-28", [4]float32{0.4334, 0.4334, 0.4334, 0.4334}},
+		// 中证商品价格指数取收盘值，当日结算值为 1430.69。
+		{protocol.ExchangeMZ, "000001", 20261225, "2026-12-25", [4]float32{1433.18, 1434.83, 1425.38, 1428.49}},
+	} {
+		code := tc.ex.String() + "." + tc.symbol
+		c := marketTestClient(t, nil, func(h, b []byte) []byte {
+			if binary.LittleEndian.Uint16(h[10:]) != protocol.TypeExBars || b[0] != tc.ex.Uint8() ||
+				strings.TrimRight(string(b[1:10]), "\x00") != tc.symbol || b[10] != protocol.TypeKlineDay2 {
+				t.Errorf("%s: unexpected request %x %x", code, h, b)
+			}
+			reply := testExtendedBar(tc.day)
+			for j, value := range tc.ohlc {
+				binary.LittleEndian.PutUint32(reply[24+4*j:], math.Float32bits(value))
+			}
+			clear(reply[40:])
+			return reply
+		})
+		r, err := c.GetKlineDay(code, 0, 1)
+		if err != nil || r.Count != 1 || r.Instrument.Exchange != tc.ex || r.Instrument.Code != tc.symbol {
+			t.Fatal(code, r, err)
+		}
+		bar := r.List[0]
+		if bar.Time != tc.date || bar.Volume != 0 || bar.Amount != nil ||
+			bar.Open != float64(tc.ohlc[0]) || bar.High != float64(tc.ohlc[1]) ||
+			bar.Low != float64(tc.ohlc[2]) || bar.Close != float64(tc.ohlc[3]) {
+			t.Fatal(code, bar)
+		}
+		if _, err := c.GetKlineMinute(code, 0, 1); err == nil {
+			t.Errorf("%s: accepted minute bars", code)
+		}
+		date := strings.ReplaceAll(tc.date, "-", "")
+		if _, err := c.GetKlineRange(code, date, date); err == nil {
+			t.Errorf("%s: accepted minute range", code)
+		}
+	}
+}
+
 func TestSHOContract(t *testing.T) {
 	i, err := protocol.ParseInstrument("SHO.10013027")
 	if err != nil || i.Exchange != protocol.ExchangeSHO || i.QueryCode() != "sho.10013027" || i.StorageCode() != "10013027" {
@@ -1271,7 +1319,7 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	}
 	for _, code := range []string{
 		"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H",
-		"nq.830899", "nq.420008", "de.ADS", "se.D05",
+		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "mz.000001",
 	} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },

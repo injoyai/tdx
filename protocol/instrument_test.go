@@ -15,6 +15,7 @@ func TestParseInstrument(t *testing.T) {
 		{"sz.000001", ExchangeSZ, "000001"}, {" sh.000001 ", ExchangeSH, "000001"},
 		{"sh/stock.600000", ExchangeSH, "600000"}, {"bj/index.899050", ExchangeBJ, "899050"},
 		{"nq.400001", ExchangeNQ, "400001"},
+		{"hg.1_GDP", ExchangeHG, "1_GDP"},
 		{"hk/stock.00700", ExchangeHK, "00700"}, {"hk.HSI", ExchangeHI, "HSI"},
 		{"hk/fund.02800", ExchangeHKFund, "02800"}, {"hk/index.HSI", ExchangeHI, "HSI"},
 		{"hk.CES120", ExchangeHI, "CES120"}, {"hk.HKL", ExchangeHI, "HKL"},
@@ -42,7 +43,7 @@ func TestParseInstrument(t *testing.T) {
 			}
 		})
 	}
-	for _, s := range []string{"", "hk.", "us.", "sh.12345", "sh.AAPL", "cff.IF", "IF2609", "us.A..B", "us.A--", "us.1234", "hk.123456", "hk.ABCDEFGHIJ", "us.ABCDEFGHIJ", "cff.IF$2609", "hg.1_GDP", "cffo.123456", "gfeo.123456", "us.股票"} {
+	for _, s := range []string{"", "hk.", "us.", "sh.12345", "sh.AAPL", "cff.IF", "IF2609", "us.A..B", "us.A--", "us.1234", "hk.123456", "hk.ABCDEFGHIJ", "us.ABCDEFGHIJ", "cff.IF$2609", "fd.10YGB", "cffo.123456", "gfeo.123456", "us.股票"} {
 		if i, err := ParseInstrument(s); err == nil {
 			t.Errorf("accepted invalid/unsupported code %q as %s", s, i)
 		}

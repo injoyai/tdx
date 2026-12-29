@@ -151,7 +151,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		{ExchangePQ, MarketPQ, 26, "pq", "香港股票期权"},
 		{ExchangeGY, MarketGY, 54, "gy", "国债预发行"},
 		{ExchangeTA, MarketTA, 56, "ta", "阳光私募基金"},
-		{ExchangeTB, MarketTB, 57, "tb", "券商集合理财"},
 		{ExchangeTC, MarketTC, 58, "tc", "券商货币理财"},
 		{ExchangeMA, MarketMA, 60, "ma", "主力期货合约"},
 		{ExchangeEG, MarketEG, 65, "eg", "广州套利期货"},
@@ -159,7 +158,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		{ExchangeIB, MarketIB, 90, "ib", "债券类"},
 		{ExchangeFD, MarketFD, 91, "fd", "资金市场"},
 		{ExchangeCM, MarketCM, 100, "cm", "代码镜像"},
-		{ExchangeMZ, MarketMZ, 105, "mz", "更多其它指数"},
 	} {
 		if _, ok := tc.id.Info(); ok || tc.id.String() != tc.prefix {
 			t.Fatalf("预留市场键 %q 不符或已注册，期望 %q", tc.id, tc.prefix)
