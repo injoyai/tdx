@@ -50,6 +50,8 @@ COMEX（16）、NYMEX（17）和 CBOT（18）已内置。请移除重复注册�
 
 券商集合理财（`ExchangeTB`，57）已内置。请移除应用对该市场的重复注册。使用 `tb.880007` 或 `tb/fund.880007` 查询单位净值，需要累计净值的应用请注意[字段口径](unified-client.md#数据契约)。
 
+券商货币理财（`ExchangeTC`，58）已内置。请移除应用对该市场的重复注册。使用 `tc.940018` 或 `tc/fund.940018` 查询七日年化收益率。与券商集合理财的单位净值口径不同，详见[数据契约](unified-client.md#数据契约)。
+
 国证指数（`ExchangeCNI`，102）已内置。原先自行注册该市场的应用应移除重复注册，改用 `cni.980015` 或 `cni/index.980015`。直接解码扩展 K 线时，`Trade` 和 `Amount` 现按[市场规则](unified-client.md#数据契约)返回股数及原币种金额，请移除手动换算。
 
 更多其它指数（`ExchangeMZ`，105）已内置。请移除应用对该市场的重复注册。名录包含多类代码，查询中证商品指数时使用六位数字，例如 `mz.000001` 或 `mz/index.000001`。裸码 `000001` 仍归深圳股票。
@@ -202,7 +204,7 @@ tdx 和扩展包使用 log/slog，默认日志跟随应用的 slog.Default。新
 
 `protocol.MarketInfo` 新增 `TimeZone string` 和 `CloseTime string`，由 `MarketID.Info()` 返回市场的 IANA 时区和当地收盘时间（`HH:MM`，不含延迟），供调用方调度使用。各市场取值见[统一接口文档](unified-client.md)。
 
-已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。基本汇率（10）、交叉汇率（11）、国际指数（12）、COMEX（16）、NYMEX（17）、CBOT（18）、开放式基金净值（33）、货币型基金（34）、国内宏观指标（38）、券商集合理财（57）和更多其它指数（105）的 `TimeZone` 和 `CloseTime` 留空。
+已有的 `MarketID` 常量值保持不变。新增的预留键无需配置。`MarketID.Info()` 返回 `(MarketInfo, bool)`，未注册的市场键返回空资料及 `false`。基本汇率（10）、交叉汇率（11）、国际指数（12）、COMEX（16）、NYMEX（17）、CBOT（18）、开放式基金净值（33）、货币型基金（34）、国内宏观指标（38）、券商集合理财（57）、券商货币理财（58）和更多其它指数（105）的 `TimeZone` 和 `CloseTime` 留空。
 
 `MarketSpec`、`MarketInfo` 和 `MarketDef` 增加 `SourceTimeZone`，结构体字面量请使用字段名。该字段声明扩展日内 K 线、历史分时及历史分笔的来源时区，统一结果使用市场的 `TimeZone`。自定义市场的时区与[定义标识](#自定义市场的定义标识)共用同一声明。使用示例见 [统一接口文档](unified-client.md)。
 

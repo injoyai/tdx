@@ -204,7 +204,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 国债预发行 | 54 | 扩展 | ❌ | `gy` | `GY` | `ExchangeGY` | — |
 | 阳光私募基金 | 56 | 扩展 | ❌ | `ta` | `TA` | `ExchangeTA` | — |
 | 券商集合理财 | 57 | 扩展 | ✅ | `tb` | `TB` | `ExchangeTB` | `tb.880007` |
-| 券商货币理财 | 58 | 扩展 | ❌ | `tc` | `TC` | `ExchangeTC` | — |
+| 券商货币理财 | 58 | 扩展 | ✅ | `tc` | `TC` | `ExchangeTC` | `tc.940018` |
 | 主力期货合约 | 60 | 扩展 | ❌ | `ma` | `MA` | `ExchangeMA` | — |
 | 中证指数 | 62 | 扩展 | ✅ | `csi` | `ZZ` | `ExchangeCSI` | `csi.000300` |
 | 广州套利期货 | 65 | 扩展 | ❌ | `eg` | `EG` | `ExchangeEG` | — |
@@ -244,6 +244,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 上海黄金可用 `c.GetCodeAll(protocol.ExchangeSGE)` 查询名录，用 `c.GetKlineDay("sge.Au99.99", 0, 5)` 查询日线。合约代码区分大小写。成交量按千克返回，日线精度为 1 千克，周、月、季、年线精度为 100 千克。
 
 券商集合理财可用 `c.GetCodeAll(protocol.ExchangeTB)` 查询名录，用 `c.GetKlineDay("tb.880007", 0, 5)` 查询单位净值。目前支持六位数字代码的日、周、月、季、年线。
+
+券商货币理财可用 `c.GetCodeAll(protocol.ExchangeTC)` 查询名录，用 `c.GetKlineDay("tc.940018", 0, 5)` 查询七日年化收益率。`0.705` 表示 `0.705%`。支持六位数字代码的日、周、月、季、年线。日线可能包含周末，部分日期有[历史数据差异](docs/market-data-audit.md#2026-12-29-券商货币理财)。
 
 国证指数支持证券名录和 K 线，例如 `c.GetKlineDay("cni.980015", 0, 5)`。请使用市场 102 的名录代码。成交量精度随周期变化，见[行情单位](docs/unified-client.md#数据契约)。
 

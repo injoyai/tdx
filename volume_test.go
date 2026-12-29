@@ -360,6 +360,8 @@ func TestDateOnlyKlines(t *testing.T) {
 		{protocol.ExchangeHG, "2_CPI", 20261130, "2026-11-30", [4]float32{100.6, 100.6, 100.6, 100.6}},
 		// 券商集合理财的单位净值，当日累计净值为 1.6725。
 		{protocol.ExchangeTB, "880007", 20261228, "2026-12-28", [4]float32{0.4334, 0.4334, 0.4334, 0.4334}},
+		// 券商货币理财的七日年化收益率为 0.705%，同日每万份收益为 0.15 元。
+		{protocol.ExchangeTC, "940018", 20261228, "2026-12-28", [4]float32{0.705, 0.705, 0.705, 0.705}},
 		// 中证商品价格指数取收盘值，当日结算值为 1430.69。
 		{protocol.ExchangeMZ, "000001", 20261225, "2026-12-25", [4]float32{1433.18, 1434.83, 1425.38, 1428.49}},
 	} {
@@ -1319,7 +1321,7 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	}
 	for _, code := range []string{
 		"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H",
-		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "mz.000001",
+		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "tc.940018", "mz.000001",
 	} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },
