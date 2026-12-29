@@ -176,12 +176,12 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 中金所期权 | 7 | 扩展 | ✅ | `cffo` | `OJ` | `ExchangeCFFO` | `cffo.IO910669` |
 | 上海个股期权 | 8 | 扩展 | ✅ | `sho` | `QQ` | `ExchangeSHO` | `sho.10013027` |
 | 深圳个股期权 | 9 | 扩展 | ✅ | `szo` | `SQ` | `ExchangeSZO` | `szo.90008243` |
-| 基本汇率 | 10 | 扩展 | ❌ | `fe` | `FE` | `ExchangeFE` | — |
-| 交叉汇率 | 11 | 扩展 | ❌ | `fx` | `FX` | `ExchangeFX` | — |
+| 基本汇率 | 10 | 扩展 | ✅ | `fe` | `FE` | `ExchangeFE` | `fe.EURUSD` |
+| 交叉汇率 | 11 | 扩展 | ✅ | `fx` | `FX` | `ExchangeFX` | `fx.EURCHF` |
 | 国际指数 | 12 | 扩展 | ✅ | `wi` | `WI` | `ExchangeWI` | `wi.A_IXIC` |
-| 纽约COMEX | 16 | 扩展 | ❌ | `co` | `CO` | `ExchangeCO` | — |
-| 纽约NYMEX | 17 | 扩展 | ❌ | `ny` | `NY` | `ExchangeNY` | — |
-| 芝加哥CBOT | 18 | 扩展 | ❌ | `cb` | `CB` | `ExchangeCB` | — |
+| 纽约COMEX | 16 | 扩展 | ✅ | `co` | `CO` | `ExchangeCO` | `co.GC27G` |
+| 纽约NYMEX | 17 | 扩展 | ✅ | `ny` | `NY` | `ExchangeNY` | `ny.CL27G` |
+| 芝加哥CBOT | 18 | 扩展 | ✅ | `cb` | `CB` | `ExchangeCB` | `cb.ZS27H` |
 | 香港金融期货 | 23 | 扩展 | ✅ | `pr` | `PR` | `ExchangePR` | `pr.HSI2612` |
 | 香港金融期权 | 24 | 扩展 | ❌ | `pj` | `PJ` | `ExchangePJ` | — |
 | 香港股票期货 | 25 | 扩展 | ✅ | `ph` | `PH` | `ExchangePH` | `ph.TCH2612` |
@@ -244,6 +244,10 @@ go run ./examples/GetCodeAll -exchange 2 -all
 国证指数支持证券名录和 K 线，例如 `c.GetKlineDay("cni.980015", 0, 5)`。请使用市场 102 的名录代码。成交量精度随周期变化，见[行情单位](docs/unified-client.md#数据契约)。
 
 香港金融期货和股票期货分别用 `c.GetCodeAll(protocol.ExchangePR)`、`c.GetCodeAll(protocol.ExchangePH)` 获取合约。支持 1/5/15/30/60 分钟线和日周月季年线，例如 `c.GetKlineMinute("pr.HSI2612", 0, 10)`。其中股票期货还支持一分钟区间查询。成交量按张返回，周线及以上只精确到百张。暂不支持报价、分时和分笔。香港金融期权和股票期权仅预留编号。
+
+基本汇率和交叉汇率分别用 `c.GetCodeAll(protocol.ExchangeFE)`、`c.GetCodeAll(protocol.ExchangeFX)` 获取名录。可用 `c.GetQuote("fe.EURUSD", "fx.EURCHF")` 查询报价，或用 `c.GetKlineMinute("fe.USDCNH", 0, 10)` 查询一分钟线。请按名录名称确认报价方向和单位，例如 `fx.JPYHKD` 是每 100 日元对应的港元数。
+
+COMEX、NYMEX、CBOT 分别使用 `ExchangeCO`、`ExchangeNY`、`ExchangeCB`。从名录选定合约后，按原大小写查询，例如 `c.GetKlineMinute("co.GC27G", 0, 10)`。支持 1/5/15/30/60 分钟、日周月季年线和一分钟区间查询。成交量按张返回，周线及以上精确到百张。行情可能延迟，跨午夜请保留返回顺序，详见[行情单位](docs/unified-client.md#数据契约)。
 
 香港创业板使用独立前缀 `kg`。用 `c.GetCodeAll(protocol.ExchangeKG)` 获取名录，用 `c.GetKlineMinute("kg.08017", 0, 10)` 查询最近 10 根一分钟线。代码保留前导零。
 

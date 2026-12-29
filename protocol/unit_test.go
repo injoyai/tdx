@@ -147,11 +147,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		number       uint8
 		prefix, name string
 	}{
-		{ExchangeFE, MarketFE, 10, "fe", "基本汇率"},
-		{ExchangeFX, MarketFX, 11, "fx", "交叉汇率"},
-		{ExchangeCO, MarketCO, 16, "co", "纽约COMEX"},
-		{ExchangeNY, MarketNY, 17, "ny", "纽约NYMEX"},
-		{ExchangeCB, MarketCB, 18, "cb", "芝加哥CBOT"},
 		{ExchangePJ, MarketPJ, 24, "pj", "香港金融期权"},
 		{ExchangePQ, MarketPQ, 26, "pq", "香港股票期权"},
 		{ExchangeGY, MarketGY, 54, "gy", "国债预发行"},

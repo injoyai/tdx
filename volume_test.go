@@ -84,6 +84,32 @@ func TestUnifiedQuoteVolume(t *testing.T) {
 	}
 }
 
+func TestForexQuotePrices(t *testing.T) {
+	c := marketTestClient(t, nil, func(_, b []byte) []byte {
+		data := make([]byte, 150)
+		copy(data, b)
+		binary.LittleEndian.PutUint32(data[30:], math.Float32bits(1.125))
+		binary.LittleEndian.PutUint32(data[70:], math.Float32bits(1.124))
+		binary.LittleEndian.PutUint32(data[110:], math.Float32bits(1.126))
+		// 数量字段即使非零，也不能据此推断外汇成交量和挂单量。
+		for _, offset := range []int{42, 90, 130} {
+			binary.LittleEndian.PutUint32(data[offset:], 1)
+		}
+		return data
+	})
+	quotes, err := c.GetQuote("FE.eurusd", "fx.EURCHF")
+	if err != nil || len(quotes) != 2 {
+		t.Fatal(quotes, err)
+	}
+	for j, code := range []string{"fe.EURUSD", "fx.EURCHF"} {
+		q := quotes[j]
+		if q.Instrument.QueryCode() != code || q.Price != 1.125 || q.Bid[0] != float64(float32(1.124)) ||
+			q.Ask[0] != float64(float32(1.126)) || q.Volume != 0 || q.BidVolume != [5]int64{} || q.AskVolume != [5]int64{} {
+			t.Fatal(code, q)
+		}
+	}
+}
+
 func TestScaleVolumeBounds(t *testing.T) {
 	for _, tc := range []struct {
 		volume, scale, want int64
@@ -475,6 +501,24 @@ func TestDerivativeKlineUnits(t *testing.T) {
 		{9, "90008243", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 11542, 379, 37900},
 		{9, "90008243", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 11542, 836, 83600},
 		{9, "90008243", protocol.TypeKlineYear, protocol.TypeKlineYear, 11542, 836, 83600},
+		{16, "GC27G", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 264745, 44, 44},
+		{16, "GC27G", protocol.TypeKlineDay, protocol.TypeKlineDay2, 264789, 86982, 86982},
+		{16, "GC27G", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 264209, 500, 50000},
+		{16, "GC27G", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 264209, 22899, 2289900},
+		{16, "GC27G", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 264209, 39269, 3926900},
+		{16, "GC27G", protocol.TypeKlineYear, protocol.TypeKlineYear, 264209, 41880, 4188000},
+		{17, "CL27G", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 243264, 632, 632},
+		{17, "CL27G", protocol.TypeKlineDay, protocol.TypeKlineDay2, 243264, 169829, 169829},
+		{17, "CL27G", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 235282, 545, 54500},
+		{17, "CL27G", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 235282, 24324, 2432400},
+		{17, "CL27G", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 235282, 55744, 5574400},
+		{17, "CL27G", protocol.TypeKlineYear, protocol.TypeKlineYear, 235282, 71085, 7108500},
+		{18, "ZS27H", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 364129, 8, 8},
+		{18, "ZS27H", protocol.TypeKlineDay, protocol.TypeKlineDay2, 364129, 108706, 108706},
+		{18, "ZS27H", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 373611, 540, 54000},
+		{18, "ZS27H", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 373611, 18517, 1851700},
+		{18, "ZS27H", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 373611, 41000, 4100000},
+		{18, "ZS27H", protocol.TypeKlineYear, protocol.TypeKlineYear, 373611, 62070, 6207000},
 		{23, "HSI2612", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 79174, 19172, 19172},
 		{23, "HSI2612", protocol.TypeKlineDay, protocol.TypeKlineDay2, 79174, 109883, 109883},
 		{23, "HSI2612", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 109533, 3744, 374400},
@@ -1205,7 +1249,7 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	if _, err := c.GetQuote("sz.000001", "hk.HSI"); err == nil {
 		t.Fatal("mixed quote batch accepted an unsupported query")
 	}
-	for _, code := range []string{"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097"} {
+	for _, code := range []string{"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H"} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },
 			func() error { _, err := c.GetMinute(code); return err },
