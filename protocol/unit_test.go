@@ -156,8 +156,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		{ExchangeMA, MarketMA, 60, "ma", "主力期货合约"},
 		{ExchangeEG, MarketEG, 65, "eg", "广州套利期货"},
 		{ExchangeUZ, MarketUZ, 70, "uz", "扩展市场板块"},
-		{ExchangeDE, MarketDE, 73, "de", "德国股票"},
-		{ExchangeSE, MarketSE, 78, "se", "新加坡股票"},
 		{ExchangeIB, MarketIB, 90, "ib", "债券类"},
 		{ExchangeFD, MarketFD, 91, "fd", "资金市场"},
 		{ExchangeCM, MarketCM, 100, "cm", "代码镜像"},
@@ -266,6 +264,7 @@ func TestDecodeCode(t *testing.T) {
 		{"sz/index.399001", ExchangeSZ, "399001"},
 		{"nq.400001", ExchangeNQ, "400001"},
 		{"NQ.400001", ExchangeNQ, "400001"},
+		{"hg.1_GDP", ExchangeHG, "1_GDP"},
 		{"cffo.IO910669", ExchangeCFFO, "IO910669"},
 		{"gfeo.LC924ABL", ExchangeGFEO, "LC924ABL"},
 		{"sh.000001", ExchangeSH, "000001"}, //上证指数

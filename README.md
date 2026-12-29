@@ -196,7 +196,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 国内宏观指标 | 38 | 扩展 | ❌ | `hg` | `HG` | `ExchangeHG` | — |
 | 期货类指数 | 42 | 扩展 | ✅ | `qhz` | `TI` | `ExchangeQHZ` | `qhz.IMCI` |
 | B股转H股 | 43 | 扩展 | ✅ | `hb` | `HB` | `ExchangeHB` | `hb.299883` |
-| 新三板 | 44 | 扩展 | ❌ | `nq` | `SB` | `ExchangeNQ` | — |
+| 新三板 | 44 | 扩展 | ✅ | `nq` | `SB` | `ExchangeNQ` | `nq.830899`、`nq/bshare.420008` |
 | 上海黄金 | 46 | 扩展 | ✅ | `sge` | `SG` | `ExchangeSGE` | `sge.Au99.99` |
 | 中国金融期货交易所 | 47 | 扩展 | ✅ | `cff` | `CZ` | `ExchangeCFF` | `cff.IF2609` |
 | 香港创业板 | 48 | 扩展 | ✅ | `kg` | `KG` | `ExchangeKG` | `kg.08017` |
@@ -213,9 +213,9 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 风控指数 | 68 | 扩展 | ❌ | — | `TZ` | — | — |
 | 华证指数 | 69 | 扩展 | ❌ | — | `BZ` | — | — |
 | 扩展板块指数 | 70 | 扩展 | ❌ | `uz` | `UZ` | `ExchangeUZ` | — |
-| 德国股票 | 73 | 扩展 | ❌ | `de` | `DE` | `ExchangeDE` | — |
+| 德国股票 | 73 | 扩展 | ✅ | `de` | `DE` | `ExchangeDE` | `de.ADS` |
 | 美股 | 74 | 扩展 | ✅ | `us` | `US` | `ExchangeUS` | `us.AAPL`、`us.BRK.B` |
-| 新加坡股票 | 78 | 扩展 | ❌ | `se` | `SE` | `ExchangeSE` | — |
+| 新加坡股票 | 78 | 扩展 | ✅ | `se` | `SE` | `ExchangeSE` | `se.D05` |
 | 债券类 | 90 | — | ❌ | `ib` | — | `ExchangeIB` | — |
 | 资金市场 | 91 | 扩展 | ❌ | `fd` | `FD` | `ExchangeFD` | — |
 | 港股暗盘 | 98 | 扩展 | ✅ | `ap` | `AP` | `ExchangeAP` | `ap.03917F`、`ap.03917H` |
@@ -248,6 +248,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 基本汇率和交叉汇率分别用 `c.GetCodeAll(protocol.ExchangeFE)`、`c.GetCodeAll(protocol.ExchangeFX)` 获取名录。可用 `c.GetQuote("fe.EURUSD", "fx.EURCHF")` 查询报价，或用 `c.GetKlineMinute("fe.USDCNH", 0, 10)` 查询一分钟线。请按名录名称确认报价方向和单位，例如 `fx.JPYHKD` 是每 100 日元对应的港元数。
 
 COMEX、NYMEX、CBOT 分别使用 `ExchangeCO`、`ExchangeNY`、`ExchangeCB`。从名录选定合约后，按原大小写查询，例如 `c.GetKlineMinute("co.GC27G", 0, 10)`。支持 1/5/15/30/60 分钟、日周月季年线和一分钟区间查询。成交量按张返回，周线及以上精确到百张。行情可能延迟，跨午夜请保留返回顺序，详见[行情单位](docs/unified-client.md#数据契约)。
+
+新三板、德国股票和新加坡股票支持 1/5/15/30/60 分钟线、日周月季年线和一分钟区间查询，例如 `c.GetKlineMinute("nq.830899", 0, 10)`、`c.GetKlineDay("de.ADS", 0, 5)`、`c.GetKlineWeek("se.D05", 0, 5)`。暂不支持报价、分时和分笔。德股分钟线按柏林时间返回，末根可能包含盘后交易。德股和新加坡分钟线不返回成交额，详见[行情单位](docs/unified-client.md#数据契约)。
 
 香港创业板使用独立前缀 `kg`。用 `c.GetCodeAll(protocol.ExchangeKG)` 获取名录，用 `c.GetKlineMinute("kg.08017", 0, 10)` 查询最近 10 根一分钟线。代码保留前导零。
 

@@ -139,7 +139,7 @@ func TestForeignIndexTickVolumeRejected(t *testing.T) {
 	}
 }
 
-func TestHongKongStockKlineUnits(t *testing.T) {
+func TestExtendedStockKlineUnits(t *testing.T) {
 	// 2026-12-28 为周一，样本的周线与日线覆盖相同交易，数量单位不同。
 	for _, tc := range []struct {
 		exchange     protocol.Exchange
@@ -149,12 +149,25 @@ func TestHongKongStockKlineUnits(t *testing.T) {
 		shares       int64
 		amount       float32
 	}{
+		{44, "830899", protocol.TypeKlineDay, 4, 2_995_400, 2_995_400, 2_268_760.5},
+		{44, "830899", protocol.TypeKlineWeek, 5, 29_954, 2_995_400, 2_268_760.5},
+		{44, "420008", protocol.TypeKlineMinute, 8, 31_200, 31_200, 530.4},
+		{44, "420008", protocol.TypeKlineDay, 4, 31_200, 31_200, 530.4},
+		{44, "420008", protocol.TypeKlineWeek, 5, 312, 31_200, 530.4},
+		{44, "420008", protocol.TypeKlineMonth, 6, 1_341, 134_100, 2_436.3},
+		{44, "420008", protocol.TypeKlineQuarter, 10, 7_072, 707_200, 12_843},
+		{44, "420008", protocol.TypeKlineYear, 11, 34_683, 3_468_300, 81_706.9453125},
 		{48, "08017", protocol.TypeKlineMinute, 8, 20_000, 20_000, 20_740},
 		{48, "08017", protocol.TypeKlineDay, 4, 1_196_000, 1_196_000, 1_287_940},
 		{48, "08017", protocol.TypeKlineWeek, 5, 11_960, 1_196_000, 1_287_940},
 		{48, "08017", protocol.TypeKlineMonth, 6, 119_497, 11_949_700, 11_527_416},
 		{48, "08017", protocol.TypeKlineQuarter, 10, 313_058, 31_305_800, 29_643_806},
 		{48, "08017", protocol.TypeKlineYear, 11, 3_318_140, 331_814_000, 419_282_304},
+		{78, "D05", protocol.TypeKlineDay, 4, 2_167_440, 2_167_440, 132_743_488},
+		{78, "D05", protocol.TypeKlineWeek, 5, 21_674, 2_167_400, 132_743_488},
+		{78, "D05", protocol.TypeKlineMonth, 6, 1_127_604, 112_760_400, 7_086_964_736},
+		{78, "D05", protocol.TypeKlineQuarter, 10, 3_638_446, 363_844_600, 24_994_619_392},
+		{78, "D05", protocol.TypeKlineYear, 11, 12_793_920, 1_279_392_000, 83_209_658_368},
 		{43, "299883", protocol.TypeKlineMinute, 8, 212_700, 212_700, 546_104},
 		{43, "299883", protocol.TypeKlineDay, 4, 30_685_100, 30_685_100, 84_201_824},
 		{43, "299883", protocol.TypeKlineWeek, 5, 306_851, 30_685_100, 84_201_824},
@@ -469,7 +482,7 @@ func TestGFEOContract(t *testing.T) {
 	}
 }
 
-func TestDerivativeKlineUnits(t *testing.T) {
+func TestExtendedKlineUnitsWithoutAmount(t *testing.T) {
 	for _, tc := range []struct {
 		exchange      protocol.Exchange
 		symbol        string
@@ -537,13 +550,20 @@ func TestDerivativeKlineUnits(t *testing.T) {
 		{67, "LC924ABL", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 27650, 5299, 529900},
 		{67, "LC924ABL", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 27650, 5313, 531300},
 		{67, "LC924ABL", protocol.TypeKlineYear, protocol.TypeKlineYear, 27650, 5313, 531300},
+		{73, "ADS", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 1269223902, 132518, 132518},
+		{73, "ADS", protocol.TypeKlineDay, protocol.TypeKlineDay2, 1276650749, 242137, 242137},
+		{73, "ADS", protocol.TypeKlineWeek, protocol.TypeKlineWeek, 1276650749, 2421, 242100},
+		{73, "ADS", protocol.TypeKlineMonth, protocol.TypeKlineMonth, 1320645693, 93452, 9345200},
+		{73, "ADS", protocol.TypeKlineQuarter, protocol.TypeKlineQuarter, 1336211004, 336304, 33630400},
+		{73, "ADS", protocol.TypeKlineYear, protocol.TypeKlineYear, 1355124125, 1693402, 169340200},
+		{78, "D05", protocol.TypeKlineMinute, protocol.TypeKlineMinute2, 1268072824, 319090, 319090},
 	} {
 		code := tc.exchange.String() + "." + tc.symbol
 		c := marketTestClient(t, nil, func(h, b []byte) []byte {
 			var symbol [9]byte
 			copy(symbol[:], tc.symbol)
 			if b[0] != tc.exchange.Uint8() || [9]byte(b[1:10]) != symbol {
-				t.Errorf("unexpected contract for %s: %x", code, b)
+				t.Errorf("unexpected instrument for %s: %x", code, b)
 			}
 			bar := testExtendedBar(20261228)
 			binary.LittleEndian.PutUint32(bar[40:], tc.position)
@@ -1249,7 +1269,10 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	if _, err := c.GetQuote("sz.000001", "hk.HSI"); err == nil {
 		t.Fatal("mixed quote batch accepted an unsupported query")
 	}
-	for _, code := range []string{"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H"} {
+	for _, code := range []string{
+		"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H",
+		"nq.830899", "nq.420008", "de.ADS", "se.D05",
+	} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },
 			func() error { _, err := c.GetMinute(code); return err },

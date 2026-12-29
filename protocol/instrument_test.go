@@ -14,6 +14,7 @@ func TestParseInstrument(t *testing.T) {
 	}{
 		{"sz.000001", ExchangeSZ, "000001"}, {" sh.000001 ", ExchangeSH, "000001"},
 		{"sh/stock.600000", ExchangeSH, "600000"}, {"bj/index.899050", ExchangeBJ, "899050"},
+		{"nq.400001", ExchangeNQ, "400001"},
 		{"hk/stock.00700", ExchangeHK, "00700"}, {"hk.HSI", ExchangeHI, "HSI"},
 		{"hk/fund.02800", ExchangeHKFund, "02800"}, {"hk/index.HSI", ExchangeHI, "HSI"},
 		{"hk.CES120", ExchangeHI, "CES120"}, {"hk.HKL", ExchangeHI, "HKL"},
@@ -41,7 +42,7 @@ func TestParseInstrument(t *testing.T) {
 			}
 		})
 	}
-	for _, s := range []string{"", "hk.", "us.", "sh.12345", "sh.AAPL", "cff.IF", "IF2609", "us.A..B", "us.A--", "us.1234", "hk.123456", "hk.ABCDEFGHIJ", "us.ABCDEFGHIJ", "cff.IF$2609", "nq.400001", "cffo.123456", "gfeo.123456", "us.股票"} {
+	for _, s := range []string{"", "hk.", "us.", "sh.12345", "sh.AAPL", "cff.IF", "IF2609", "us.A..B", "us.A--", "us.1234", "hk.123456", "hk.ABCDEFGHIJ", "us.ABCDEFGHIJ", "cff.IF$2609", "hg.1_GDP", "cffo.123456", "gfeo.123456", "us.股票"} {
 		if i, err := ParseInstrument(s); err == nil {
 			t.Errorf("accepted invalid/unsupported code %q as %s", s, i)
 		}
@@ -160,6 +161,7 @@ func TestDomesticInstrumentMarkets(t *testing.T) {
 		{"sz.131810", MarketSZ, SecurityOther}, {"sz.000001", MarketSZ, SecurityStock},
 		{"sh.000001", MarketSH, SecurityIndex}, {"sh.510300", MarketSH, SecurityFund},
 		{"bj.920001", MarketBJ, SecurityStock}, {"bj.899050", MarketBJ, SecurityIndex},
+		{"nq.830899", MarketNQ, SecurityStock}, {"nq.420008", MarketNQ, SecurityBShare},
 	} {
 		i, err := ParseInstrument(tc.code)
 		if err != nil {
@@ -171,9 +173,19 @@ func TestDomesticInstrumentMarkets(t *testing.T) {
 	}
 	for _, market := range Markets() {
 		ex, _ := market.Exchange()
-		info, ok := (Instrument{Exchange: ex}).Rules()
-		if !ok || info.Day.VolumeScale < 0 || info.Minute.VolumeScale < 0 || info.Quote.VolumeScale < 0 || info.LongVolumeScale < 0 {
-			t.Fatalf("%s has invalid volume scale: %+v", market, info)
+		codes := []string{""}
+		if ex == ExchangeNQ {
+			// 同一路由有两个品类，空代码无法选择成交量规则。
+			if _, ok := (Instrument{Exchange: ex}).Rules(); ok {
+				t.Fatal("新三板空代码不应匹配品类")
+			}
+			codes = []string{"830899", "420008"}
+		}
+		for _, code := range codes {
+			info, ok := (Instrument{Exchange: ex, Code: code}).Rules()
+			if !ok || info.Day.VolumeScale < 0 || info.Minute.VolumeScale < 0 || info.Quote.VolumeScale < 0 || info.LongVolumeScale < 0 {
+				t.Fatalf("%s %s has invalid volume scale: %+v", market, code, info)
+			}
 		}
 	}
 }

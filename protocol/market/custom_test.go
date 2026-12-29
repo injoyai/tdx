@@ -214,8 +214,8 @@ func preserveRegistry(t *testing.T) {
 
 func TestRegisterReplacesRawExchangeName(t *testing.T) {
 	preserveRegistry(t)
-	oldName := ExchangeNQ.Name()
-	m, err := New(Definition{Key: "nq", Exchange: ExchangeNQ, CodePattern: "[A-Z]+"})
+	oldName := ExchangeHG.Name()
+	m, err := New(Definition{Key: "hg", Exchange: ExchangeHG, CodePattern: "[A-Z]+"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +224,8 @@ func TestRegisterReplacesRawExchangeName(t *testing.T) {
 	if err := Register(namedMarket{Market: m, info: info}); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{" NQ ", info.Route.Name} {
-		if ex, err := ParseExchange(name); err != nil || ex != ExchangeNQ {
+	for _, name := range []string{" HG ", info.Route.Name} {
+		if ex, err := ParseExchange(name); err != nil || ex != ExchangeHG {
 			t.Errorf("ParseExchange(%q) = %d, %v", name, ex, err)
 		}
 	}
