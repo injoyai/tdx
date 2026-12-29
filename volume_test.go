@@ -436,22 +436,26 @@ func TestSZOContract(t *testing.T) {
 }
 
 func TestSZORawQuantities(t *testing.T) {
-	checkOptionRawQuantities(t, protocol.ExchangeSZO, "90008243")
+	checkExtendedRawQuantities(t, protocol.ExchangeSZO, "90008243")
 }
 
 func TestCFFORawQuantities(t *testing.T) {
-	checkOptionRawQuantities(t, protocol.ExchangeCFFO, "IO910669")
+	checkExtendedRawQuantities(t, protocol.ExchangeCFFO, "IO910669")
 }
 
 func TestSHFORawQuantities(t *testing.T) {
-	checkOptionRawQuantities(t, protocol.ExchangeSHFO, "BR920TBL")
+	checkExtendedRawQuantities(t, protocol.ExchangeSHFO, "BR920TBL")
 }
 
 func TestGFEORawQuantities(t *testing.T) {
-	checkOptionRawQuantities(t, protocol.ExchangeGFEO, "LC924ABL")
+	checkExtendedRawQuantities(t, protocol.ExchangeGFEO, "LC924ABL")
 }
 
-func checkOptionRawQuantities(t *testing.T, ex protocol.Exchange, code string) {
+func TestBZRawQuantities(t *testing.T) {
+	checkExtendedRawQuantities(t, protocol.ExchangeBZ, "999001")
+}
+
+func checkExtendedRawQuantities(t *testing.T, ex protocol.Exchange, code string) {
 	t.Helper()
 	// 各市场用同一组构造数量，检查注册后原始解码仍保留数量槽。
 	frame := func(size int) []byte {
@@ -703,7 +707,7 @@ func TestSGEKlineUnits(t *testing.T) {
 	}
 }
 
-func TestCSIAndCNIIndexKlineQuantity(t *testing.T) {
+func TestExtendedIndexKlineQuantity(t *testing.T) {
 	for _, tc := range []struct {
 		code      string
 		exchange  protocol.Exchange
@@ -717,6 +721,9 @@ func TestCSIAndCNIIndexKlineQuantity(t *testing.T) {
 		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineDay2, 0, 15995, 371397.59375, 15_995_000_000, 371_397_593_750},
 		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineMinute2, 15 * 60, 339, 6430.875, 339_000_000, 6_430_875_000},
 		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineMinute2, 14*60 + 59, 0, 0, 0, 0},
+		{"bz.999001", protocol.ExchangeBZ, protocol.TypeKlineDay2, 0, 20809, 420744.78125, 20_809_000_000, 420_744_781_250},
+		{"bz.999001", protocol.ExchangeBZ, protocol.TypeKlineMinute2, 9*60 + 31, 764, 12317.931640625, 764_000_000, 12_317_931_640.625},
+		{"bz/index.999001", protocol.ExchangeBZ, protocol.TypeKlineWeek, 0, 1101, 2948419, 110_100_000_000, 2_948_419_000_000},
 		{"cni.980015", protocol.ExchangeCNI, protocol.TypeKlineDay2, 0, 507, 17054.236328125, 507_000_000, 17_054_236_328.125},
 		{"cni.980015", protocol.ExchangeCNI, protocol.TypeKlineMinute2, 9*60 + 31, 12, 516.6134033203125, 12_000_000, 516_613_403.3203125},
 		{"cni.980015", protocol.ExchangeCNI, protocol.TypeKlineWeek, 0, 28, 109450.5, 2_800_000_000, 109_450_500_000},
@@ -1321,7 +1328,7 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	}
 	for _, code := range []string{
 		"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H",
-		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "tc.940018", "mz.000001",
+		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "tc.940018", "bz.999001", "mz.000001",
 	} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },

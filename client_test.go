@@ -1393,6 +1393,31 @@ func TestMarketDiscoverySeparatesProtocols(t *testing.T) {
 	}
 }
 
+func TestMarketDiscoveryBZ(t *testing.T) {
+	c := marketTestClient(t, nil, func(_, _ []byte) []byte {
+		data := make([]byte, 2+64*2)
+		binary.LittleEndian.PutUint16(data, 2)
+		for j, name := range []string{"TZ", "BZ"} {
+			entry := data[2+64*j:]
+			entry[0], entry[33] = 5, byte(68+j)
+			copy(entry[34:36], name)
+		}
+		return data
+	})
+	rows, err := c.GetMarkets()
+	start := len(protocol.StandardExchanges())
+	if err != nil || len(rows) != start+2 {
+		t.Fatal(rows, err)
+	}
+	for j, want := range []string{"TZ", "bz"} {
+		row := rows[start+j]
+		if row.Protocol != protocol.ProtocolExtended || row.Market != uint16(68+j) || row.ShortName != want ||
+			row.Extended == nil || row.Extended.ShortName != strings.ToUpper(want) {
+			t.Fatalf("unexpected market %d: %+v", 68+j, row)
+		}
+	}
+}
+
 func TestUnifiedHongKongMarketAbbreviations(t *testing.T) {
 	exchanges := []protocol.Exchange{protocol.ExchangeHK, protocol.ExchangeHKFund, protocol.ExchangeHI}
 	wireNames := []string{"HK", "HF", "HI"}

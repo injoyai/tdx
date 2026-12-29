@@ -46,6 +46,7 @@ const (
 	MarketNQ                 ID = "nq"
 	MarketSGE                ID = "sge"
 	MarketGFEO               ID = "gfeo"
+	MarketBZ                 ID = "bz"
 	MarketUZ                 ID = "uz"
 	MarketIB                 ID = "ib"
 	MarketFE                 ID = "fe"

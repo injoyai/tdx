@@ -57,6 +57,7 @@ const (
 	ExchangeEG     Exchange = 65
 	ExchangeGFE    Exchange = 66
 	ExchangeGFEO   Exchange = 67
+	ExchangeBZ     Exchange = 69 // 扩展行情的华证指数，68 为风控指数
 	ExchangeUZ     Exchange = 70
 	ExchangeDE     Exchange = 73
 	ExchangeUS     Exchange = 74
@@ -115,6 +116,7 @@ var exchangeDefs = map[Exchange]struct{ prefix, name string }{
 	ExchangeEG:     {"eg", "广州套利期货"},
 	ExchangeGFE:    {"gfe", "广州期货"},
 	ExchangeGFEO:   {"gfeo", "广州期货期权"},
+	ExchangeBZ:     {"bz", "华证指数"},
 	ExchangeUZ:     {"uz", "扩展市场板块"},
 	ExchangeDE:     {"de", "德国股票"},
 	ExchangeUS:     {"us", "美国股票"},
