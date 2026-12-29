@@ -150,7 +150,6 @@ func TestExchangeWithoutRoute(t *testing.T) {
 		{ExchangePJ, MarketPJ, 24, "pj", "香港金融期权"},
 		{ExchangePQ, MarketPQ, 26, "pq", "香港股票期权"},
 		{ExchangeGY, MarketGY, 54, "gy", "国债预发行"},
-		{ExchangeTA, MarketTA, 56, "ta", "阳光私募基金"},
 		{ExchangeMA, MarketMA, 60, "ma", "主力期货合约"},
 		{ExchangeEG, MarketEG, 65, "eg", "广州套利期货"},
 		{ExchangeUZ, MarketUZ, 70, "uz", "扩展市场板块"},

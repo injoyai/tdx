@@ -202,7 +202,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 香港创业板 | 48 | 扩展 | ✅ | `kg` | `KG` | `ExchangeKG` | `kg.08017` |
 | 香港基金 | 49 | 扩展 | ✅ | `hk` | `KT` | `ExchangeHKFund` | `hk/fund.02800` |
 | 国债预发行 | 54 | 扩展 | ❌ | `gy` | `GY` | `ExchangeGY` | — |
-| 阳光私募基金 | 56 | 扩展 | ❌ | `ta` | `TA` | `ExchangeTA` | — |
+| 阳光私募基金 | 56 | 扩展 | ✅ | `ta` | `TA` | `ExchangeTA` | `ta.S20717` |
 | 券商集合理财 | 57 | 扩展 | ✅ | `tb` | `TB` | `ExchangeTB` | `tb.880007` |
 | 券商货币理财 | 58 | 扩展 | ✅ | `tc` | `TC` | `ExchangeTC` | `tc.940018` |
 | 主力期货合约 | 60 | 扩展 | ❌ | `ma` | `MA` | `ExchangeMA` | — |
@@ -242,6 +242,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 国内宏观指标可用 `c.GetCodeAll(protocol.ExchangeHG)` 查询名录。用 `c.GetKlineDay("hg.2_CPI", 0, 12)` 查询最近 12 期全国居民消费价格指数，`100.6` 表示同比上涨 0.6%。支持日、周、年线。月度指标的日线日期标记统计期末，不能据此判断发布日期。
 
 上海黄金可用 `c.GetCodeAll(protocol.ExchangeSGE)` 查询名录，用 `c.GetKlineDay("sge.Au99.99", 0, 5)` 查询日线。合约代码区分大小写。成交量按千克返回，日线精度为 1 千克，周、月、季、年线精度为 100 千克。
+
+阳光私募基金可用 `c.GetCodeAll(protocol.ExchangeTA)` 查询完整名录，用 `c.GetKlineDay("ta.S20717", 0, 5)` 查询最近 5 条单位净值。支持以 `S` 开头、由 1 至 4 位大写字母和其后数字组成的六位代码，例如 `S20717`、`SADR35`。提供日、周、月、季、年线，日线按实际净值日期返回。
 
 券商集合理财可用 `c.GetCodeAll(protocol.ExchangeTB)` 查询名录，用 `c.GetKlineDay("tb.880007", 0, 5)` 查询单位净值。目前支持六位数字代码的日、周、月、季、年线。
 
