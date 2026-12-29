@@ -25,7 +25,10 @@ func (shoOption) Rules(i Instrument) (InstrumentRules, error) {
 	fields := Fields{Price: true, Volume: true}
 	rules.DayFields, rules.IntradayFields, rules.LongFields = fields, fields, fields
 	rules.Day.VolumeScale, rules.Minute.VolumeScale, rules.LongVolumeScale = 1, 1, 100
-	// 沿用原始期权分笔的方向编码。
+	// 统一接口未开放报价、分时和分笔，底层直接解码仍须保留报文张数。
+	rules.Quote.Fields.Volume, rules.Quote.VolumeScale = true, 1
+	rules.TimeShare.Fields.Volume, rules.TimeShare.VolumeScale = true, 1
+	rules.Trade.Fields.Volume, rules.Trade.VolumeScale = true, 1
 	rules.Trade.Nature = TradeFutures
 	return rules, nil
 }

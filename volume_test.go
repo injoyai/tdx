@@ -435,6 +435,10 @@ func TestSZOContract(t *testing.T) {
 	}
 }
 
+func TestSHORawQuantities(t *testing.T) {
+	checkExtendedRawQuantities(t, protocol.ExchangeSHO, "10013027")
+}
+
 func TestSZORawQuantities(t *testing.T) {
 	checkExtendedRawQuantities(t, protocol.ExchangeSZO, "90008243")
 }
