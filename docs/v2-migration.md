@@ -52,6 +52,8 @@ COMEX（16）、NYMEX（17）和 CBOT（18）已内置。请移除重复注册�
 
 券商货币理财（`ExchangeTC`，58）已内置。请移除应用对该市场的重复注册。使用 `tc.940018` 或 `tc/fund.940018` 查询七日年化收益率。与券商集合理财的单位净值口径不同，详见[数据契约](unified-client.md#数据契约)。
 
+风控指数使用 `ExchangeTZ`（68）和 `MarketTZ`（`tz`）。请移除与 68 或 `tz` 冲突的自定义注册。`GetMarkets()` 中扩展 68 的 `ShortName` 现为 `tz`，`Extended.ShortName` 保留 `TZ`。名录中的 ETF 期权成交比可用 `tz.UV050` 或 `tz/index.UV050` 查询 K 线。直接解码这类 K 线时，`Trade` 和 `Amount` 已换算为张和元，请移除重复换算。
+
 华证指数现使用扩展行情的 `ExchangeBZ`（69）和 `MarketBZ`（`bz`）。请移除与 69 或 `bz` 冲突的自定义注册，按市场 69 的名录查询。量化枚举的 `SSI`（68）不能直接用于扩展行情。直接解码华证 K 线时，`Trade` 和 `Amount` 已换算为股和元，请移除重复换算。
 
 国证指数（`ExchangeCNI`，102）已内置。原先自行注册该市场的应用应移除重复注册，改用 `cni.980015` 或 `cni/index.980015`。直接解码扩展 K 线时，`Trade` 和 `Amount` 现按[市场规则](unified-client.md#数据契约)返回股数及原币种金额，请移除手动换算。

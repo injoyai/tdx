@@ -79,6 +79,7 @@ const (
 	MarketNQ                 = market.MarketNQ
 	MarketSGE                = market.MarketSGE
 	MarketGFEO               = market.MarketGFEO
+	MarketTZ                 = market.MarketTZ
 	MarketBZ                 = market.MarketBZ
 	MarketUZ                 = market.MarketUZ
 	MarketIB                 = market.MarketIB
@@ -157,6 +158,7 @@ const (
 	ExchangeTA               = market.ExchangeTA
 	ExchangeTB               = market.ExchangeTB
 	ExchangeTC               = market.ExchangeTC
+	ExchangeTZ               = market.ExchangeTZ
 	ExchangeUS               = market.ExchangeUS
 	ExchangeUZ               = market.ExchangeUZ
 	ExchangeWI               = market.ExchangeWI

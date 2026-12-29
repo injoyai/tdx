@@ -210,7 +210,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 | 广州套利期货 | 65 | 扩展 | ❌ | `eg` | `EG` | `ExchangeEG` | — |
 | 广州期货交易所 | 66 | 扩展 | ✅ | `gfe` | `QG` | `ExchangeGFE` | `gfe.SI2609` |
 | 广州期货期权 | 67 | 扩展 | ✅ | `gfeo` | `OG` | `ExchangeGFEO` | `gfeo.LC924ABL` |
-| 风控指数 | 68 | 扩展 | ❌ | — | `TZ` | — | — |
+| 风控指数（ETF 期权成交比） | 68 | 扩展 | ✅ | `tz` | `TZ` | `ExchangeTZ` | `tz.UV050` |
 | 华证指数 | 69 | 扩展 | ✅ | `bz` | `BZ` | `ExchangeBZ` | `bz.999001` |
 | 扩展板块指数 | 70 | 扩展 | ❌ | `uz` | `UZ` | `ExchangeUZ` | — |
 | 德国股票 | 73 | 扩展 | ✅ | `de` | `DE` | `ExchangeDE` | `de.ADS` |
@@ -225,7 +225,7 @@ go run ./examples/GetCodeAll -exchange 2 -all
 
 读取 `GetMarkets()` 时请同时使用 `Protocol` 和 `Market` 区分市场。标准行情的 `1` 是上海证券交易所（`sh`），扩展行情的 `1` 是临时股（`TP`）。`protocol.ExchangeSH` 只对应上海证券交易所。
 
-通达信量化枚举把华证指数（`SSI`）列为 68。SDK 按扩展行情服务器的市场表查询，68 为风控指数，69 为华证指数（`bz`），不接受 `ssi` 别名。
+通达信量化枚举把华证指数（`SSI`）列为 68。SDK 按扩展行情服务器的市场表查询，68 为风控指数（`tz`），69 为华证指数（`bz`），不接受 `ssi` 别名。
 
 广期所商品期权可用 `c.GetCodeAll(protocol.ExchangeGFEO)` 查询名录。按 `Name` 查找合约，例如 `LC2702-C-100000`，再用该条目的 `Instrument.QueryCode()` 查询 K 线，例如 `c.GetKlineDay("gfeo.LC924ABL", 0, 5)`。成交量按手返回，周线及以上只精确到百手。
 
@@ -246,6 +246,8 @@ go run ./examples/GetCodeAll -exchange 2 -all
 券商集合理财可用 `c.GetCodeAll(protocol.ExchangeTB)` 查询名录，用 `c.GetKlineDay("tb.880007", 0, 5)` 查询单位净值。目前支持六位数字代码的日、周、月、季、年线。
 
 券商货币理财可用 `c.GetCodeAll(protocol.ExchangeTC)` 查询名录，用 `c.GetKlineDay("tc.940018", 0, 5)` 查询七日年化收益率。`0.705` 表示 `0.705%`。支持六位数字代码的日、周、月、季、年线。日线可能包含周末，部分日期有[历史数据差异](docs/market-data-audit.md#2026-12-29-券商货币理财)。
+
+风控指数可用 `c.GetCodeAll(protocol.ExchangeTZ)` 查询完整名录，目前仅支持 ETF 期权成交比的 K 线。例如 `c.GetKlineDay("tz.UV050", 0, 5)` 的收盘值为上证 50 ETF 期权当日认购成交量除以认沽成交量。成交量精度有限，请直接查日线获取日量，详见[校对记录](docs/market-data-audit.md#2026-12-29-风控指数)。
 
 华证指数可用 `c.GetCodeAll(protocol.ExchangeBZ)` 查询名录，用 `c.GetKlineDay("bz.999001", 0, 5)` 查询日线。部分指数缺少交易日或只在尾盘更新量额，详见[校对记录](docs/market-data-audit.md#2026-12-29-华证指数)。
 

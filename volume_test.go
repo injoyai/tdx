@@ -451,6 +451,10 @@ func TestGFEORawQuantities(t *testing.T) {
 	checkExtendedRawQuantities(t, protocol.ExchangeGFEO, "LC924ABL")
 }
 
+func TestTZRawQuantities(t *testing.T) {
+	checkExtendedRawQuantities(t, protocol.ExchangeTZ, "UV050")
+}
+
 func TestBZRawQuantities(t *testing.T) {
 	checkExtendedRawQuantities(t, protocol.ExchangeBZ, "999001")
 }
@@ -721,6 +725,9 @@ func TestExtendedIndexKlineQuantity(t *testing.T) {
 		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineDay2, 0, 15995, 371397.59375, 15_995_000_000, 371_397_593_750},
 		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineMinute2, 15 * 60, 339, 6430.875, 339_000_000, 6_430_875_000},
 		{"csi.000300", protocol.ExchangeCSI, protocol.TypeKlineMinute2, 14*60 + 59, 0, 0, 0, 0},
+		{"tz.UV915", protocol.ExchangeTZ, protocol.TypeKlineDay2, 0, 124, 833.91015625, 1_240_000, 833_910_156.25},
+		{"tz.UV915", protocol.ExchangeTZ, protocol.TypeKlineMinute2, 14*60 + 17, 1, 9.52508544921875, 10_000, 9_525_085.44921875},
+		{"tz/index.UV915", protocol.ExchangeTZ, protocol.TypeKlineWeek, 0, 9, 4962.04296875, 9_000_000, 4_962_042_968.75},
 		{"bz.999001", protocol.ExchangeBZ, protocol.TypeKlineDay2, 0, 20809, 420744.78125, 20_809_000_000, 420_744_781_250},
 		{"bz.999001", protocol.ExchangeBZ, protocol.TypeKlineMinute2, 9*60 + 31, 764, 12317.931640625, 764_000_000, 12_317_931_640.625},
 		{"bz/index.999001", protocol.ExchangeBZ, protocol.TypeKlineWeek, 0, 1101, 2948419, 110_100_000_000, 2_948_419_000_000},
@@ -1328,7 +1335,7 @@ func TestUnsupportedTickQueriesSendNoFrames(t *testing.T) {
 	}
 	for _, code := range []string{
 		"hk.HSI", "hk.CES120", "wi.A_IXIC", "fb.005097", "co.GC27G", "ny.CL27G", "cb.ZS27H",
-		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "tc.940018", "bz.999001", "mz.000001",
+		"nq.830899", "nq.420008", "de.ADS", "se.D05", "hg.2_CPI", "tb.880007", "tc.940018", "tz.UV050", "bz.999001", "mz.000001",
 	} {
 		for _, query := range []func() error{
 			func() error { _, err := c.GetQuote(code); return err },
