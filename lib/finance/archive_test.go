@@ -97,7 +97,11 @@ func TestLocalReports(t *testing.T) {
 }
 
 func TestLocalStocks(t *testing.T) {
-	sh := entry{"gpsh600519.dat", bytes.Join([][]byte{record(21, 20250102, 3.5, 0), record(16, 20250103, 100, 0), record(49, 0, 0, 0)}, nil)}
+	sh := entry{"gpsh600519.dat", bytes.Join([][]byte{
+		record(21, 20250102, 3.5, 0),
+		record(5, 201501, 1, 2), record(35, 201512, 3, 4),
+		record(16, 20250103, 100, 0), record(49, 0, 0, 0),
+	}, nil)}
 	bj := entry{"gpbj430017.dat", record(16, 20250103, 20, 0)}
 	bk := entry{"gpsh880081.dat", record(16, 20250103, 30, 0)}
 	a, err := local(t, pack(t, sh, bj, bk, entry{"gpszsh.txt", []byte(sh.line() + bk.line())}))
@@ -105,7 +109,13 @@ func TestLocalStocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := a.GetStocks(Query{Code: "SH600519", To: "2025-01-02"})
-	if err != nil || len(rows) != 1 || rows[0].Code != "sh.600519" || rows[0].Series != GP || rows[0].Value1 != 3.5 {
+	if err != nil || len(rows) != 3 || rows[0].Code != "sh.600519" || rows[0].Series != GP ||
+		rows[0].Value1 != 3.5 || rows[1].Date != "2015-01" || rows[2].Date != "2015-12" {
+		t.Fatal(rows, err)
+	}
+	rows, err = a.GetStocks(Query{Code: "sh.600519", From: "2015-01-01"})
+	if err != nil || len(rows) != 4 || rows[0].Date != "2025-01-02" || rows[1].Date != "2015-01" ||
+		rows[2].Date != "2015-12" || rows[3].Date != "2025-01-03" {
 		t.Fatal(rows, err)
 	}
 	rows, err = a.GetStocks(Query{From: "2025-01-03", To: "2025-01-03"})
@@ -125,7 +135,8 @@ func TestLocalStocks(t *testing.T) {
 	n := 0
 	err = a.WalkStocks(Query{}, func(code string, rows []StockRecord) error {
 		n++
-		if code != "sh.600519" || len(rows) != 3 || rows[2].Date != "" {
+		if code != "sh.600519" || len(rows) != 5 || rows[1].Date != "2015-01" ||
+			rows[2].Date != "2015-12" || rows[4].Date != "" {
 			t.Fatal(code, rows)
 		}
 		return stop
@@ -138,6 +149,47 @@ func TestLocalStocks(t *testing.T) {
 	}
 	if _, err = a.GetStocks(Query{}); !errors.Is(err, os.ErrClosed) {
 		t.Fatal(err)
+	}
+}
+
+func TestStockMonthRange(t *testing.T) {
+	a, err := local(t, pack(t, entry{"gpsh600228.dat", record(5, 201602, 1, 2)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		from, to string
+		want     int
+	}{
+		{"2016-02-01", "2016-02-29", 1},
+		{"2016-01-15", "2016-03-15", 1},
+		{"2016-02-01", "2016-02-28", 0},
+		{"2016-02-02", "2016-02-29", 0},
+		{"2016-02-01", "2016-02-15", 0},
+		{"2016-02-16", "2016-02-29", 0},
+		{"2016-02-15", "2016-02-15", 0},
+		{"2016-02-01", "", 1},
+		{"2016-02-02", "", 0},
+		{"", "2016-02-29", 1},
+		{"", "2016-02-28", 0},
+	} {
+		q := Query{From: tc.from, To: tc.to}
+		rows, err := a.GetStocks(q)
+		if err != nil || len(rows) != tc.want || (tc.want == 1 && rows[0].Date != "2016-02") {
+			t.Errorf("查询 %+v 期望 %d 行，得到 %v，错误 %v", q, tc.want, rows, err)
+		}
+	}
+}
+
+func TestStockRangeRejectsInvalidDate(t *testing.T) {
+	data := append(record(5, 201602, 1, 2), record(5, 201513, 3, 4)...)
+	a, err := local(t, pack(t, entry{"gpsh600228.dat", data}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.GetStocks(Query{From: "2016-02-01"})
+	if err == nil || rows != nil {
+		t.Fatal("范围筛选掩盖了无效月份或返回了部分结果", rows, err)
 	}
 }
 

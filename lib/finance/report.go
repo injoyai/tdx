@@ -48,7 +48,7 @@ func (a *Archive) WalkReports(q Query, visit func(period string, rows []Report) 
 		return err
 	}
 	for _, e := range a.entries {
-		if !q.contains(e.key) {
+		if !q.contains(e.key, e.key) {
 			continue
 		}
 		if err = a.ctx.Err(); err != nil {

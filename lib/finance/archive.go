@@ -191,6 +191,7 @@ func (a *Archive) read(f *zip.File) ([]byte, error) {
 }
 
 // Query 为空时匹配全部。From 和 To 包含两端，财报按报告期末日筛选。
+// 股票记录只有年月时，查询范围须覆盖整月。日期为空时仅在未指定范围时返回。
 // Period 只用于财报，不能与 From、To 同用。日期格式均为 YYYY-MM-DD。
 type Query struct {
 	Code     string
@@ -198,11 +199,11 @@ type Query struct {
 	From, To string
 }
 
-func (q Query) contains(date string) bool {
-	if date == "" {
+func (q Query) contains(start, end string) bool {
+	if start == "" {
 		return q.From == "" && q.To == ""
 	}
-	return (q.From == "" || date >= q.From) && (q.To == "" || date <= q.To)
+	return (q.From == "" || start >= q.From) && (q.To == "" || end <= q.To)
 }
 
 func (a *Archive) query(kind string, q Query) (Query, error) {

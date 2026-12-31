@@ -115,11 +115,13 @@ func TestReportShareCount(t *testing.T) {
 }
 
 func TestReportPreservesAnnouncementDate(t *testing.T) {
-	b := reportData(20231231, 314, "600519", "000001")
+	b := reportData(20231231, 314, "600519", "000001", "600016")
 	setFN(b, 0, 314, 230101)
 	setFN(b, 1, 314, 240331)
+	setFN(b, 2, 314, 1214)
 	rows, err := DecodeReports(b)
-	if err != nil || len(rows) != 2 || rows[0].Announce != "2023-01-01" || rows[1].Announce != "2024-03-31" {
+	if err != nil || len(rows) != 3 || rows[0].Announce != "2023-01-01" ||
+		rows[1].Announce != "2024-03-31" || rows[2].Announce != "2000-12-14" {
 		t.Fatalf("公告日期应按来源保留，行数 %d，错误 %v", len(rows), err)
 	}
 }
@@ -147,6 +149,7 @@ func TestReportLayout(t *testing.T) {
 		"offset":    func(b []byte) []byte { b[27]++; return b },
 		"code":      func(b []byte) []byte { b[21] = 'X'; return b },
 		"date":      func(b []byte) []byte { binary.LittleEndian.PutUint32(b[2:], 20230229); return b },
+		"month":     func(b []byte) []byte { binary.LittleEndian.PutUint32(b[2:], 202312); return b },
 		"width":     func(b []byte) []byte { binary.LittleEndian.PutUint32(b[12:], ^uint32(0)); return b },
 		"nan":       func(b []byte) []byte { setFN(b, 0, 234, float32(math.NaN())); return b },
 		"day":       func(b []byte) []byte { setFN(b, 0, 314, 240230); return b },
@@ -213,6 +216,40 @@ func TestDecodeStock(t *testing.T) {
 	for _, bad := range [][]byte{b[:12], record(3, 20230229, 0, 0), record(11, 20240102, 1, float32(math.Inf(1)))} {
 		if _, err := DecodeStock(bad); err == nil {
 			t.Fatal("无效记录被接受")
+		}
+	}
+}
+
+func TestStockMonthRecords(t *testing.T) {
+	data := bytes.Join([][]byte{
+		record(5, 20150918, 1, 2),
+		record(5, 201510, 3, 4),
+		record(35, 201510, 5, 6),
+		record(35, 20151012, 7, 8),
+	}, nil)
+	rows, err := DecodeStock(data)
+	if err != nil || len(rows) != 4 ||
+		rows[0].Type != 5 || rows[0].Date != "2015-09-18" || rows[0].Value1 != 1 ||
+		rows[1].Type != 5 || rows[1].Date != "2015-10" || rows[1].Value1 != 3 ||
+		rows[2].Type != 35 || rows[2].Date != "2015-10" || rows[2].Value2 != 6 ||
+		rows[3].Type != 35 || rows[3].Date != "2015-10-12" || rows[3].Value2 != 8 {
+		t.Fatal(rows, err)
+	}
+}
+
+func TestStockDateAcrossSeries(t *testing.T) {
+	for _, series := range []Series{GP, BK, SC} {
+		rows, err := decodeStock(record(16, 201510, 1, 2), "", series, Query{})
+		if err != nil || len(rows) != 1 || rows[0].Date != "2015-10" {
+			t.Errorf("%s 解析年月失败: %v %v", series, rows, err)
+		}
+	}
+}
+
+func TestInvalidStockDates(t *testing.T) {
+	for _, date := range []uint32{2015, 201500, 201513, 20150229} {
+		if _, err := DecodeStock(record(5, date, 1, 2)); err == nil {
+			t.Errorf("接受了无效日期 %d", date)
 		}
 	}
 }

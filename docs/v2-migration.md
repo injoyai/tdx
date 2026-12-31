@@ -4,6 +4,8 @@ SDK 模块路径为 `github.com/injoyai/tdx/v2`，根包名为 `tdx`。行情连
 
 新增的 [lib/finance](finance.md) 可独立导入，不改变已有的 `Client.GetFinanceInfo` 和 `lib/f10` 调用。财务包的 FN 编号与 F10 表的列号各自独立。
 
+股票包中仅有年月的记录现在可以正常读取。`StockRecord.Date` 可能为 `YYYY-MM`、`YYYY-MM-DD` 或空字符串。`GetStocks` 和 `WalkStocks` 的查询范围覆盖整月时会返回该月的年月记录。按日处理时请只使用 `YYYY-MM-DD` 格式的记录。
+
 已接入开发版的调用方请用 `StockRecord.Series` 区分 GP、BK、SC，原 `Block` 判断改为 `r.Series == finance.BK`。FN183、FN184 的字段名分别由 `RevenueGrowth`、`NetProfitGrowth` 改为 `TotalRevenueGrowth`、`ParentNetProfitGrowth`，数值保持不变。
 
 ## 证券代码格式

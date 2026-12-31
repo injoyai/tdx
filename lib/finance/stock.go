@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"strconv"
+	"time"
 
 	"github.com/injoyai/tdx/v2/protocol/market"
 )
@@ -34,7 +36,7 @@ func (s Series) String() string {
 // 例如 GP25 为开盘、盘后成交股数，GP50 为对应成交额（元）。
 type StockRecord struct {
 	Code           string
-	Date           string // YYYY-MM-DD，原始日期为零时为空
+	Date           string // YYYY-MM-DD 或 YYYY-MM，原始日期为零时为空
 	Series         Series
 	Type           uint8
 	Value1, Value2 float64
@@ -232,6 +234,31 @@ func DecodeStock(data []byte) ([]StockRecord, error) {
 	return decodeStock(data, "", GP, Query{})
 }
 
+type stockDate struct {
+	value      string // 保留来源精度
+	start, end string // 仅用于筛选，精确到日
+}
+
+func parseStockDate(n uint32) (stockDate, error) {
+	switch {
+	case n == 0:
+		return stockDate{}, nil
+	case n >= 100000 && n < 1000000:
+		first, err := time.Parse("200601", strconv.FormatUint(uint64(n), 10))
+		if err != nil {
+			return stockDate{}, err
+		}
+		return stockDate{
+			value: first.Format("2006-01"),
+			start: first.Format(time.DateOnly),
+			end:   first.AddDate(0, 1, -1).Format(time.DateOnly),
+		}, nil
+	default:
+		day, err := parseDate(n)
+		return stockDate{value: day, start: day, end: day}, err
+	}
+}
+
 func decodeStock(data []byte, code string, series Series, q Query) ([]StockRecord, error) {
 	const size = 13
 	if len(data)%size != 0 {
@@ -243,18 +270,15 @@ func decodeStock(data []byte, code string, series Series, q Query) ([]StockRecor
 	}
 	for pos := 0; pos < len(data); pos += size {
 		b := data[pos:]
-		r := StockRecord{Code: code, Series: series, Type: b[0]}
 		le := binary.LittleEndian
-		if day := le.Uint32(b[1:]); day != 0 {
-			date, err := parseDate(day)
-			if err != nil {
-				return nil, fmt.Errorf("第 %d 行日期无效: %w", pos/size+1, err)
-			}
-			r.Date = date
+		date, err := parseStockDate(le.Uint32(b[1:]))
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 行日期无效: %w", pos/size+1, err)
 		}
-		if !q.contains(r.Date) {
+		if !q.contains(date.start, date.end) {
 			continue
 		}
+		r := StockRecord{Code: code, Date: date.value, Series: series, Type: b[0]}
 		r.Value1 = float64(math.Float32frombits(le.Uint32(b[5:])))
 		r.Value2 = float64(math.Float32frombits(le.Uint32(b[9:])))
 		if !finite(r.Value1) || !finite(r.Value2) {
